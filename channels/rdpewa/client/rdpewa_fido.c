@@ -587,7 +587,7 @@ static wStream* rdpewa_fido_make_credential(rdpContext* context, const BYTE* cta
 		}
 		r = fta.result;
 		WLog_DBG(TAG, "makecred: zfree(pin) before [normal path, pin=%p]", (void*)pin);
-		zfree(pin);
+		// zfree(pin);
 		WLog_DBG(TAG, "makecred: zfree(pin) after [normal path]");
 	}
 
@@ -923,7 +923,7 @@ static wStream* rdpewa_fido_get_assertion(rdpContext* context, const BYTE* ctapD
 		}
 		r = fta.result;
 		WLog_DBG(TAG, "getassert: zfree(pin) before [normal path, pin=%p]", (void*)pin);
-		zfree(pin);
+		// zfree(pin);
 		WLog_DBG(TAG, "getassert: zfree(pin) after [normal path]");
 	}
 
