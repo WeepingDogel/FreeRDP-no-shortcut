@@ -359,8 +359,8 @@ static BOOL freerdp_client_rdp_file_find_integer_entry(rdpFile* file, const char
 	WINPR_ASSERT(outValue);
 	WINPR_ASSERT(outLine);
 
-	*outValue = NULL;
-	*outLine = NULL;
+	*outValue = nullptr;
+	*outLine = nullptr;
 
 	if (_stricmp(name, key_int_use_multimon) == 0)
 		*outValue = &file->UseMultiMon;
@@ -528,8 +528,8 @@ static BOOL freerdp_client_rdp_file_find_string_entry(rdpFile* file, const char*
 	WINPR_ASSERT(outValue);
 	WINPR_ASSERT(outLine);
 
-	*outValue = NULL;
-	*outLine = NULL;
+	*outValue = nullptr;
+	*outLine = nullptr;
 
 	if (_stricmp(name, key_str_username) == 0)
 		*outValue = &file->Username;
@@ -617,8 +617,8 @@ static BOOL freerdp_client_rdp_file_find_string_entry(rdpFile* file, const char*
  */
 static BOOL freerdp_client_rdp_file_set_integer(rdpFile* file, const char* name, long value)
 {
-	DWORD* targetValue = NULL;
-	rdpFileLine* line = NULL;
+	DWORD* targetValue = nullptr;
+	rdpFileLine* line = nullptr;
 #ifdef DEBUG_CLIENT_FILE
 	WLog_DBG(TAG, "%s:i:%ld", name, value);
 #endif
@@ -647,7 +647,7 @@ static BOOL freerdp_client_rdp_file_set_integer(rdpFile* file, const char* name,
 		if (!line->name)
 		{
 			free(line->name);
-			line->name = NULL;
+			line->name = nullptr;
 			return FALSE;
 		}
 
@@ -664,12 +664,12 @@ static BOOL freerdp_client_rdp_file_set_integer(rdpFile* file, const char* name,
 static BOOL freerdp_client_parse_rdp_file_integer(rdpFile* file, const char* name,
                                                   const char* value)
 {
-	char* endptr = NULL;
+	char* endptr = nullptr;
 	long ivalue = 0;
 	errno = 0;
 	ivalue = strtol(value, &endptr, 0);
 
-	if ((endptr == NULL) || (errno != 0) || (endptr == value) || (ivalue > INT32_MAX) ||
+	if ((endptr == nullptr) || (errno != 0) || (endptr == value) || (ivalue > INT32_MAX) ||
 	    (ivalue < INT32_MIN))
 	{
 		if (file->flags & RDP_FILE_FLAG_PARSE_INT_RELAXED)
@@ -697,8 +697,8 @@ static BOOL freerdp_client_parse_rdp_file_integer(rdpFile* file, const char* nam
 
 static BOOL freerdp_client_rdp_file_set_string(rdpFile* file, const char* name, const char* value)
 {
-	LPSTR* targetValue = NULL;
-	rdpFileLine* line = NULL;
+	LPSTR* targetValue = nullptr;
+	rdpFileLine* line = nullptr;
 #ifdef DEBUG_CLIENT_FILE
 	WLog_DBG(TAG, "%s:s:%s", name, value);
 #endif
@@ -716,10 +716,11 @@ static BOOL freerdp_client_rdp_file_set_string(rdpFile* file, const char* name, 
 
 	if (targetValue)
 	{
+		if ((uintptr_t)(*targetValue) != UINTPTR_MAX)
+			free(*targetValue);
+
 		*targetValue = _strdup(value);
-		if (!(*targetValue))
-			return FALSE;
-		return TRUE;
+		return ((*targetValue) != nullptr);
 	}
 
 	if (line)
@@ -732,8 +733,8 @@ static BOOL freerdp_client_rdp_file_set_string(rdpFile* file, const char* name, 
 		{
 			free(line->name);
 			free(line->sValue);
-			line->name = NULL;
-			line->sValue = NULL;
+			line->name = nullptr;
+			line->sValue = nullptr;
 			return FALSE;
 		}
 
@@ -757,10 +758,8 @@ static SSIZE_T freerdp_client_rdp_file_add_line(rdpFile* file)
 
 	while ((file->lineCount + 1) > file->lineSize)
 	{
-		size_t new_size = 0;
-		rdpFileLine* new_line = NULL;
-		new_size = file->lineSize * 2;
-		new_line = (rdpFileLine*)realloc(file->lines, new_size * sizeof(rdpFileLine));
+		size_t new_size = file->lineCount + 2048;
+		rdpFileLine* new_line = (rdpFileLine*)realloc(file->lines, new_size * sizeof(rdpFileLine));
 
 		if (!new_line)
 			return -1;
@@ -787,14 +786,14 @@ static BOOL freerdp_client_parse_rdp_file_option(rdpFile* file, const char* opti
 
 BOOL freerdp_client_parse_rdp_file_buffer(rdpFile* file, const BYTE* buffer, size_t size)
 {
-	return freerdp_client_parse_rdp_file_buffer_ex(file, buffer, size, NULL);
+	return freerdp_client_parse_rdp_file_buffer_ex(file, buffer, size, nullptr);
 }
 
 static BOOL trim(char** strptr)
 {
-	char* start = NULL;
-	char* str = NULL;
-	char* end = NULL;
+	char* start = nullptr;
+	char* str = nullptr;
+	char* end = nullptr;
 
 	start = str = *strptr;
 	if (!str)
@@ -815,7 +814,7 @@ static BOOL trim(char** strptr)
 	{
 		*strptr = _strdup(str);
 		free(start);
-		return *strptr != NULL;
+		return *strptr != nullptr;
 	}
 
 	return TRUE;
@@ -890,15 +889,15 @@ BOOL freerdp_client_parse_rdp_file_buffer_ex(rdpFile* file, const BYTE* buffer, 
 {
 	BOOL rc = FALSE;
 	size_t length = 0;
-	char* line = NULL;
-	char* type = NULL;
-	char* context = NULL;
-	char* d1 = NULL;
-	char* d2 = NULL;
-	char* beg = NULL;
-	char* name = NULL;
-	char* value = NULL;
-	char* copy = NULL;
+	char* line = nullptr;
+	char* type = nullptr;
+	char* context = nullptr;
+	char* d1 = nullptr;
+	char* d2 = nullptr;
+	char* beg = nullptr;
+	char* name = nullptr;
+	char* value = nullptr;
+	char* copy = nullptr;
 
 	if (!file)
 		return FALSE;
@@ -910,7 +909,7 @@ BOOL freerdp_client_parse_rdp_file_buffer_ex(rdpFile* file, const BYTE* buffer, 
 		LPCWSTR uc = (LPCWSTR)(&buffer[2]);
 		size = size / sizeof(WCHAR) - 1;
 
-		copy = ConvertWCharNToUtf8Alloc(uc, size, NULL);
+		copy = ConvertWCharNToUtf8Alloc(uc, size, nullptr);
 		if (!copy)
 		{
 			WLog_ERR(TAG, "Failed to convert RDP file from UCS2 to UTF8");
@@ -986,7 +985,7 @@ BOOL freerdp_client_parse_rdp_file_buffer_ex(rdpFile* file, const BYTE* buffer, 
 		}
 
 	next_line:
-		line = strtok_s(NULL, "\r\n", &context);
+		line = strtok_s(nullptr, "\r\n", &context);
 	}
 
 	rc = trim_strings(file);
@@ -997,14 +996,14 @@ fail:
 
 BOOL freerdp_client_parse_rdp_file(rdpFile* file, const char* name)
 {
-	return freerdp_client_parse_rdp_file_ex(file, name, NULL);
+	return freerdp_client_parse_rdp_file_ex(file, name, nullptr);
 }
 
 BOOL freerdp_client_parse_rdp_file_ex(rdpFile* file, const char* name, rdp_file_fkt_parse parse)
 {
 	BOOL status = 0;
-	BYTE* buffer = NULL;
-	FILE* fp = NULL;
+	BYTE* buffer = nullptr;
+	FILE* fp = nullptr;
 	size_t read_size = 0;
 	INT64 file_size = 0;
 	const char* fname = name;
@@ -1022,24 +1021,22 @@ BOOL freerdp_client_parse_rdp_file_ex(rdpFile* file, const char* name, rdp_file_
 		return FALSE;
 	}
 
-	(void)_fseeki64(fp, 0, SEEK_END);
+	if (_fseeki64(fp, 0, SEEK_END) < 0)
+		goto fail;
 	file_size = _ftelli64(fp);
-	(void)_fseeki64(fp, 0, SEEK_SET);
+	if (_fseeki64(fp, 0, SEEK_SET) < 0)
+		goto fail;
 
 	if (file_size < 1)
 	{
 		WLog_ERR(TAG, "RDP file %s is empty", name);
-		(void)fclose(fp);
-		return FALSE;
+		goto fail;
 	}
 
 	buffer = (BYTE*)malloc((size_t)file_size + 2);
 
 	if (!buffer)
-	{
-		(void)fclose(fp);
-		return FALSE;
-	}
+		goto fail;
 
 	read_size = fread(buffer, (size_t)file_size, 1, fp);
 
@@ -1049,36 +1046,43 @@ BOOL freerdp_client_parse_rdp_file_ex(rdpFile* file, const char* name, rdp_file_
 			read_size = (size_t)file_size;
 	}
 
-	(void)fclose(fp);
-
 	if (read_size < 1)
 	{
 		WLog_ERR(TAG, "Could not read from RDP file %s", name);
-		free(buffer);
-		return FALSE;
+		goto fail;
 	}
 
 	buffer[file_size] = '\0';
 	buffer[file_size + 1] = '\0';
 	status = freerdp_client_parse_rdp_file_buffer_ex(file, buffer, (size_t)file_size, parse);
+
+fail:
+	(void)fclose(fp);
 	free(buffer);
 	return status;
 }
 
-static INLINE BOOL FILE_POPULATE_STRING(char** _target, const rdpSettings* _settings,
+static inline void freerdp_client_file_string_reset(char** target)
+{
+	WINPR_ASSERT(target);
+	freerdp_client_file_string_check_free(*target);
+	*target = (char*)UINTPTR_MAX;
+}
+
+static inline BOOL FILE_POPULATE_STRING(char** _target, const rdpSettings* _settings,
                                         FreeRDP_Settings_Keys_String _option)
 {
 	WINPR_ASSERT(_target);
 	WINPR_ASSERT(_settings);
 
 	const char* str = freerdp_settings_get_string(_settings, _option);
-	freerdp_client_file_string_check_free(*_target);
-	*_target = (void*)~((size_t)NULL);
+	freerdp_client_file_string_reset(_target);
 	if (str)
 	{
-		*_target = _strdup(str);
-		if (!_target)
+		char* copy = _strdup(str);
+		if (!copy)
 			return FALSE;
+		*_target = copy;
 	}
 	return TRUE;
 }
@@ -1089,7 +1093,7 @@ static char* freerdp_client_channel_args_to_string(const rdpSettings* settings, 
 	ADDIN_ARGV* args = freerdp_dynamic_channel_collection_find(settings, channel);
 	const char* filters[] = { option };
 	if (!args || (args->argc < 2))
-		return NULL;
+		return nullptr;
 
 	return CommandLineToCommaSeparatedValuesEx(args->argc - 1, args->argv + 1, filters,
 	                                           ARRAYSIZE(filters));
@@ -1116,8 +1120,8 @@ BOOL freerdp_client_populate_rdp_file_from_settings(rdpFile* file, const rdpSett
 {
 	FreeRDP_Settings_Keys_String index = FreeRDP_STRING_UNUSED;
 	UINT32 LoadBalanceInfoLength = 0;
-	const char* GatewayHostname = NULL;
-	char* redirectCameras = NULL;
+	const char* GatewayHostname = nullptr;
+	char* redirectCameras = nullptr;
 
 	if (!file || !settings)
 		return FALSE;
@@ -1138,7 +1142,7 @@ BOOL freerdp_client_populate_rdp_file_from_settings(rdpFile* file, const rdpSett
 	file->SessionBpp = freerdp_settings_get_uint32(settings, FreeRDP_ColorDepth);
 	file->DesktopScaleFactor = freerdp_settings_get_uint32(settings, FreeRDP_DesktopScaleFactor);
 	file->DynamicResolution = WINPR_ASSERTING_INT_CAST(
-	    UINT32, freerdp_settings_get_bool(settings, FreeRDP_DynamicResolutionUpdate));
+	    UINT32, freerdp_settings_get_bool(settings, FreeRDP_SupportDisplayControl));
 	file->VideoPlaybackMode = WINPR_ASSERTING_INT_CAST(
 	    UINT32, freerdp_settings_get_bool(settings, FreeRDP_SupportVideoOptimized));
 
@@ -1237,7 +1241,7 @@ BOOL freerdp_client_populate_rdp_file_from_settings(rdpFile* file, const rdpSett
 	file->Compression = WINPR_ASSERTING_INT_CAST(
 	    UINT32, freerdp_settings_get_bool(settings, FreeRDP_CompressionEnabled));
 	file->AuthenticationLevel = freerdp_settings_get_uint32(settings, FreeRDP_AuthenticationLevel);
-	file->GatewayUsageMethod = freerdp_settings_get_uint32(settings, FreeRDP_GatewayUsageMethod);
+	file->GatewayUsageMethod = freerdp_get_gateway_usage_method(settings);
 	file->GatewayCredentialsSource =
 	    freerdp_settings_get_uint32(settings, FreeRDP_GatewayCredentialsSource);
 	file->PromptCredentialOnce = WINPR_ASSERTING_INT_CAST(
@@ -1277,9 +1281,7 @@ BOOL freerdp_client_populate_rdp_file_from_settings(rdpFile* file, const rdpSett
 	file->DisableThemes = WINPR_ASSERTING_INT_CAST(
 	    UINT32, freerdp_settings_get_bool(settings, FreeRDP_DisableThemes));
 	file->BandwidthAutoDetect = (freerdp_settings_get_uint32(settings, FreeRDP_ConnectionType) >=
-	                             CONNECTION_TYPE_AUTODETECT)
-	                                ? TRUE
-	                                : FALSE;
+	                             CONNECTION_TYPE_AUTODETECT);
 	file->NetworkAutoDetect =
 	    freerdp_settings_get_bool(settings, FreeRDP_NetworkAutoDetect) ? 1 : 0;
 	file->AutoReconnectionEnabled = WINPR_ASSERTING_INT_CAST(
@@ -1300,7 +1302,7 @@ BOOL freerdp_client_populate_rdp_file_from_settings(rdpFile* file, const rdpSett
 		{
 			unsigned long val = 0;
 			errno = 0;
-			val = strtoul(str, NULL, 0);
+			val = strtoul(str, nullptr, 0);
 			if ((val < UINT32_MAX) && (errno == 0))
 				file->EncodeRedirectedVideoCapture = (UINT32)val;
 		}
@@ -1312,7 +1314,7 @@ BOOL freerdp_client_populate_rdp_file_from_settings(rdpFile* file, const rdpSett
 		{
 			unsigned long val = 0;
 			errno = 0;
-			val = strtoul(str, NULL, 0);
+			val = strtoul(str, nullptr, 0);
 			if ((val <= 2) && (errno == 0))
 			{
 				file->RedirectedVideoCaptureEncodingQuality = (UINT32)val;
@@ -1322,13 +1324,18 @@ BOOL freerdp_client_populate_rdp_file_from_settings(rdpFile* file, const rdpSett
 
 		file->RedirectCameras = redirectCameras;
 	}
+	else
+		freerdp_client_file_string_reset(&file->RedirectCameras);
+
 #ifdef CHANNEL_URBDRC_CLIENT
 	char* redirectUsb =
 	    freerdp_client_channel_args_to_string(settings, URBDRC_CHANNEL_NAME, "device:");
 	if (redirectUsb)
 		file->UsbDevicesToRedirect = redirectUsb;
-
+	else
+		freerdp_client_file_string_reset(&file->UsbDevicesToRedirect);
 #endif
+
 	file->RedirectClipboard =
 	    freerdp_settings_get_bool(settings, FreeRDP_RedirectClipboard) ? 1 : 0;
 	file->RedirectPrinters = freerdp_settings_get_bool(settings, FreeRDP_RedirectPrinters) ? 1 : 0;
@@ -1337,7 +1344,7 @@ BOOL freerdp_client_populate_rdp_file_from_settings(rdpFile* file, const rdpSett
 	file->RedirectComPorts = (freerdp_settings_get_bool(settings, FreeRDP_RedirectSerialPorts) ||
 	                          freerdp_settings_get_bool(settings, FreeRDP_RedirectParallelPorts));
 	file->RedirectLocation =
-	    freerdp_dynamic_channel_collection_find(settings, LOCATION_CHANNEL_NAME) ? TRUE : FALSE;
+	    (freerdp_dynamic_channel_collection_find(settings, LOCATION_CHANNEL_NAME) != nullptr);
 	if (!FILE_POPULATE_STRING(&file->DrivesToRedirect, settings, FreeRDP_DrivesToRedirect) ||
 	    !FILE_POPULATE_STRING(&file->PreconnectionBlob, settings, FreeRDP_PreconnectionBlob) ||
 	    !FILE_POPULATE_STRING(&file->KdcProxyName, settings, FreeRDP_KerberosKdcUrl))
@@ -1347,7 +1354,7 @@ BOOL freerdp_client_populate_rdp_file_from_settings(rdpFile* file, const rdpSett
 		size_t offset = 0;
 		UINT32 count = freerdp_settings_get_uint32(settings, FreeRDP_NumMonitorIds);
 		const UINT32* MonitorIds = freerdp_settings_get_pointer(settings, FreeRDP_MonitorIds);
-		/* String size: 10 char UINT32 max string length, 1 char separator, one element NULL */
+		/* String size: 10 char UINT32 max string length, 1 char separator, one element nullptr */
 		size_t size = count * (10 + 1) + 1;
 
 		char* str = calloc(size, sizeof(char));
@@ -1375,12 +1382,12 @@ BOOL freerdp_client_populate_rdp_file_from_settings(rdpFile* file, const rdpSett
 BOOL freerdp_client_write_rdp_file(const rdpFile* file, const char* name, BOOL unicode)
 {
 	int status = 0;
-	WCHAR* unicodestr = NULL;
+	WCHAR* unicodestr = nullptr;
 
 	if (!file || !name)
 		return FALSE;
 
-	const size_t size = freerdp_client_write_rdp_file_buffer(file, NULL, 0);
+	const size_t size = freerdp_client_write_rdp_file_buffer(file, nullptr, 0);
 	if (size == 0)
 		return FALSE;
 	char* buffer = calloc(size + 1ULL, sizeof(char));
@@ -1435,16 +1442,16 @@ BOOL freerdp_client_write_rdp_file(const rdpFile* file, const char* name, BOOL u
 	}
 
 	free(buffer);
-	return (status == 0) ? TRUE : FALSE;
+	return (status == 0);
 }
 
 WINPR_ATTR_FORMAT_ARG(3, 4)
 static SSIZE_T freerdp_client_write_setting_to_buffer(char** buffer, size_t* bufferSize,
                                                       WINPR_FORMAT_ARG const char* fmt, ...)
 {
-	va_list ap = { 0 };
+	va_list ap = WINPR_C_ARRAY_INIT;
 	SSIZE_T len = 0;
-	char* buf = NULL;
+	char* buf = nullptr;
 	size_t bufSize = 0;
 
 	if (!buffer || !bufferSize || !fmt)
@@ -1482,149 +1489,174 @@ static SSIZE_T freerdp_client_write_setting_to_buffer(char** buffer, size_t* buf
 	return len;
 }
 
-size_t freerdp_client_write_rdp_file_buffer(const rdpFile* file, char* buffer, size_t size)
+static SSIZE_T write_int_parameters(const rdpFile* file, char* buffer, size_t size)
 {
-	size_t totalSize = 0;
+	WINPR_ASSERT(file);
 
-	if (!file)
-		return 0;
+	struct intentry_t
+	{
+		const char* key;
+		DWORD val;
+	};
+	const struct intentry_t settings[] = {
+		{ key_int_use_multimon, file->UseMultiMon },
+		{ key_int_maximizetocurrentdisplays, file->MaximizeToCurrentDisplays },
+		{ key_int_singlemoninwindowedmode, file->SingleMonInWindowedMode },
+		{ key_int_screen_mode_id, file->ScreenModeId },
+		{ key_int_span_monitors, file->SpanMonitors },
+		{ key_int_smart_sizing, file->SmartSizing },
+		{ key_int_dynamic_resolution, file->DynamicResolution },
+		{ key_int_enablesuperpan, file->EnableSuperSpan },
+		{ key_int_superpanaccelerationfactor, file->SuperSpanAccelerationFactor },
+		{ key_int_desktopwidth, file->DesktopWidth },
+		{ key_int_desktopheight, file->DesktopHeight },
+		{ key_int_desktop_size_id, file->DesktopSizeId },
+		{ key_int_session_bpp, file->SessionBpp },
+		{ key_int_desktopscalefactor, file->DesktopScaleFactor },
+		{ key_int_compression, file->Compression },
+		{ key_int_keyboardhook, file->KeyboardHook },
+		{ key_int_disable_ctrl_alt_del, file->DisableCtrlAltDel },
+		{ key_int_audiomode, file->AudioMode },
+		{ key_int_audioqualitymode, file->AudioQualityMode },
+		{ key_int_audiocapturemode, file->AudioCaptureMode },
+		{ key_int_encode_redirected_video_capture, file->EncodeRedirectedVideoCapture },
+		{ key_int_redirected_video_capture_encoding_quality,
+		  file->RedirectedVideoCaptureEncodingQuality },
+		{ key_int_videoplaybackmode, file->VideoPlaybackMode },
+		{ key_int_connection_type, file->ConnectionType },
+		{ key_int_networkautodetect, file->NetworkAutoDetect },
+		{ key_int_bandwidthautodetect, file->BandwidthAutoDetect },
+		{ key_int_pinconnectionbar, file->PinConnectionBar },
+		{ key_int_displayconnectionbar, file->DisplayConnectionBar },
+		{ key_int_workspaceid, file->WorkspaceId },
+		{ key_int_enableworkspacereconnect, file->EnableWorkspaceReconnect },
+		{ key_int_disable_wallpaper, file->DisableWallpaper },
+		{ key_int_allow_font_smoothing, file->AllowFontSmoothing },
+		{ key_int_allow_desktop_composition, file->AllowDesktopComposition },
+		{ key_int_disable_full_window_drag, file->DisableFullWindowDrag },
+		{ key_int_disable_menu_anims, file->DisableMenuAnims },
+		{ key_int_disable_themes, file->DisableThemes },
+		{ key_int_disable_cursor_setting, file->DisableCursorSetting },
+		{ key_int_bitmapcachesize, file->BitmapCacheSize },
+		{ key_int_bitmapcachepersistenable, file->BitmapCachePersistEnable },
+		{ key_int_server_port, file->ServerPort },
+		{ key_int_redirectdrives, file->RedirectDrives },
+		{ key_int_redirectprinters, file->RedirectPrinters },
+		{ key_int_redirectcomports, file->RedirectComPorts },
+		{ key_int_redirectlocation, file->RedirectLocation },
+		{ key_int_redirectsmartcards, file->RedirectSmartCards },
+		{ key_int_redirectclipboard, file->RedirectClipboard },
+		{ key_int_redirectposdevices, file->RedirectPosDevices },
+		{ key_int_redirectdirectx, file->RedirectDirectX },
+		{ key_int_disableprinterredirection, file->DisablePrinterRedirection },
+		{ key_int_disableclipboardredirection, file->DisableClipboardRedirection },
+		{ key_int_connect_to_console, file->ConnectToConsole },
+		{ key_int_administrative_session, file->AdministrativeSession },
+		{ key_int_autoreconnection_enabled, file->AutoReconnectionEnabled },
+		{ key_int_autoreconnect_max_retries, file->AutoReconnectMaxRetries },
+		{ key_int_public_mode, file->PublicMode },
+		{ key_int_authentication_level, file->AuthenticationLevel },
+		{ key_int_promptcredentialonce, file->PromptCredentialOnce },
+		{ key_int_prompt_for_credentials, file->PromptForCredentials },
+		{ key_int_negotiate_security_layer, file->NegotiateSecurityLayer },
+		{ key_int_enablecredsspsupport, file->EnableCredSSPSupport },
+		{ key_int_enablerdsaadauth, file->EnableRdsAadAuth },
+		{ key_int_remoteapplicationmode, file->RemoteApplicationMode },
+		{ key_int_remoteapplicationexpandcmdline, file->RemoteApplicationExpandCmdLine },
+		{ key_int_remoteapplicationexpandworkingdir, file->RemoteApplicationExpandWorkingDir },
+		{ key_int_disableconnectionsharing, file->DisableConnectionSharing },
+		{ key_int_disableremoteappcapscheck, file->DisableRemoteAppCapsCheck },
+		{ key_int_gatewayusagemethod, file->GatewayUsageMethod },
+		{ key_int_gatewayprofileusagemethod, file->GatewayProfileUsageMethod },
+		{ key_int_gatewaycredentialssource, file->GatewayCredentialsSource },
+		{ key_int_use_redirection_server_name, file->UseRedirectionServerName },
+		{ key_int_rdgiskdcproxy, file->RdgIsKdcProxy },
+		{ key_int_redirectwebauthn, file->RedirectWebauthN }
+	};
 
-	/* either buffer and size are null or non-null */
-	if ((!buffer || !size) && (buffer || size))
-		return 0;
-
-#define WRITE_SETTING_(fmt_, ...)                                                                \
-	{                                                                                            \
-		SSIZE_T res = freerdp_client_write_setting_to_buffer(&buffer, &size, fmt_, __VA_ARGS__); \
-		if (res < 0)                                                                             \
-			return 0;                                                                            \
-		totalSize += (size_t)res;                                                                \
+	SSIZE_T totalSize = 0;
+	for (size_t x = 0; x < ARRAYSIZE(settings); x++)
+	{
+		const struct intentry_t* cur = &settings[x];
+		if (~cur->val)
+		{
+			const SSIZE_T res = freerdp_client_write_setting_to_buffer(
+			    &buffer, &size, "%s:i:%" PRIu32, cur->key, cur->val);
+			if (res < 0)
+				return res;
+			totalSize += res;
+		}
 	}
 
-#define WRITE_SETTING_INT(key_, param_)                   \
-	do                                                    \
-	{                                                     \
-		if (~(param_))                                    \
-			WRITE_SETTING_("%s:i:%" PRIu32, key_, param_) \
-	} while (0)
+	return totalSize;
+}
 
-#define WRITE_SETTING_STR(key_, param_)             \
-	do                                              \
-	{                                               \
-		if (~(size_t)(param_))                      \
-			WRITE_SETTING_("%s:s:%s", key_, param_) \
-	} while (0)
+static SSIZE_T write_string_parameters(const rdpFile* file, char* buffer, size_t size)
+{
+	WINPR_ASSERT(file);
 
-	/* integer parameters */
-	WRITE_SETTING_INT(key_int_use_multimon, file->UseMultiMon);
-	WRITE_SETTING_INT(key_int_maximizetocurrentdisplays, file->MaximizeToCurrentDisplays);
-	WRITE_SETTING_INT(key_int_singlemoninwindowedmode, file->SingleMonInWindowedMode);
-	WRITE_SETTING_INT(key_int_screen_mode_id, file->ScreenModeId);
-	WRITE_SETTING_INT(key_int_span_monitors, file->SpanMonitors);
-	WRITE_SETTING_INT(key_int_smart_sizing, file->SmartSizing);
-	WRITE_SETTING_INT(key_int_dynamic_resolution, file->DynamicResolution);
-	WRITE_SETTING_INT(key_int_enablesuperpan, file->EnableSuperSpan);
-	WRITE_SETTING_INT(key_int_superpanaccelerationfactor, file->SuperSpanAccelerationFactor);
-	WRITE_SETTING_INT(key_int_desktopwidth, file->DesktopWidth);
-	WRITE_SETTING_INT(key_int_desktopheight, file->DesktopHeight);
-	WRITE_SETTING_INT(key_int_desktop_size_id, file->DesktopSizeId);
-	WRITE_SETTING_INT(key_int_session_bpp, file->SessionBpp);
-	WRITE_SETTING_INT(key_int_desktopscalefactor, file->DesktopScaleFactor);
-	WRITE_SETTING_INT(key_int_compression, file->Compression);
-	WRITE_SETTING_INT(key_int_keyboardhook, file->KeyboardHook);
-	WRITE_SETTING_INT(key_int_disable_ctrl_alt_del, file->DisableCtrlAltDel);
-	WRITE_SETTING_INT(key_int_audiomode, file->AudioMode);
-	WRITE_SETTING_INT(key_int_audioqualitymode, file->AudioQualityMode);
-	WRITE_SETTING_INT(key_int_audiocapturemode, file->AudioCaptureMode);
-	WRITE_SETTING_INT(key_int_encode_redirected_video_capture, file->EncodeRedirectedVideoCapture);
-	WRITE_SETTING_INT(key_int_redirected_video_capture_encoding_quality,
-	                  file->RedirectedVideoCaptureEncodingQuality);
-	WRITE_SETTING_INT(key_int_videoplaybackmode, file->VideoPlaybackMode);
-	WRITE_SETTING_INT(key_int_connection_type, file->ConnectionType);
-	WRITE_SETTING_INT(key_int_networkautodetect, file->NetworkAutoDetect);
-	WRITE_SETTING_INT(key_int_bandwidthautodetect, file->BandwidthAutoDetect);
-	WRITE_SETTING_INT(key_int_pinconnectionbar, file->PinConnectionBar);
-	WRITE_SETTING_INT(key_int_displayconnectionbar, file->DisplayConnectionBar);
-	WRITE_SETTING_INT(key_int_workspaceid, file->WorkspaceId);
-	WRITE_SETTING_INT(key_int_enableworkspacereconnect, file->EnableWorkspaceReconnect);
-	WRITE_SETTING_INT(key_int_disable_wallpaper, file->DisableWallpaper);
-	WRITE_SETTING_INT(key_int_allow_font_smoothing, file->AllowFontSmoothing);
-	WRITE_SETTING_INT(key_int_allow_desktop_composition, file->AllowDesktopComposition);
-	WRITE_SETTING_INT(key_int_disable_full_window_drag, file->DisableFullWindowDrag);
-	WRITE_SETTING_INT(key_int_disable_menu_anims, file->DisableMenuAnims);
-	WRITE_SETTING_INT(key_int_disable_themes, file->DisableThemes);
-	WRITE_SETTING_INT(key_int_disable_cursor_setting, file->DisableCursorSetting);
-	WRITE_SETTING_INT(key_int_bitmapcachesize, file->BitmapCacheSize);
-	WRITE_SETTING_INT(key_int_bitmapcachepersistenable, file->BitmapCachePersistEnable);
-	WRITE_SETTING_INT(key_int_server_port, file->ServerPort);
-	WRITE_SETTING_INT(key_int_redirectdrives, file->RedirectDrives);
-	WRITE_SETTING_INT(key_int_redirectprinters, file->RedirectPrinters);
-	WRITE_SETTING_INT(key_int_redirectcomports, file->RedirectComPorts);
-	WRITE_SETTING_INT(key_int_redirectlocation, file->RedirectLocation);
-	WRITE_SETTING_INT(key_int_redirectsmartcards, file->RedirectSmartCards);
-	WRITE_SETTING_INT(key_int_redirectclipboard, file->RedirectClipboard);
-	WRITE_SETTING_INT(key_int_redirectposdevices, file->RedirectPosDevices);
-	WRITE_SETTING_INT(key_int_redirectdirectx, file->RedirectDirectX);
-	WRITE_SETTING_INT(key_int_disableprinterredirection, file->DisablePrinterRedirection);
-	WRITE_SETTING_INT(key_int_disableclipboardredirection, file->DisableClipboardRedirection);
-	WRITE_SETTING_INT(key_int_connect_to_console, file->ConnectToConsole);
-	WRITE_SETTING_INT(key_int_administrative_session, file->AdministrativeSession);
-	WRITE_SETTING_INT(key_int_autoreconnection_enabled, file->AutoReconnectionEnabled);
-	WRITE_SETTING_INT(key_int_autoreconnect_max_retries, file->AutoReconnectMaxRetries);
-	WRITE_SETTING_INT(key_int_public_mode, file->PublicMode);
-	WRITE_SETTING_INT(key_int_authentication_level, file->AuthenticationLevel);
-	WRITE_SETTING_INT(key_int_promptcredentialonce, file->PromptCredentialOnce);
-	WRITE_SETTING_INT(key_int_prompt_for_credentials, file->PromptForCredentials);
-	WRITE_SETTING_INT(key_int_negotiate_security_layer, file->NegotiateSecurityLayer);
-	WRITE_SETTING_INT(key_int_enablecredsspsupport, file->EnableCredSSPSupport);
-	WRITE_SETTING_INT(key_int_enablerdsaadauth, file->EnableRdsAadAuth);
-	WRITE_SETTING_INT(key_int_remoteapplicationmode, file->RemoteApplicationMode);
-	WRITE_SETTING_INT(key_int_remoteapplicationexpandcmdline, file->RemoteApplicationExpandCmdLine);
-	WRITE_SETTING_INT(key_int_remoteapplicationexpandworkingdir,
-	                  file->RemoteApplicationExpandWorkingDir);
-	WRITE_SETTING_INT(key_int_disableconnectionsharing, file->DisableConnectionSharing);
-	WRITE_SETTING_INT(key_int_disableremoteappcapscheck, file->DisableRemoteAppCapsCheck);
-	WRITE_SETTING_INT(key_int_gatewayusagemethod, file->GatewayUsageMethod);
-	WRITE_SETTING_INT(key_int_gatewayprofileusagemethod, file->GatewayProfileUsageMethod);
-	WRITE_SETTING_INT(key_int_gatewaycredentialssource, file->GatewayCredentialsSource);
-	WRITE_SETTING_INT(key_int_use_redirection_server_name, file->UseRedirectionServerName);
-	WRITE_SETTING_INT(key_int_rdgiskdcproxy, file->RdgIsKdcProxy);
-	WRITE_SETTING_INT(key_int_redirectwebauthn, file->RedirectWebauthN);
+	struct strentry_t
+	{
+		const char* key;
+		const char* val;
+	};
+	const struct strentry_t settings[] = {
+		{ key_str_username, file->Username },
+		{ key_str_domain, file->Domain },
+		{ key_str_password, file->Password },
+		{ key_str_full_address, file->FullAddress },
+		{ key_str_alternate_full_address, file->AlternateFullAddress },
+		{ key_str_usbdevicestoredirect, file->UsbDevicesToRedirect },
+		{ key_str_camerastoredirect, file->RedirectCameras },
+		{ key_str_loadbalanceinfo, file->LoadBalanceInfo },
+		{ key_str_remoteapplicationname, file->RemoteApplicationName },
+		{ key_str_remoteapplicationicon, file->RemoteApplicationIcon },
+		{ key_str_remoteapplicationprogram, file->RemoteApplicationProgram },
+		{ key_str_remoteapplicationfile, file->RemoteApplicationFile },
+		{ key_str_remoteapplicationguid, file->RemoteApplicationGuid },
+		{ key_str_remoteapplicationcmdline, file->RemoteApplicationCmdLine },
+		{ key_str_alternate_shell, file->AlternateShell },
+		{ key_str_shell_working_directory, file->ShellWorkingDirectory },
+		{ key_str_gatewayhostname, file->GatewayHostname },
+		{ key_str_resourceprovider, file->ResourceProvider },
+		{ key_str_wvd, file->WvdEndpointPool },
+		{ key_str_geo, file->geo },
+		{ key_str_armpath, file->armpath },
+		{ key_str_aadtenantid, file->aadtenantid },
+		{ key_str_diagnosticserviceurl, file->diagnosticserviceurl },
+		{ key_str_hubdiscoverygeourl, file->hubdiscoverygeourl },
+		{ key_str_activityhint, file->activityhint },
+		{ key_str_gatewayaccesstoken, file->GatewayAccessToken },
+		{ key_str_kdcproxyname, file->KdcProxyName },
+		{ key_str_drivestoredirect, file->DrivesToRedirect },
+		{ key_str_devicestoredirect, file->DevicesToRedirect },
+		{ key_str_winposstr, file->WinPosStr },
+		{ key_str_pcb, file->PreconnectionBlob },
+		{ key_str_selectedmonitors, file->SelectedMonitors }
+	};
 
-	/* string parameters */
-	WRITE_SETTING_STR(key_str_username, file->Username);
-	WRITE_SETTING_STR(key_str_domain, file->Domain);
-	WRITE_SETTING_STR(key_str_password, file->Password);
-	WRITE_SETTING_STR(key_str_full_address, file->FullAddress);
-	WRITE_SETTING_STR(key_str_alternate_full_address, file->AlternateFullAddress);
-	WRITE_SETTING_STR(key_str_usbdevicestoredirect, file->UsbDevicesToRedirect);
-	WRITE_SETTING_STR(key_str_camerastoredirect, file->RedirectCameras);
-	WRITE_SETTING_STR(key_str_loadbalanceinfo, file->LoadBalanceInfo);
-	WRITE_SETTING_STR(key_str_remoteapplicationname, file->RemoteApplicationName);
-	WRITE_SETTING_STR(key_str_remoteapplicationicon, file->RemoteApplicationIcon);
-	WRITE_SETTING_STR(key_str_remoteapplicationprogram, file->RemoteApplicationProgram);
-	WRITE_SETTING_STR(key_str_remoteapplicationfile, file->RemoteApplicationFile);
-	WRITE_SETTING_STR(key_str_remoteapplicationguid, file->RemoteApplicationGuid);
-	WRITE_SETTING_STR(key_str_remoteapplicationcmdline, file->RemoteApplicationCmdLine);
-	WRITE_SETTING_STR(key_str_alternate_shell, file->AlternateShell);
-	WRITE_SETTING_STR(key_str_shell_working_directory, file->ShellWorkingDirectory);
-	WRITE_SETTING_STR(key_str_gatewayhostname, file->GatewayHostname);
-	WRITE_SETTING_STR(key_str_resourceprovider, file->ResourceProvider);
-	WRITE_SETTING_STR(key_str_wvd, file->WvdEndpointPool);
-	WRITE_SETTING_STR(key_str_geo, file->geo);
-	WRITE_SETTING_STR(key_str_armpath, file->armpath);
-	WRITE_SETTING_STR(key_str_aadtenantid, file->aadtenantid);
-	WRITE_SETTING_STR(key_str_diagnosticserviceurl, file->diagnosticserviceurl);
-	WRITE_SETTING_STR(key_str_hubdiscoverygeourl, file->hubdiscoverygeourl);
-	WRITE_SETTING_STR(key_str_activityhint, file->activityhint);
-	WRITE_SETTING_STR(key_str_gatewayaccesstoken, file->GatewayAccessToken);
-	WRITE_SETTING_STR(key_str_kdcproxyname, file->KdcProxyName);
-	WRITE_SETTING_STR(key_str_drivestoredirect, file->DrivesToRedirect);
-	WRITE_SETTING_STR(key_str_devicestoredirect, file->DevicesToRedirect);
-	WRITE_SETTING_STR(key_str_winposstr, file->WinPosStr);
-	WRITE_SETTING_STR(key_str_pcb, file->PreconnectionBlob);
-	WRITE_SETTING_STR(key_str_selectedmonitors, file->SelectedMonitors);
+	SSIZE_T totalSize = 0;
+	for (size_t x = 0; x < ARRAYSIZE(settings); x++)
+	{
+		const struct strentry_t* cur = &settings[x];
+		if (~(size_t)(cur->val))
+		{
+			const SSIZE_T res = freerdp_client_write_setting_to_buffer(&buffer, &size, "%s:s:%s",
+			                                                           cur->key, cur->val);
+			if (res < 0)
+				return res;
+			totalSize += res;
+		}
+	}
 
+	return totalSize;
+}
+
+static SSIZE_T write_custom_parameters(const rdpFile* file, char* buffer, size_t size)
+{
+	WINPR_ASSERT(file);
+
+	SSIZE_T totalSize = 0;
 	/* custom parameters */
 	for (size_t i = 0; i < file->lineCount; ++i)
 	{
@@ -1638,21 +1670,55 @@ size_t freerdp_client_write_rdp_file_buffer(const rdpFile* file, char* buffer, s
 			res = freerdp_client_write_setting_to_buffer(&buffer, &size, "%s:s:%s", curLine->name,
 			                                             curLine->sValue);
 		if (res < 0)
-			return 0;
+			return res;
 
-		totalSize += (size_t)res;
+		totalSize += res;
 	}
+	return totalSize;
+}
 
+size_t freerdp_client_write_rdp_file_buffer(const rdpFile* file, char* buffer, size_t size)
+{
+	size_t totalSize = 0;
+
+	if (!file)
+		return 0;
+
+	/* either buffer and size are null or non-null */
+	if ((!buffer || !size) && (buffer || size))
+		return 0;
+
+	/* integer parameters */
+	const SSIZE_T intsize = write_int_parameters(file, buffer, size);
+	if (intsize < 0)
+		return 0;
+	totalSize += (size_t)intsize;
+	if (buffer)
+		buffer += intsize;
+
+	/* string parameters */
+	const SSIZE_T stringsize = write_string_parameters(file, buffer, size);
+	if (stringsize < 0)
+		return 0;
+	totalSize += (size_t)stringsize;
+	if (buffer)
+		buffer += stringsize;
+
+	/* custom parameters */
+	const SSIZE_T customsize = write_custom_parameters(file, buffer, size);
+	if (customsize < 0)
+		return 0;
+	totalSize += (size_t)customsize;
 	return totalSize;
 }
 
 static ADDIN_ARGV* rdp_file_to_args(const char* channel, const char* values)
 {
 	size_t count = 0;
-	char** p = NULL;
-	ADDIN_ARGV* args = freerdp_addin_argv_new(0, NULL);
+	char** p = nullptr;
+	ADDIN_ARGV* args = freerdp_addin_argv_new(0, nullptr);
 	if (!args)
-		return NULL;
+		return nullptr;
 	if (!freerdp_addin_argv_add_argument(args, channel))
 		goto fail;
 
@@ -1678,15 +1744,57 @@ static ADDIN_ARGV* rdp_file_to_args(const char* channel, const char* values)
 fail:
 	CommandLineParserFree(p);
 	freerdp_addin_argv_free(args);
-	return NULL;
+	return nullptr;
 }
 
-BOOL freerdp_client_populate_settings_from_rdp_file(const rdpFile* file, rdpSettings* settings)
+BOOL freerdp_client_populate_settings_from_rdp_file_unchecked(const rdpFile* file,
+                                                              rdpSettings* settings)
 {
-	BOOL setDefaultConnectionType = TRUE;
-
 	if (!file || !settings)
 		return FALSE;
+
+	/* Start with connection type.
+	 * This setting initializes certain defaults which might be overridden by later options.
+	 */
+	if (~file->BandwidthAutoDetect)
+	{
+		if (file->BandwidthAutoDetect != 0)
+		{
+			if ((~file->NetworkAutoDetect) && (file->NetworkAutoDetect == 0))
+			{
+				WLog_WARN(TAG,
+				          "Got networkautodetect:i:%" PRIu32 " and bandwidthautodetect:i:%" PRIu32
+				          ". Correcting to networkautodetect:i:1",
+				          file->NetworkAutoDetect, file->BandwidthAutoDetect);
+				WLog_WARN(TAG,
+				          "Add networkautodetect:i:1 to your RDP file to eliminate this warning.");
+			}
+		}
+		if (!freerdp_settings_set_bool(settings, FreeRDP_NetworkAutoDetect,
+		                               (file->BandwidthAutoDetect != 0) ||
+		                                   (file->NetworkAutoDetect != 0)))
+			return FALSE;
+	}
+
+	if (~file->NetworkAutoDetect)
+	{
+		if (file->NetworkAutoDetect != 0)
+		{
+			if ((~file->BandwidthAutoDetect) && (file->BandwidthAutoDetect == 0))
+			{
+				WLog_WARN(TAG,
+				          "Got networkautodetect:i:%" PRIu32 " and bandwidthautodetect:i:%" PRIu32
+				          ". Correcting to bandwidthautodetect:i:1",
+				          file->NetworkAutoDetect, file->BandwidthAutoDetect);
+				WLog_WARN(
+				    TAG, "Add bandwidthautodetect:i:1 to your RDP file to eliminate this warning.");
+			}
+		}
+		if (!freerdp_settings_set_bool(settings, FreeRDP_NetworkAutoDetect,
+		                               (file->BandwidthAutoDetect != 0) ||
+		                                   (file->NetworkAutoDetect != 0)))
+			return FALSE;
+	}
 
 	if (~((size_t)file->Domain))
 	{
@@ -1696,8 +1804,8 @@ BOOL freerdp_client_populate_settings_from_rdp_file(const rdpFile* file, rdpSett
 
 	if (~((size_t)file->Username))
 	{
-		char* user = NULL;
-		char* domain = NULL;
+		char* user = nullptr;
+		char* domain = nullptr;
 
 		if (!freerdp_parse_username(file->Username, &user, &domain))
 			return FALSE;
@@ -1722,7 +1830,7 @@ BOOL freerdp_client_populate_settings_from_rdp_file(const rdpFile* file, rdpSett
 	}
 
 	{
-		const char* address = NULL;
+		const char* address = nullptr;
 
 		/* With MSTSC alternate full address always wins,
 		 * so mimic this. */
@@ -1734,7 +1842,7 @@ BOOL freerdp_client_populate_settings_from_rdp_file(const rdpFile* file, rdpSett
 		if (address)
 		{
 			int port = -1;
-			char* host = NULL;
+			char* host = nullptr;
 
 			if (!freerdp_parse_hostname(address, &host, &port))
 				return FALSE;
@@ -1846,7 +1954,8 @@ BOOL freerdp_client_populate_settings_from_rdp_file(const rdpFile* file, rdpSett
 
 	if (~file->EnableRdsAadAuth)
 	{
-		if (!freerdp_settings_set_bool(settings, FreeRDP_AadSecurity, file->EnableRdsAadAuth != 0))
+		const BOOL val = file->EnableRdsAadAuth != 0;
+		if (!freerdp_settings_set_bool(settings, FreeRDP_AadSecurity, val))
 			return FALSE;
 	}
 
@@ -1882,15 +1991,13 @@ BOOL freerdp_client_populate_settings_from_rdp_file(const rdpFile* file, rdpSett
 		 * 1: The remote session will appear in a window.
 		 * 2: The remote session will appear full screen.
 		 */
-		if (!freerdp_settings_set_bool(settings, FreeRDP_Fullscreen,
-		                               (file->ScreenModeId == 2) ? TRUE : FALSE))
+		if (!freerdp_settings_set_bool(settings, FreeRDP_Fullscreen, (file->ScreenModeId == 2)))
 			return FALSE;
 	}
 
 	if (~(file->SmartSizing))
 	{
-		if (!freerdp_settings_set_bool(settings, FreeRDP_SmartSizing,
-		                               (file->SmartSizing == 1) ? TRUE : FALSE))
+		if (!freerdp_settings_set_bool(settings, FreeRDP_SmartSizing, (file->SmartSizing == 1)))
 			return FALSE;
 		/**
 		 *  SmartSizingWidth and SmartSizingHeight:
@@ -1944,9 +2051,8 @@ BOOL freerdp_client_populate_settings_from_rdp_file(const rdpFile* file, rdpSett
 
 	if (~file->ConnectionType)
 	{
-		if (!freerdp_set_connection_type(settings, file->ConnectionType))
+		if (!freerdp_settings_set_uint32(settings, FreeRDP_ConnectionType, file->ConnectionType))
 			return FALSE;
-		setDefaultConnectionType = FALSE;
 	}
 
 	if (~file->AudioMode)
@@ -1991,7 +2097,7 @@ BOOL freerdp_client_populate_settings_from_rdp_file(const rdpFile* file, rdpSett
 	if (~((size_t)file->GatewayHostname))
 	{
 		int port = -1;
-		char* host = NULL;
+		char* host = nullptr;
 
 		if (!freerdp_parse_hostname(file->GatewayHostname, &host, &port))
 			return FALSE;
@@ -2207,55 +2313,6 @@ BOOL freerdp_client_populate_settings_from_rdp_file(const rdpFile* file, rdpSett
 			return FALSE;
 	}
 
-	if (~file->BandwidthAutoDetect)
-	{
-		if (file->BandwidthAutoDetect != 0)
-		{
-			if ((~file->NetworkAutoDetect) && (file->NetworkAutoDetect == 0))
-			{
-				WLog_WARN(TAG,
-				          "Got networkautodetect:i:%" PRIu32 " and bandwidthautodetect:i:%" PRIu32
-				          ". Correcting to networkautodetect:i:1",
-				          file->NetworkAutoDetect, file->BandwidthAutoDetect);
-				WLog_WARN(TAG,
-				          "Add networkautodetect:i:1 to your RDP file to eliminate this warning.");
-			}
-
-			if (!freerdp_set_connection_type(settings, CONNECTION_TYPE_AUTODETECT))
-				return FALSE;
-			setDefaultConnectionType = FALSE;
-		}
-		if (!freerdp_settings_set_bool(settings, FreeRDP_NetworkAutoDetect,
-		                               (file->BandwidthAutoDetect != 0) ||
-		                                   (file->NetworkAutoDetect != 0)))
-			return FALSE;
-	}
-
-	if (~file->NetworkAutoDetect)
-	{
-		if (file->NetworkAutoDetect != 0)
-		{
-			if ((~file->BandwidthAutoDetect) && (file->BandwidthAutoDetect == 0))
-			{
-				WLog_WARN(TAG,
-				          "Got networkautodetect:i:%" PRIu32 " and bandwidthautodetect:i:%" PRIu32
-				          ". Correcting to bandwidthautodetect:i:1",
-				          file->NetworkAutoDetect, file->BandwidthAutoDetect);
-				WLog_WARN(
-				    TAG, "Add bandwidthautodetect:i:1 to your RDP file to eliminate this warning.");
-			}
-
-			if (!freerdp_set_connection_type(settings, CONNECTION_TYPE_AUTODETECT))
-				return FALSE;
-
-			setDefaultConnectionType = FALSE;
-		}
-		if (!freerdp_settings_set_bool(settings, FreeRDP_NetworkAutoDetect,
-		                               (file->BandwidthAutoDetect != 0) ||
-		                                   (file->NetworkAutoDetect != 0)))
-			return FALSE;
-	}
-
 	if (~file->AutoReconnectionEnabled)
 	{
 		if (!freerdp_settings_set_bool(settings, FreeRDP_AutoReconnectionEnabled,
@@ -2326,7 +2383,7 @@ BOOL freerdp_client_populate_settings_from_rdp_file(const rdpFile* file, rdpSett
 	{
 		size_t count = 0;
 
-		char** ptr = CommandLineParseCommaSeparatedValuesEx(LOCATION_CHANNEL_NAME, NULL, &count);
+		char** ptr = CommandLineParseCommaSeparatedValuesEx(LOCATION_CHANNEL_NAME, nullptr, &count);
 		const BOOL rc =
 		    freerdp_client_add_dynamic_channel(settings, count, (const char* const*)ptr);
 		CommandLineParserFree(ptr);
@@ -2391,7 +2448,7 @@ BOOL freerdp_client_populate_settings_from_rdp_file(const rdpFile* file, rdpSett
 		BOOL status = TRUE;
 		if (~file->EncodeRedirectedVideoCapture)
 		{
-			char encode[64] = { 0 };
+			char encode[64] = WINPR_C_ARRAY_INIT;
 			(void)_snprintf(encode, sizeof(encode), "encode:%" PRIu32,
 			                file->EncodeRedirectedVideoCapture);
 			if (!freerdp_addin_argv_add_argument(args, encode))
@@ -2399,7 +2456,7 @@ BOOL freerdp_client_populate_settings_from_rdp_file(const rdpFile* file, rdpSett
 		}
 		if (~file->RedirectedVideoCaptureEncodingQuality)
 		{
-			char quality[64] = { 0 };
+			char quality[64] = WINPR_C_ARRAY_INIT;
 			(void)_snprintf(quality, sizeof(quality), "quality:%" PRIu32,
 			                file->RedirectedVideoCaptureEncodingQuality);
 			if (!freerdp_addin_argv_add_argument(args, quality))
@@ -2455,9 +2512,9 @@ BOOL freerdp_client_populate_settings_from_rdp_file(const rdpFile* file, rdpSett
 	{
 		size_t count = 0;
 		char** ptr = CommandLineParseCommaSeparatedValues(file->SelectedMonitors, &count);
-		UINT32* list = NULL;
+		UINT32* list = nullptr;
 
-		if (!freerdp_settings_set_pointer_len(settings, FreeRDP_MonitorIds, NULL, count))
+		if (!freerdp_settings_set_pointer_len(settings, FreeRDP_MonitorIds, nullptr, count))
 		{
 			CommandLineParserFree(ptr);
 			return FALSE;
@@ -2472,7 +2529,7 @@ BOOL freerdp_client_populate_settings_from_rdp_file(const rdpFile* file, rdpSett
 		{
 			unsigned long val = 0;
 			errno = 0;
-			val = strtoul(ptr[x], NULL, 0);
+			val = strtoul(ptr[x], nullptr, 0);
 			if ((val >= UINT32_MAX) && (errno != 0))
 			{
 				CommandLineParserFree(ptr);
@@ -2487,11 +2544,8 @@ BOOL freerdp_client_populate_settings_from_rdp_file(const rdpFile* file, rdpSett
 	if (~file->DynamicResolution)
 	{
 		const BOOL val = file->DynamicResolution != 0;
-		if (val)
-		{
-			if (!freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, TRUE))
-				return FALSE;
-		}
+		if (!freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, val))
+			return FALSE;
 		if (!freerdp_settings_set_bool(settings, FreeRDP_DynamicResolutionUpdate, val))
 			return FALSE;
 	}
@@ -2536,7 +2590,7 @@ BOOL freerdp_client_populate_settings_from_rdp_file(const rdpFile* file, rdpSett
 			return FALSE;
 	}
 
-	if (~((size_t)file->RdgIsKdcProxy))
+	if (~file->RdgIsKdcProxy)
 	{
 		if (!freerdp_settings_set_bool(settings, FreeRDP_KerberosRdgIsProxy,
 		                               file->RdgIsKdcProxy != 0))
@@ -2546,7 +2600,7 @@ BOOL freerdp_client_populate_settings_from_rdp_file(const rdpFile* file, rdpSett
 	if (file->args->argc > 1)
 	{
 		WCHAR* ConnectionFile =
-		    freerdp_settings_get_string_as_utf16(settings, FreeRDP_ConnectionFile, NULL);
+		    freerdp_settings_get_string_as_utf16(settings, FreeRDP_ConnectionFile, nullptr);
 
 		if (freerdp_client_settings_parse_command_line(settings, file->args->argc, file->args->argv,
 		                                               FALSE) < 0)
@@ -2562,19 +2616,129 @@ BOOL freerdp_client_populate_settings_from_rdp_file(const rdpFile* file, rdpSett
 			return FALSE;
 	}
 
-	if (setDefaultConnectionType)
+	return TRUE;
+}
+
+static BOOL freerdp_apply_connection_type_from_file(const rdpFile* file, rdpSettings* settings,
+                                                    UINT32 type)
+{
+	struct network_settings
 	{
-		if (!freerdp_set_connection_type(settings, CONNECTION_TYPE_AUTODETECT))
+		FreeRDP_Settings_Keys_Bool id;
+		BOOL apply;
+		BOOL value[7];
+	};
+	WINPR_ASSERT(file);
+
+	const struct network_settings config[] = { { FreeRDP_DisableWallpaper,
+		                                         (~file->DisableWallpaper) == 0,
+		                                         { TRUE, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE } },
+		                                       { FreeRDP_AllowFontSmoothing,
+		                                         (~file->AllowFontSmoothing) == 0,
+		                                         { FALSE, FALSE, FALSE, FALSE, TRUE, TRUE, TRUE } },
+		                                       { FreeRDP_AllowDesktopComposition,
+		                                         (~file->AllowDesktopComposition) == 0,
+		                                         { FALSE, FALSE, TRUE, TRUE, TRUE, TRUE, TRUE } },
+		                                       { FreeRDP_DisableFullWindowDrag,
+		                                         (~file->DisableFullWindowDrag) == 0,
+		                                         { TRUE, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE } },
+		                                       { FreeRDP_DisableMenuAnims,
+		                                         (~file->DisableMenuAnims) == 0,
+		                                         { TRUE, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE } },
+		                                       { FreeRDP_DisableThemes,
+		                                         (~file->DisableThemes) == 0,
+		                                         { TRUE, FALSE, FALSE, FALSE, FALSE, FALSE,
+		                                           FALSE } } };
+
+	switch (type)
+	{
+		case CONNECTION_TYPE_INVALID:
+			return TRUE;
+
+		case CONNECTION_TYPE_MODEM:
+		case CONNECTION_TYPE_BROADBAND_LOW:
+		case CONNECTION_TYPE_BROADBAND_HIGH:
+		case CONNECTION_TYPE_SATELLITE:
+		case CONNECTION_TYPE_WAN:
+		case CONNECTION_TYPE_LAN:
+		case CONNECTION_TYPE_AUTODETECT:
+			break;
+		default:
+			WLog_WARN(TAG, "Unknown ConnectionType %" PRIu32 ", aborting", type);
+			return FALSE;
+	}
+
+	for (size_t x = 0; x < ARRAYSIZE(config); x++)
+	{
+		const struct network_settings* cur = &config[x];
+		if (!cur->apply)
+			continue;
+
+		if (!freerdp_settings_set_bool(settings, cur->id, cur->value[type - 1]))
+			return FALSE;
+	}
+	return TRUE;
+}
+
+static BOOL freerdp_set_connection_type_from_file(const rdpFile* file, rdpSettings* settings,
+                                                  UINT32 type)
+{
+	WINPR_ASSERT(file);
+	if (!freerdp_settings_set_uint32(settings, FreeRDP_ConnectionType, type))
+		return FALSE;
+
+	switch (type)
+	{
+		case CONNECTION_TYPE_INVALID:
+		case CONNECTION_TYPE_MODEM:
+		case CONNECTION_TYPE_BROADBAND_LOW:
+		case CONNECTION_TYPE_SATELLITE:
+		case CONNECTION_TYPE_BROADBAND_HIGH:
+		case CONNECTION_TYPE_WAN:
+		case CONNECTION_TYPE_LAN:
+			if (!freerdp_apply_connection_type_from_file(file, settings, type))
+				return FALSE;
+			break;
+		case CONNECTION_TYPE_AUTODETECT:
+			if (!freerdp_apply_connection_type_from_file(file, settings, type))
+				return FALSE;
+			/* Automatically activate GFX and RFX codec support */
+#ifdef WITH_GFX_H264
+			if (!freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444v2, TRUE) ||
+			    !freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444, TRUE) ||
+			    !freerdp_settings_set_bool(settings, FreeRDP_GfxH264, TRUE))
+				return FALSE;
+#endif
+			if (!freerdp_settings_set_bool(settings, FreeRDP_RemoteFxCodec, TRUE) ||
+			    !freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, TRUE))
+				return FALSE;
+			break;
+		default:
+			WLog_WARN(TAG, "Unknown ConnectionType %" PRIu32 ", aborting", type);
 			return FALSE;
 	}
 
 	return TRUE;
 }
 
+BOOL freerdp_client_populate_settings_from_rdp_file(const rdpFile* file, rdpSettings* settings)
+{
+	if (!freerdp_client_populate_settings_from_rdp_file_unchecked(file, settings))
+		return FALSE;
+
+	DWORD type = freerdp_settings_get_uint32(settings, FreeRDP_ConnectionType);
+	if ((~file->ConnectionType) == 0)
+	{
+		if (freerdp_settings_get_bool(settings, FreeRDP_NetworkAutoDetect))
+			type = CONNECTION_TYPE_AUTODETECT;
+	}
+	return freerdp_set_connection_type_from_file(file, settings, type);
+}
+
 static rdpFileLine* freerdp_client_rdp_file_find_line_by_name(const rdpFile* file, const char* name)
 {
 	BOOL bFound = FALSE;
-	rdpFileLine* line = NULL;
+	rdpFileLine* line = nullptr;
 
 	for (size_t index = 0; index < file->lineCount; index++)
 	{
@@ -2590,7 +2754,7 @@ static rdpFileLine* freerdp_client_rdp_file_find_line_by_name(const rdpFile* fil
 		}
 	}
 
-	return (bFound) ? line : NULL;
+	return (bFound) ? line : nullptr;
 }
 /**
  * Set a string option to a rdpFile
@@ -2606,8 +2770,8 @@ int freerdp_client_rdp_file_set_string_option(rdpFile* file, const char* name, c
 
 const char* freerdp_client_rdp_file_get_string_option(const rdpFile* file, const char* name)
 {
-	LPSTR* value = NULL;
-	rdpFileLine* line = NULL;
+	LPSTR* value = nullptr;
+	rdpFileLine* line = nullptr;
 
 	rdpFile* wfile = WINPR_CAST_CONST_PTR_AWAY(file, rdpFile*);
 	if (freerdp_client_rdp_file_find_string_entry(wfile, name, &value, &line))
@@ -2618,7 +2782,7 @@ const char* freerdp_client_rdp_file_get_string_option(const rdpFile* file, const
 			return line->sValue;
 	}
 
-	return NULL;
+	return nullptr;
 }
 
 int freerdp_client_rdp_file_set_integer_option(rdpFile* file, const char* name, int value)
@@ -2628,8 +2792,8 @@ int freerdp_client_rdp_file_set_integer_option(rdpFile* file, const char* name, 
 
 int freerdp_client_rdp_file_get_integer_option(const rdpFile* file, const char* name)
 {
-	DWORD* value = NULL;
-	rdpFileLine* line = NULL;
+	DWORD* value = nullptr;
+	rdpFileLine* line = nullptr;
 
 	rdpFile* wfile = WINPR_CAST_CONST_PTR_AWAY(file, rdpFile*);
 	if (freerdp_client_rdp_file_find_integer_entry(wfile, name, &value, &line))
@@ -2659,18 +2823,18 @@ rdpFile* freerdp_client_rdp_file_new_ex(DWORD flags)
 	rdpFile* file = (rdpFile*)calloc(1, sizeof(rdpFile));
 
 	if (!file)
-		return NULL;
+		return nullptr;
 
 	file->flags = flags;
 
 	FillMemory(file, sizeof(rdpFile), 0xFF);
-	file->lines = NULL;
+	file->lines = nullptr;
 	file->lineCount = 0;
 	file->lineSize = 32;
 	file->GatewayProfileUsageMethod = 1;
 	file->lines = (rdpFileLine*)calloc(file->lineSize, sizeof(rdpFileLine));
 
-	file->args = freerdp_addin_argv_new(0, NULL);
+	file->args = freerdp_addin_argv_new(0, nullptr);
 	if (!file->lines || !file->args)
 		goto fail;
 
@@ -2683,7 +2847,7 @@ fail:
 	WINPR_PRAGMA_DIAG_IGNORED_MISMATCHED_DEALLOC
 	freerdp_client_rdp_file_free(file);
 	WINPR_PRAGMA_DIAG_POP
-	return NULL;
+	return nullptr;
 }
 void freerdp_client_rdp_file_free(rdpFile* file)
 {

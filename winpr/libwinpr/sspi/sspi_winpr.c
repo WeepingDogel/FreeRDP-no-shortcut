@@ -51,9 +51,6 @@ static const SecPkgInfoW* SecPkgInfoW_LIST[] = { &NTLM_SecPkgInfoW, &KERBEROS_Se
 	                                             &NEGOTIATE_SecPkgInfoW, &CREDSSP_SecPkgInfoW,
 	                                             &SCHANNEL_SecPkgInfoW };
 
-static SecurityFunctionTableA winpr_SecurityFunctionTableA;
-static SecurityFunctionTableW winpr_SecurityFunctionTableW;
-
 typedef struct
 {
 	const SEC_CHAR* Name;
@@ -74,7 +71,7 @@ static const SecurityFunctionTableA_NAME SecurityFunctionTableA_NAME_LIST[] = {
 	{ "Schannel", &SCHANNEL_SecurityFunctionTableA }
 };
 
-static WCHAR BUFFER_NAME_LIST_W[5][32] = { 0 };
+static WCHAR BUFFER_NAME_LIST_W[5][32] = WINPR_C_ARRAY_INIT;
 
 static const SecurityFunctionTableW_NAME SecurityFunctionTableW_NAME_LIST[] = {
 	{ BUFFER_NAME_LIST_W[0], &NTLM_SecurityFunctionTableW },
@@ -83,9 +80,6 @@ static const SecurityFunctionTableW_NAME SecurityFunctionTableW_NAME_LIST[] = {
 	{ BUFFER_NAME_LIST_W[3], &CREDSSP_SecurityFunctionTableW },
 	{ BUFFER_NAME_LIST_W[4], &SCHANNEL_SecurityFunctionTableW }
 };
-
-#define SecHandle_LOWER_MAX 0xFFFFFFFF
-#define SecHandle_UPPER_MAX 0xFFFFFFFE
 
 typedef struct
 {
@@ -100,12 +94,12 @@ typedef struct
 	CONTEXT_BUFFER_ALLOC_ENTRY* entries;
 } CONTEXT_BUFFER_ALLOC_TABLE;
 
-static CONTEXT_BUFFER_ALLOC_TABLE ContextBufferAllocTable = { 0 };
+static CONTEXT_BUFFER_ALLOC_TABLE ContextBufferAllocTable = WINPR_C_ARRAY_INIT;
 
 static int sspi_ContextBufferAllocTableNew(void)
 {
 	size_t size = 0;
-	ContextBufferAllocTable.entries = NULL;
+	ContextBufferAllocTable.entries = nullptr;
 	ContextBufferAllocTable.cEntries = 0;
 	ContextBufferAllocTable.cMaxEntries = 4;
 	size = sizeof(CONTEXT_BUFFER_ALLOC_ENTRY) * ContextBufferAllocTable.cMaxEntries;
@@ -120,7 +114,7 @@ static int sspi_ContextBufferAllocTableNew(void)
 static int sspi_ContextBufferAllocTableGrow(void)
 {
 	size_t size = 0;
-	CONTEXT_BUFFER_ALLOC_ENTRY* entries = NULL;
+	CONTEXT_BUFFER_ALLOC_ENTRY* entries = nullptr;
 	ContextBufferAllocTable.cEntries = 0;
 	ContextBufferAllocTable.cMaxEntries *= 2;
 	size = sizeof(CONTEXT_BUFFER_ALLOC_ENTRY) * ContextBufferAllocTable.cMaxEntries;
@@ -150,12 +144,12 @@ static void sspi_ContextBufferAllocTableFree(void)
 
 	ContextBufferAllocTable.cEntries = ContextBufferAllocTable.cMaxEntries = 0;
 	free(ContextBufferAllocTable.entries);
-	ContextBufferAllocTable.entries = NULL;
+	ContextBufferAllocTable.entries = nullptr;
 }
 
-static void* sspi_ContextBufferAlloc(UINT32 allocatorIndex, size_t size)
+void* sspi_ContextBufferAlloc(UINT32 allocatorIndex, size_t size)
 {
-	void* contextBuffer = NULL;
+	void* contextBuffer = nullptr;
 
 	for (UINT32 index = 0; index < ContextBufferAllocTable.cMaxEntries; index++)
 	{
@@ -164,7 +158,7 @@ static void* sspi_ContextBufferAlloc(UINT32 allocatorIndex, size_t size)
 			contextBuffer = calloc(1, size);
 
 			if (!contextBuffer)
-				return NULL;
+				return nullptr;
 
 			ContextBufferAllocTable.cEntries++;
 			ContextBufferAllocTable.entries[index].contextBuffer = contextBuffer;
@@ -176,7 +170,7 @@ static void* sspi_ContextBufferAlloc(UINT32 allocatorIndex, size_t size)
 	/* no available entry was found, the table needs to be grown */
 
 	if (sspi_ContextBufferAllocTableGrow() < 0)
-		return NULL;
+		return nullptr;
 
 	/* the next call to sspi_ContextBufferAlloc() should now succeed */
 	return sspi_ContextBufferAlloc(allocatorIndex, size);
@@ -184,7 +178,7 @@ static void* sspi_ContextBufferAlloc(UINT32 allocatorIndex, size_t size)
 
 SSPI_CREDENTIALS* sspi_CredentialsNew(void)
 {
-	SSPI_CREDENTIALS* credentials = NULL;
+	SSPI_CREDENTIALS* credentials = nullptr;
 	credentials = (SSPI_CREDENTIALS*)calloc(1, sizeof(SSPI_CREDENTIALS));
 	return credentials;
 }
@@ -230,12 +224,12 @@ void sspi_CredentialsFree(SSPI_CREDENTIALS* credentials)
 void* sspi_SecBufferAlloc(PSecBuffer SecBuffer, ULONG size)
 {
 	if (!SecBuffer)
-		return NULL;
+		return nullptr;
 
 	SecBuffer->pvBuffer = calloc(1, size);
 
 	if (!SecBuffer->pvBuffer)
-		return NULL;
+		return nullptr;
 
 	SecBuffer->cbBuffer = size;
 	return SecBuffer->pvBuffer;
@@ -250,7 +244,7 @@ void sspi_SecBufferFree(PSecBuffer SecBuffer)
 		memset(SecBuffer->pvBuffer, 0, SecBuffer->cbBuffer);
 
 	free(SecBuffer->pvBuffer);
-	SecBuffer->pvBuffer = NULL;
+	SecBuffer->pvBuffer = nullptr;
 	SecBuffer->cbBuffer = 0;
 }
 
@@ -259,7 +253,7 @@ SecHandle* sspi_SecureHandleAlloc(void)
 	SecHandle* handle = (SecHandle*)calloc(1, sizeof(SecHandle));
 
 	if (!handle)
-		return NULL;
+		return nullptr;
 
 	SecInvalidateHandle(handle);
 	return handle;
@@ -267,10 +261,10 @@ SecHandle* sspi_SecureHandleAlloc(void)
 
 void* sspi_SecureHandleGetLowerPointer(SecHandle* handle)
 {
-	void* pointer = NULL;
+	void* pointer = nullptr;
 
 	if (!handle || !SecIsValidHandle(handle) || !handle->dwLower)
-		return NULL;
+		return nullptr;
 
 	pointer = (void*)~((size_t)handle->dwLower);
 	return pointer;
@@ -295,10 +289,10 @@ void sspi_SecureHandleSetLowerPointer(SecHandle* handle, void* pointer)
 
 void* sspi_SecureHandleGetUpperPointer(SecHandle* handle)
 {
-	void* pointer = NULL;
+	void* pointer = nullptr;
 
 	if (!handle || !SecIsValidHandle(handle) || !handle->dwUpper)
-		return NULL;
+		return nullptr;
 
 	pointer = (void*)~((size_t)handle->dwUpper);
 	return pointer;
@@ -330,7 +324,7 @@ static BOOL copy(WCHAR** dst, ULONG* dstLen, const WCHAR* what, size_t len)
 	WINPR_ASSERT(dst);
 	WINPR_ASSERT(dstLen);
 
-	*dst = NULL;
+	*dst = nullptr;
 	*dstLen = 0;
 
 	if (len > UINT32_MAX)
@@ -347,7 +341,7 @@ static BOOL copy(WCHAR** dst, ULONG* dstLen, const WCHAR* what, size_t len)
 		return FALSE;
 
 	memcpy(*dst, what, len * sizeof(WCHAR));
-	*dstLen = (UINT32)len;
+	*dstLen = WINPR_ASSERTING_INT_CAST(UINT32, len);
 	return TRUE;
 }
 
@@ -386,9 +380,9 @@ int sspi_SetAuthIdentityA(SEC_WINNT_AUTH_IDENTITY* identity, const char* user, c
 	size_t unicodeUserLenW = 0;
 	size_t unicodeDomainLenW = 0;
 	size_t unicodePasswordLenW = 0;
-	LPWSTR unicodeUser = NULL;
-	LPWSTR unicodeDomain = NULL;
-	LPWSTR unicodePassword = NULL;
+	LPWSTR unicodeUser = nullptr;
+	LPWSTR unicodeDomain = nullptr;
+	LPWSTR unicodePassword = nullptr;
 
 	if (user)
 		unicodeUser = ConvertUtf8ToWCharAlloc(user, &unicodeUserLenW);
@@ -596,12 +590,12 @@ BOOL sspi_CopyAuthIdentityFieldsA(const SEC_WINNT_AUTH_IDENTITY_INFO* identity, 
                                   char** pDomain, char** pPassword)
 {
 	BOOL success = FALSE;
-	const char* UserA = NULL;
-	const char* DomainA = NULL;
-	const char* PasswordA = NULL;
-	const WCHAR* UserW = NULL;
-	const WCHAR* DomainW = NULL;
-	const WCHAR* PasswordW = NULL;
+	const char* UserA = nullptr;
+	const char* DomainA = nullptr;
+	const char* PasswordA = nullptr;
+	const WCHAR* UserW = nullptr;
+	const WCHAR* DomainW = nullptr;
+	const WCHAR* PasswordW = nullptr;
 	UINT32 UserLength = 0;
 	UINT32 DomainLength = 0;
 	UINT32 PasswordLength = 0;
@@ -609,7 +603,7 @@ BOOL sspi_CopyAuthIdentityFieldsA(const SEC_WINNT_AUTH_IDENTITY_INFO* identity, 
 	if (!identity || !pUser || !pDomain || !pPassword)
 		return FALSE;
 
-	*pUser = *pDomain = *pPassword = NULL;
+	*pUser = *pDomain = *pPassword = nullptr;
 
 	UINT32 identityFlags = sspi_GetAuthIdentityFlags(identity);
 
@@ -659,21 +653,21 @@ BOOL sspi_CopyAuthIdentityFieldsA(const SEC_WINNT_AUTH_IDENTITY_INFO* identity, 
 
 		if (UserW && (UserLength > 0))
 		{
-			*pUser = ConvertWCharNToUtf8Alloc(UserW, UserLength, NULL);
+			*pUser = ConvertWCharNToUtf8Alloc(UserW, UserLength, nullptr);
 			if (!(*pUser))
 				goto cleanup;
 		}
 
 		if (DomainW && (DomainLength > 0))
 		{
-			*pDomain = ConvertWCharNToUtf8Alloc(DomainW, DomainLength, NULL);
+			*pDomain = ConvertWCharNToUtf8Alloc(DomainW, DomainLength, nullptr);
 			if (!(*pDomain))
 				goto cleanup;
 		}
 
 		if (PasswordW && (PasswordLength > 0))
 		{
-			*pPassword = ConvertWCharNToUtf8Alloc(PasswordW, PasswordLength, NULL);
+			*pPassword = ConvertWCharNToUtf8Alloc(PasswordW, PasswordLength, nullptr);
 			if (!(*pPassword))
 				goto cleanup;
 		}
@@ -689,12 +683,12 @@ BOOL sspi_CopyAuthIdentityFieldsW(const SEC_WINNT_AUTH_IDENTITY_INFO* identity, 
                                   WCHAR** pDomain, WCHAR** pPassword)
 {
 	BOOL success = FALSE;
-	const char* UserA = NULL;
-	const char* DomainA = NULL;
-	const char* PasswordA = NULL;
-	const WCHAR* UserW = NULL;
-	const WCHAR* DomainW = NULL;
-	const WCHAR* PasswordW = NULL;
+	const char* UserA = nullptr;
+	const char* DomainA = nullptr;
+	const char* PasswordA = nullptr;
+	const WCHAR* UserW = nullptr;
+	const WCHAR* DomainW = nullptr;
+	const WCHAR* PasswordW = nullptr;
 	UINT32 UserLength = 0;
 	UINT32 DomainLength = 0;
 	UINT32 PasswordLength = 0;
@@ -702,7 +696,7 @@ BOOL sspi_CopyAuthIdentityFieldsW(const SEC_WINNT_AUTH_IDENTITY_INFO* identity, 
 	if (!identity || !pUser || !pDomain || !pPassword)
 		return FALSE;
 
-	*pUser = *pDomain = *pPassword = NULL;
+	*pUser = *pDomain = *pPassword = nullptr;
 
 	UINT32 identityFlags = sspi_GetAuthIdentityFlags(identity);
 
@@ -717,7 +711,7 @@ BOOL sspi_CopyAuthIdentityFieldsW(const SEC_WINNT_AUTH_IDENTITY_INFO* identity, 
 
 		if (UserA && (UserLength > 0))
 		{
-			WCHAR* ptr = ConvertUtf8NToWCharAlloc(UserA, UserLength, NULL);
+			WCHAR* ptr = ConvertUtf8NToWCharAlloc(UserA, UserLength, nullptr);
 			*pUser = ptr;
 
 			if (!ptr)
@@ -726,7 +720,7 @@ BOOL sspi_CopyAuthIdentityFieldsW(const SEC_WINNT_AUTH_IDENTITY_INFO* identity, 
 
 		if (DomainA && (DomainLength > 0))
 		{
-			WCHAR* ptr = ConvertUtf8NToWCharAlloc(DomainA, DomainLength, NULL);
+			WCHAR* ptr = ConvertUtf8NToWCharAlloc(DomainA, DomainLength, nullptr);
 			*pDomain = ptr;
 			if (!ptr)
 				goto cleanup;
@@ -734,7 +728,7 @@ BOOL sspi_CopyAuthIdentityFieldsW(const SEC_WINNT_AUTH_IDENTITY_INFO* identity, 
 
 		if (PasswordA && (PasswordLength > 0))
 		{
-			WCHAR* ptr = ConvertUtf8NToWCharAlloc(PasswordA, PasswordLength, NULL);
+			WCHAR* ptr = ConvertUtf8NToWCharAlloc(PasswordA, PasswordLength, nullptr);
 
 			*pPassword = ptr;
 			if (!ptr)
@@ -787,9 +781,9 @@ BOOL sspi_CopyAuthPackageListA(const SEC_WINNT_AUTH_IDENTITY_INFO* identity, cha
 {
 	UINT32 version = 0;
 	UINT32 identityFlags = 0;
-	char* PackageList = NULL;
-	const char* PackageListA = NULL;
-	const WCHAR* PackageListW = NULL;
+	char* PackageList = nullptr;
+	const char* PackageListA = nullptr;
+	const WCHAR* PackageListW = nullptr;
 	UINT32 PackageListLength = 0;
 	UINT32 PackageListOffset = 0;
 	const void* pAuthData = (const void*)identity;
@@ -831,7 +825,7 @@ BOOL sspi_CopyAuthPackageListA(const SEC_WINNT_AUTH_IDENTITY_INFO* identity, cha
 		}
 
 		if (PackageListW && (PackageListLength > 0))
-			PackageList = ConvertWCharNToUtf8Alloc(PackageListW, PackageListLength, NULL);
+			PackageList = ConvertWCharNToUtf8Alloc(PackageListW, PackageListLength, nullptr);
 	}
 
 	if (PackageList)
@@ -848,12 +842,12 @@ int sspi_CopyAuthIdentity(SEC_WINNT_AUTH_IDENTITY* identity,
 {
 	int status = 0;
 	UINT32 identityFlags = 0;
-	const char* UserA = NULL;
-	const char* DomainA = NULL;
-	const char* PasswordA = NULL;
-	const WCHAR* UserW = NULL;
-	const WCHAR* DomainW = NULL;
-	const WCHAR* PasswordW = NULL;
+	const char* UserA = nullptr;
+	const char* DomainA = nullptr;
+	const char* PasswordA = nullptr;
+	const WCHAR* UserW = nullptr;
+	const WCHAR* DomainW = nullptr;
+	const WCHAR* PasswordW = nullptr;
 	UINT32 UserLength = 0;
 	UINT32 DomainLength = 0;
 	UINT32 PasswordLength = 0;
@@ -949,7 +943,7 @@ int sspi_CopyAuthIdentity(SEC_WINNT_AUTH_IDENTITY* identity,
 
 PSecBuffer sspi_FindSecBuffer(PSecBufferDesc pMessage, ULONG BufferType)
 {
-	PSecBuffer pSecBuffer = NULL;
+	PSecBuffer pSecBuffer = nullptr;
 
 	for (UINT32 index = 0; index < pMessage->cBuffers; index++)
 	{
@@ -975,9 +969,11 @@ static BOOL WINPR_init(void)
 	return TRUE;
 }
 
-static BOOL CALLBACK sspi_init(PINIT_ONCE InitOnce, PVOID Parameter, PVOID* Context)
+static BOOL CALLBACK sspi_init(WINPR_ATTR_UNUSED PINIT_ONCE InitOnce,
+                               WINPR_ATTR_UNUSED PVOID Parameter, WINPR_ATTR_UNUSED PVOID* Context)
 {
-	winpr_InitializeSSL(WINPR_SSL_INIT_DEFAULT);
+	if (!winpr_InitializeSSL(WINPR_SSL_INIT_DEFAULT))
+		return FALSE;
 	sspi_ContextBufferAllocTableNew();
 	if (!SCHANNEL_init())
 		return FALSE;
@@ -996,7 +992,8 @@ void sspi_GlobalInit(void)
 {
 	static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
 	DWORD flags = 0;
-	InitOnceExecuteOnce(&once, sspi_init, &flags, NULL);
+	if (!InitOnceExecuteOnce(&once, sspi_init, &flags, nullptr))
+		WLog_ERR(TAG, "InitOnceExecuteOnce failed");
 }
 
 void sspi_GlobalFinish(void)
@@ -1016,7 +1013,7 @@ static const SecurityFunctionTableA* sspi_GetSecurityFunctionTableAByNameA(const
 		}
 	}
 
-	return NULL;
+	return nullptr;
 }
 
 static const SecurityFunctionTableW* sspi_GetSecurityFunctionTableWByNameW(const SEC_WCHAR* Name)
@@ -1031,21 +1028,21 @@ static const SecurityFunctionTableW* sspi_GetSecurityFunctionTableWByNameW(const
 		}
 	}
 
-	return NULL;
+	return nullptr;
 }
 
 static const SecurityFunctionTableW* sspi_GetSecurityFunctionTableWByNameA(const SEC_CHAR* Name)
 {
-	SEC_WCHAR* NameW = NULL;
-	const SecurityFunctionTableW* table = NULL;
+	SEC_WCHAR* NameW = nullptr;
+	const SecurityFunctionTableW* table = nullptr;
 
 	if (!Name)
-		return NULL;
+		return nullptr;
 
-	NameW = ConvertUtf8ToWCharAlloc(Name, NULL);
+	NameW = ConvertUtf8ToWCharAlloc(Name, nullptr);
 
 	if (!NameW)
-		return NULL;
+		return nullptr;
 
 	table = sspi_GetSecurityFunctionTableWByNameW(NameW);
 	free(NameW);
@@ -1055,7 +1052,7 @@ static const SecurityFunctionTableW* sspi_GetSecurityFunctionTableWByNameA(const
 static void FreeContextBuffer_EnumerateSecurityPackages(void* contextBuffer);
 static void FreeContextBuffer_QuerySecurityPackageInfo(void* contextBuffer);
 
-static void sspi_ContextBufferFree(void* contextBuffer)
+void sspi_ContextBufferFree(void* contextBuffer)
 {
 	UINT32 allocatorIndex = 0;
 
@@ -1067,7 +1064,7 @@ static void sspi_ContextBufferFree(void* contextBuffer)
 			allocatorIndex = ContextBufferAllocTable.entries[index].allocatorIndex;
 			ContextBufferAllocTable.cEntries--;
 			ContextBufferAllocTable.entries[index].allocatorIndex = 0;
-			ContextBufferAllocTable.entries[index].contextBuffer = NULL;
+			ContextBufferAllocTable.entries[index].contextBuffer = nullptr;
 
 			switch (allocatorIndex)
 			{
@@ -1170,16 +1167,6 @@ static void FreeContextBuffer_EnumerateSecurityPackages(void* contextBuffer)
 	free(pPackageInfo);
 }
 
-SecurityFunctionTableW* SEC_ENTRY winpr_InitSecurityInterfaceW(void)
-{
-	return &winpr_SecurityFunctionTableW;
-}
-
-SecurityFunctionTableA* SEC_ENTRY winpr_InitSecurityInterfaceA(void)
-{
-	return &winpr_SecurityFunctionTableA;
-}
-
 static SECURITY_STATUS SEC_ENTRY winpr_QuerySecurityPackageInfoW(SEC_WCHAR* pszPackageName,
                                                                  PSecPkgInfoW* ppPackageInfo)
 {
@@ -1207,7 +1194,7 @@ static SECURITY_STATUS SEC_ENTRY winpr_QuerySecurityPackageInfoW(SEC_WCHAR* pszP
 		}
 	}
 
-	*(ppPackageInfo) = NULL;
+	*(ppPackageInfo) = nullptr;
 	return SEC_E_SECPKG_NOT_FOUND;
 }
 
@@ -1245,7 +1232,7 @@ static SECURITY_STATUS SEC_ENTRY winpr_QuerySecurityPackageInfoA(SEC_CHAR* pszPa
 		}
 	}
 
-	*(ppPackageInfo) = NULL;
+	*(ppPackageInfo) = nullptr;
 	return SEC_E_SECPKG_NOT_FOUND;
 }
 
@@ -1259,6 +1246,27 @@ void FreeContextBuffer_QuerySecurityPackageInfo(void* contextBuffer)
 	free(pPackageInfo->Name);
 	free(pPackageInfo->Comment);
 	free(pPackageInfo);
+}
+
+#define log_status(what, status) log_status_((what), (status), __FILE__, __func__, __LINE__)
+static SECURITY_STATUS log_status_(const char* what, SECURITY_STATUS status, const char* file,
+                                   const char* fkt, size_t line)
+{
+	if (IsSecurityStatusError(status))
+	{
+		const DWORD level = WLOG_WARN;
+		static wLog* log = nullptr;
+		if (!log)
+			log = WLog_Get(TAG);
+
+		if (WLog_IsLevelActive(log, level))
+		{
+			WLog_PrintTextMessage(log, level, line, file, fkt, "%s status %s [0x%08" PRIx32 "]",
+			                      what, GetSecurityStatusString(status),
+			                      WINPR_CXX_COMPAT_CAST(uint32_t, status));
+		}
+	}
+	return status;
 }
 
 /* Credential Management */
@@ -1283,14 +1291,7 @@ static SECURITY_STATUS SEC_ENTRY winpr_AcquireCredentialsHandleW(
 	status = table->AcquireCredentialsHandleW(pszPrincipal, pszPackage, fCredentialUse, pvLogonID,
 	                                          pAuthData, pGetKeyFn, pvGetKeyArgument, phCredential,
 	                                          ptsExpiry);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "AcquireCredentialsHandleW status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("AcquireCredentialsHandleW", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_AcquireCredentialsHandleA(
@@ -1313,23 +1314,16 @@ static SECURITY_STATUS SEC_ENTRY winpr_AcquireCredentialsHandleA(
 	status = table->AcquireCredentialsHandleA(pszPrincipal, pszPackage, fCredentialUse, pvLogonID,
 	                                          pAuthData, pGetKeyFn, pvGetKeyArgument, phCredential,
 	                                          ptsExpiry);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "AcquireCredentialsHandleA status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("AcquireCredentialsHandleA", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_ExportSecurityContext(PCtxtHandle phContext, ULONG fFlags,
                                                              PSecBuffer pPackedContext,
                                                              HANDLE* pToken)
 {
-	SEC_CHAR* Name = NULL;
+	SEC_CHAR* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableW* table = NULL;
+	const SecurityFunctionTableW* table = nullptr;
 	Name = (SEC_CHAR*)sspi_SecureHandleGetUpperPointer(phContext);
 
 	if (!Name)
@@ -1347,21 +1341,14 @@ static SECURITY_STATUS SEC_ENTRY winpr_ExportSecurityContext(PCtxtHandle phConte
 	}
 
 	status = table->ExportSecurityContext(phContext, fFlags, pPackedContext, pToken);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "ExportSecurityContext status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("ExportSecurityContext", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_FreeCredentialsHandle(PCredHandle phCredential)
 {
-	char* Name = NULL;
+	char* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableA* table = NULL;
+	const SecurityFunctionTableA* table = nullptr;
 	Name = (char*)sspi_SecureHandleGetUpperPointer(phCredential);
 
 	if (!Name)
@@ -1379,23 +1366,16 @@ static SECURITY_STATUS SEC_ENTRY winpr_FreeCredentialsHandle(PCredHandle phCrede
 	}
 
 	status = table->FreeCredentialsHandle(phCredential);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "FreeCredentialsHandle status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("FreeCredentialsHandle", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_ImportSecurityContextW(SEC_WCHAR* pszPackage,
                                                               PSecBuffer pPackedContext,
                                                               HANDLE pToken, PCtxtHandle phContext)
 {
-	SEC_CHAR* Name = NULL;
+	SEC_CHAR* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableW* table = NULL;
+	const SecurityFunctionTableW* table = nullptr;
 	Name = (SEC_CHAR*)sspi_SecureHandleGetUpperPointer(phContext);
 
 	if (!Name)
@@ -1413,23 +1393,16 @@ static SECURITY_STATUS SEC_ENTRY winpr_ImportSecurityContextW(SEC_WCHAR* pszPack
 	}
 
 	status = table->ImportSecurityContextW(pszPackage, pPackedContext, pToken, phContext);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "ImportSecurityContextW status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("ImportSecurityContextW", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_ImportSecurityContextA(SEC_CHAR* pszPackage,
                                                               PSecBuffer pPackedContext,
                                                               HANDLE pToken, PCtxtHandle phContext)
 {
-	char* Name = NULL;
+	char* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableA* table = NULL;
+	const SecurityFunctionTableA* table = nullptr;
 	Name = (char*)sspi_SecureHandleGetUpperPointer(phContext);
 
 	if (!Name)
@@ -1447,22 +1420,15 @@ static SECURITY_STATUS SEC_ENTRY winpr_ImportSecurityContextA(SEC_CHAR* pszPacka
 	}
 
 	status = table->ImportSecurityContextA(pszPackage, pPackedContext, pToken, phContext);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "ImportSecurityContextA status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("ImportSecurityContextA", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_QueryCredentialsAttributesW(PCredHandle phCredential,
                                                                    ULONG ulAttribute, void* pBuffer)
 {
-	SEC_WCHAR* Name = NULL;
+	SEC_WCHAR* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableW* table = NULL;
+	const SecurityFunctionTableW* table = nullptr;
 	Name = (SEC_WCHAR*)sspi_SecureHandleGetUpperPointer(phCredential);
 
 	if (!Name)
@@ -1480,22 +1446,15 @@ static SECURITY_STATUS SEC_ENTRY winpr_QueryCredentialsAttributesW(PCredHandle p
 	}
 
 	status = table->QueryCredentialsAttributesW(phCredential, ulAttribute, pBuffer);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "QueryCredentialsAttributesW status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("QueryCredentialsAttributesW", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_QueryCredentialsAttributesA(PCredHandle phCredential,
                                                                    ULONG ulAttribute, void* pBuffer)
 {
-	char* Name = NULL;
+	char* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableA* table = NULL;
+	const SecurityFunctionTableA* table = nullptr;
 	Name = (char*)sspi_SecureHandleGetUpperPointer(phCredential);
 
 	if (!Name)
@@ -1513,23 +1472,16 @@ static SECURITY_STATUS SEC_ENTRY winpr_QueryCredentialsAttributesA(PCredHandle p
 	}
 
 	status = table->QueryCredentialsAttributesA(phCredential, ulAttribute, pBuffer);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "QueryCredentialsAttributesA status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("QueryCredentialsAttributesA", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_SetCredentialsAttributesW(PCredHandle phCredential,
                                                                  ULONG ulAttribute, void* pBuffer,
                                                                  ULONG cbBuffer)
 {
-	SEC_WCHAR* Name = NULL;
+	SEC_WCHAR* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableW* table = NULL;
+	const SecurityFunctionTableW* table = nullptr;
 	Name = (SEC_WCHAR*)sspi_SecureHandleGetUpperPointer(phCredential);
 
 	if (!Name)
@@ -1547,23 +1499,16 @@ static SECURITY_STATUS SEC_ENTRY winpr_SetCredentialsAttributesW(PCredHandle phC
 	}
 
 	status = table->SetCredentialsAttributesW(phCredential, ulAttribute, pBuffer, cbBuffer);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "SetCredentialsAttributesW status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("SetCredentialsAttributesW", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_SetCredentialsAttributesA(PCredHandle phCredential,
                                                                  ULONG ulAttribute, void* pBuffer,
                                                                  ULONG cbBuffer)
 {
-	char* Name = NULL;
+	char* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableA* table = NULL;
+	const SecurityFunctionTableA* table = nullptr;
 	Name = (char*)sspi_SecureHandleGetUpperPointer(phCredential);
 
 	if (!Name)
@@ -1581,14 +1526,7 @@ static SECURITY_STATUS SEC_ENTRY winpr_SetCredentialsAttributesA(PCredHandle phC
 	}
 
 	status = table->SetCredentialsAttributesA(phCredential, ulAttribute, pBuffer, cbBuffer);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "SetCredentialsAttributesA status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("SetCredentialsAttributesA", status);
 }
 
 /* Context Management */
@@ -1598,9 +1536,9 @@ winpr_AcceptSecurityContext(PCredHandle phCredential, PCtxtHandle phContext, PSe
                             ULONG fContextReq, ULONG TargetDataRep, PCtxtHandle phNewContext,
                             PSecBufferDesc pOutput, PULONG pfContextAttr, PTimeStamp ptsTimeStamp)
 {
-	char* Name = NULL;
+	char* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableA* table = NULL;
+	const SecurityFunctionTableA* table = nullptr;
 	Name = (char*)sspi_SecureHandleGetUpperPointer(phCredential);
 
 	if (!Name)
@@ -1620,22 +1558,15 @@ winpr_AcceptSecurityContext(PCredHandle phCredential, PCtxtHandle phContext, PSe
 	status =
 	    table->AcceptSecurityContext(phCredential, phContext, pInput, fContextReq, TargetDataRep,
 	                                 phNewContext, pOutput, pfContextAttr, ptsTimeStamp);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "AcceptSecurityContext status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("AcceptSecurityContext", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_ApplyControlToken(PCtxtHandle phContext,
                                                          PSecBufferDesc pInput)
 {
-	char* Name = NULL;
+	char* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableA* table = NULL;
+	const SecurityFunctionTableA* table = nullptr;
 	Name = (char*)sspi_SecureHandleGetUpperPointer(phContext);
 
 	if (!Name)
@@ -1653,22 +1584,15 @@ static SECURITY_STATUS SEC_ENTRY winpr_ApplyControlToken(PCtxtHandle phContext,
 	}
 
 	status = table->ApplyControlToken(phContext, pInput);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "ApplyControlToken status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("ApplyControlToken", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_CompleteAuthToken(PCtxtHandle phContext,
                                                          PSecBufferDesc pToken)
 {
-	char* Name = NULL;
+	char* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableA* table = NULL;
+	const SecurityFunctionTableA* table = nullptr;
 	Name = (char*)sspi_SecureHandleGetUpperPointer(phContext);
 
 	if (!Name)
@@ -1686,14 +1610,7 @@ static SECURITY_STATUS SEC_ENTRY winpr_CompleteAuthToken(PCtxtHandle phContext,
 	}
 
 	status = table->CompleteAuthToken(phContext, pToken);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "CompleteAuthToken status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("CompleteAuthToken", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_DeleteSecurityContext(PCtxtHandle phContext)
@@ -1715,14 +1632,7 @@ static SECURITY_STATUS SEC_ENTRY winpr_DeleteSecurityContext(PCtxtHandle phConte
 	}
 
 	const SECURITY_STATUS status = table->DeleteSecurityContext(phContext);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "DeleteSecurityContext status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("DeleteSecurityContext", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_FreeContextBuffer(void* pvContextBuffer)
@@ -1736,9 +1646,9 @@ static SECURITY_STATUS SEC_ENTRY winpr_FreeContextBuffer(void* pvContextBuffer)
 
 static SECURITY_STATUS SEC_ENTRY winpr_ImpersonateSecurityContext(PCtxtHandle phContext)
 {
-	SEC_CHAR* Name = NULL;
+	SEC_CHAR* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableW* table = NULL;
+	const SecurityFunctionTableW* table = nullptr;
 	Name = (SEC_CHAR*)sspi_SecureHandleGetUpperPointer(phContext);
 
 	if (!Name)
@@ -1756,14 +1666,7 @@ static SECURITY_STATUS SEC_ENTRY winpr_ImpersonateSecurityContext(PCtxtHandle ph
 	}
 
 	status = table->ImpersonateSecurityContext(phContext);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "ImpersonateSecurityContext status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("ImpersonateSecurityContext", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_InitializeSecurityContextW(
@@ -1771,9 +1674,9 @@ static SECURITY_STATUS SEC_ENTRY winpr_InitializeSecurityContextW(
     ULONG Reserved1, ULONG TargetDataRep, PSecBufferDesc pInput, ULONG Reserved2,
     PCtxtHandle phNewContext, PSecBufferDesc pOutput, PULONG pfContextAttr, PTimeStamp ptsExpiry)
 {
-	SEC_CHAR* Name = NULL;
+	SEC_CHAR* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableW* table = NULL;
+	const SecurityFunctionTableW* table = nullptr;
 	Name = (SEC_CHAR*)sspi_SecureHandleGetUpperPointer(phCredential);
 
 	if (!Name)
@@ -1793,14 +1696,7 @@ static SECURITY_STATUS SEC_ENTRY winpr_InitializeSecurityContextW(
 	status = table->InitializeSecurityContextW(phCredential, phContext, pszTargetName, fContextReq,
 	                                           Reserved1, TargetDataRep, pInput, Reserved2,
 	                                           phNewContext, pOutput, pfContextAttr, ptsExpiry);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "InitializeSecurityContextW status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("InitializeSecurityContextW", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_InitializeSecurityContextA(
@@ -1808,9 +1704,9 @@ static SECURITY_STATUS SEC_ENTRY winpr_InitializeSecurityContextA(
     ULONG Reserved1, ULONG TargetDataRep, PSecBufferDesc pInput, ULONG Reserved2,
     PCtxtHandle phNewContext, PSecBufferDesc pOutput, PULONG pfContextAttr, PTimeStamp ptsExpiry)
 {
-	SEC_CHAR* Name = NULL;
+	SEC_CHAR* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableA* table = NULL;
+	const SecurityFunctionTableA* table = nullptr;
 	Name = (SEC_CHAR*)sspi_SecureHandleGetUpperPointer(phCredential);
 
 	if (!Name)
@@ -1831,21 +1727,15 @@ static SECURITY_STATUS SEC_ENTRY winpr_InitializeSecurityContextA(
 	                                           Reserved1, TargetDataRep, pInput, Reserved2,
 	                                           phNewContext, pOutput, pfContextAttr, ptsExpiry);
 
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "InitializeSecurityContextA status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("InitializeSecurityContextA", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_QueryContextAttributesW(PCtxtHandle phContext,
                                                                ULONG ulAttribute, void* pBuffer)
 {
-	SEC_CHAR* Name = NULL;
+	SEC_CHAR* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableW* table = NULL;
+	const SecurityFunctionTableW* table = nullptr;
 	Name = (SEC_CHAR*)sspi_SecureHandleGetUpperPointer(phContext);
 
 	if (!Name)
@@ -1863,22 +1753,15 @@ static SECURITY_STATUS SEC_ENTRY winpr_QueryContextAttributesW(PCtxtHandle phCon
 	}
 
 	status = table->QueryContextAttributesW(phContext, ulAttribute, pBuffer);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "QueryContextAttributesW status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("QueryContextAttributesW", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_QueryContextAttributesA(PCtxtHandle phContext,
                                                                ULONG ulAttribute, void* pBuffer)
 {
-	SEC_CHAR* Name = NULL;
+	SEC_CHAR* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableA* table = NULL;
+	const SecurityFunctionTableA* table = nullptr;
 	Name = (SEC_CHAR*)sspi_SecureHandleGetUpperPointer(phContext);
 
 	if (!Name)
@@ -1896,22 +1779,15 @@ static SECURITY_STATUS SEC_ENTRY winpr_QueryContextAttributesA(PCtxtHandle phCon
 	}
 
 	status = table->QueryContextAttributesA(phContext, ulAttribute, pBuffer);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "QueryContextAttributesA status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("QueryContextAttributesA", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_QuerySecurityContextToken(PCtxtHandle phContext,
                                                                  HANDLE* phToken)
 {
-	SEC_CHAR* Name = NULL;
+	SEC_CHAR* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableW* table = NULL;
+	const SecurityFunctionTableW* table = nullptr;
 	Name = (SEC_CHAR*)sspi_SecureHandleGetUpperPointer(phContext);
 
 	if (!Name)
@@ -1929,23 +1805,16 @@ static SECURITY_STATUS SEC_ENTRY winpr_QuerySecurityContextToken(PCtxtHandle phC
 	}
 
 	status = table->QuerySecurityContextToken(phContext, phToken);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "QuerySecurityContextToken status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("QuerySecurityContextToken", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_SetContextAttributesW(PCtxtHandle phContext,
                                                              ULONG ulAttribute, void* pBuffer,
                                                              ULONG cbBuffer)
 {
-	SEC_CHAR* Name = NULL;
+	SEC_CHAR* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableW* table = NULL;
+	const SecurityFunctionTableW* table = nullptr;
 	Name = (SEC_CHAR*)sspi_SecureHandleGetUpperPointer(phContext);
 
 	if (!Name)
@@ -1963,23 +1832,16 @@ static SECURITY_STATUS SEC_ENTRY winpr_SetContextAttributesW(PCtxtHandle phConte
 	}
 
 	status = table->SetContextAttributesW(phContext, ulAttribute, pBuffer, cbBuffer);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "SetContextAttributesW status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("SetContextAttributesW", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_SetContextAttributesA(PCtxtHandle phContext,
                                                              ULONG ulAttribute, void* pBuffer,
                                                              ULONG cbBuffer)
 {
-	char* Name = NULL;
+	char* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableA* table = NULL;
+	const SecurityFunctionTableA* table = nullptr;
 	Name = (char*)sspi_SecureHandleGetUpperPointer(phContext);
 
 	if (!Name)
@@ -1997,21 +1859,14 @@ static SECURITY_STATUS SEC_ENTRY winpr_SetContextAttributesA(PCtxtHandle phConte
 	}
 
 	status = table->SetContextAttributesA(phContext, ulAttribute, pBuffer, cbBuffer);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "SetContextAttributesA status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("SetContextAttributesA", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_RevertSecurityContext(PCtxtHandle phContext)
 {
-	SEC_CHAR* Name = NULL;
+	SEC_CHAR* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableW* table = NULL;
+	const SecurityFunctionTableW* table = nullptr;
 	Name = (SEC_CHAR*)sspi_SecureHandleGetUpperPointer(phContext);
 
 	if (!Name)
@@ -2030,13 +1885,7 @@ static SECURITY_STATUS SEC_ENTRY winpr_RevertSecurityContext(PCtxtHandle phConte
 
 	status = table->RevertSecurityContext(phContext);
 
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "RevertSecurityContext status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("RevertSecurityContext", status);
 }
 
 /* Message Support */
@@ -2045,9 +1894,9 @@ static SECURITY_STATUS SEC_ENTRY winpr_DecryptMessage(PCtxtHandle phContext,
                                                       PSecBufferDesc pMessage, ULONG MessageSeqNo,
                                                       PULONG pfQOP)
 {
-	char* Name = NULL;
+	char* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableA* table = NULL;
+	const SecurityFunctionTableA* table = nullptr;
 	Name = (char*)sspi_SecureHandleGetUpperPointer(phContext);
 
 	if (!Name)
@@ -2066,21 +1915,15 @@ static SECURITY_STATUS SEC_ENTRY winpr_DecryptMessage(PCtxtHandle phContext,
 
 	status = table->DecryptMessage(phContext, pMessage, MessageSeqNo, pfQOP);
 
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "DecryptMessage status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("DecryptMessage", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_EncryptMessage(PCtxtHandle phContext, ULONG fQOP,
                                                       PSecBufferDesc pMessage, ULONG MessageSeqNo)
 {
-	char* Name = NULL;
+	char* Name = nullptr;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableA* table = NULL;
+	const SecurityFunctionTableA* table = nullptr;
 	Name = (char*)sspi_SecureHandleGetUpperPointer(phContext);
 
 	if (!Name)
@@ -2098,28 +1941,19 @@ static SECURITY_STATUS SEC_ENTRY winpr_EncryptMessage(PCtxtHandle phContext, ULO
 	}
 
 	status = table->EncryptMessage(phContext, fQOP, pMessage, MessageSeqNo);
-
-	if (status != SEC_E_OK)
-	{
-		WLog_ERR(TAG, "EncryptMessage status %s [0x%08" PRIX32 "]", GetSecurityStatusString(status),
-		         status);
-	}
-
-	return status;
+	return log_status("EncryptMessage", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_MakeSignature(PCtxtHandle phContext, ULONG fQOP,
                                                      PSecBufferDesc pMessage, ULONG MessageSeqNo)
 {
-	char* Name = NULL;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableA* table = NULL;
-	Name = (char*)sspi_SecureHandleGetUpperPointer(phContext);
+	const char* Name = (const char*)sspi_SecureHandleGetUpperPointer(phContext);
 
 	if (!Name)
 		return SEC_E_SECPKG_NOT_FOUND;
 
-	table = sspi_GetSecurityFunctionTableAByNameA(Name);
+	const SecurityFunctionTableA* table = sspi_GetSecurityFunctionTableAByNameA(Name);
 
 	if (!table)
 		return SEC_E_SECPKG_NOT_FOUND;
@@ -2131,29 +1965,21 @@ static SECURITY_STATUS SEC_ENTRY winpr_MakeSignature(PCtxtHandle phContext, ULON
 	}
 
 	status = table->MakeSignature(phContext, fQOP, pMessage, MessageSeqNo);
-
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "MakeSignature status %s [0x%08" PRIX32 "]", GetSecurityStatusString(status),
-		          status);
-	}
-
-	return status;
+	return log_status("MakeSignature", status);
 }
 
 static SECURITY_STATUS SEC_ENTRY winpr_VerifySignature(PCtxtHandle phContext,
                                                        PSecBufferDesc pMessage, ULONG MessageSeqNo,
                                                        PULONG pfQOP)
 {
-	char* Name = NULL;
 	SECURITY_STATUS status = 0;
-	const SecurityFunctionTableA* table = NULL;
-	Name = (char*)sspi_SecureHandleGetUpperPointer(phContext);
+
+	const char* Name = (const char*)sspi_SecureHandleGetUpperPointer(phContext);
 
 	if (!Name)
 		return SEC_E_SECPKG_NOT_FOUND;
 
-	table = sspi_GetSecurityFunctionTableAByNameA(Name);
+	const SecurityFunctionTableA* table = sspi_GetSecurityFunctionTableAByNameA(Name);
 
 	if (!table)
 		return SEC_E_SECPKG_NOT_FOUND;
@@ -2166,13 +1992,7 @@ static SECURITY_STATUS SEC_ENTRY winpr_VerifySignature(PCtxtHandle phContext,
 
 	status = table->VerifySignature(phContext, pMessage, MessageSeqNo, pfQOP);
 
-	if (IsSecurityStatusError(status))
-	{
-		WLog_WARN(TAG, "VerifySignature status %s [0x%08" PRIX32 "]",
-		          GetSecurityStatusString(status), status);
-	}
-
-	return status;
+	return log_status("VerifySignature", status);
 }
 
 static SecurityFunctionTableA winpr_SecurityFunctionTableA = {
@@ -2181,7 +2001,7 @@ static SecurityFunctionTableA winpr_SecurityFunctionTableA = {
 	winpr_QueryCredentialsAttributesA, /* QueryCredentialsAttributes */
 	winpr_AcquireCredentialsHandleA,   /* AcquireCredentialsHandle */
 	winpr_FreeCredentialsHandle,       /* FreeCredentialsHandle */
-	NULL,                              /* Reserved2 */
+	nullptr,                           /* Reserved2 */
 	winpr_InitializeSecurityContextA,  /* InitializeSecurityContext */
 	winpr_AcceptSecurityContext,       /* AcceptSecurityContext */
 	winpr_CompleteAuthToken,           /* CompleteAuthToken */
@@ -2194,12 +2014,12 @@ static SecurityFunctionTableA winpr_SecurityFunctionTableA = {
 	winpr_VerifySignature,             /* VerifySignature */
 	winpr_FreeContextBuffer,           /* FreeContextBuffer */
 	winpr_QuerySecurityPackageInfoA,   /* QuerySecurityPackageInfo */
-	NULL,                              /* Reserved3 */
-	NULL,                              /* Reserved4 */
+	nullptr,                           /* Reserved3 */
+	nullptr,                           /* Reserved4 */
 	winpr_ExportSecurityContext,       /* ExportSecurityContext */
 	winpr_ImportSecurityContextA,      /* ImportSecurityContext */
-	NULL,                              /* AddCredentials */
-	NULL,                              /* Reserved8 */
+	nullptr,                           /* AddCredentials */
+	nullptr,                           /* Reserved8 */
 	winpr_QuerySecurityContextToken,   /* QuerySecurityContextToken */
 	winpr_EncryptMessage,              /* EncryptMessage */
 	winpr_DecryptMessage,              /* DecryptMessage */
@@ -2213,7 +2033,7 @@ static SecurityFunctionTableW winpr_SecurityFunctionTableW = {
 	winpr_QueryCredentialsAttributesW, /* QueryCredentialsAttributes */
 	winpr_AcquireCredentialsHandleW,   /* AcquireCredentialsHandle */
 	winpr_FreeCredentialsHandle,       /* FreeCredentialsHandle */
-	NULL,                              /* Reserved2 */
+	nullptr,                           /* Reserved2 */
 	winpr_InitializeSecurityContextW,  /* InitializeSecurityContext */
 	winpr_AcceptSecurityContext,       /* AcceptSecurityContext */
 	winpr_CompleteAuthToken,           /* CompleteAuthToken */
@@ -2226,15 +2046,25 @@ static SecurityFunctionTableW winpr_SecurityFunctionTableW = {
 	winpr_VerifySignature,             /* VerifySignature */
 	winpr_FreeContextBuffer,           /* FreeContextBuffer */
 	winpr_QuerySecurityPackageInfoW,   /* QuerySecurityPackageInfo */
-	NULL,                              /* Reserved3 */
-	NULL,                              /* Reserved4 */
+	nullptr,                           /* Reserved3 */
+	nullptr,                           /* Reserved4 */
 	winpr_ExportSecurityContext,       /* ExportSecurityContext */
 	winpr_ImportSecurityContextW,      /* ImportSecurityContext */
-	NULL,                              /* AddCredentials */
-	NULL,                              /* Reserved8 */
+	nullptr,                           /* AddCredentials */
+	nullptr,                           /* Reserved8 */
 	winpr_QuerySecurityContextToken,   /* QuerySecurityContextToken */
 	winpr_EncryptMessage,              /* EncryptMessage */
 	winpr_DecryptMessage,              /* DecryptMessage */
 	winpr_SetContextAttributesW,       /* SetContextAttributes */
 	winpr_SetCredentialsAttributesW,   /* SetCredentialsAttributes */
 };
+
+SecurityFunctionTableW* SEC_ENTRY winpr_InitSecurityInterfaceW(void)
+{
+	return &winpr_SecurityFunctionTableW;
+}
+
+SecurityFunctionTableA* SEC_ENTRY winpr_InitSecurityInterfaceA(void)
+{
+	return &winpr_SecurityFunctionTableA;
+}

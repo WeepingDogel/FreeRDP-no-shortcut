@@ -56,17 +56,9 @@
 #include "xf_input.h"
 #include "xf_keyboard.h"
 #include "xf_utils.h"
+#include "xf_debug.h"
 
 #define TAG CLIENT_TAG("x11")
-
-#ifdef WITH_DEBUG_X11
-#define DEBUG_X11(...) WLog_DBG(TAG, __VA_ARGS__)
-#else
-#define DEBUG_X11(...) \
-	do                 \
-	{                  \
-	} while (0)
-#endif
 
 #include <FreeRDP_Icon_256px.h>
 #define xf_icon_prop FreeRDP_Icon_256px_prop
@@ -140,7 +132,7 @@ static const char* window_style_to_string(UINT32 style)
 		ENTRY(WS_VISIBLE);
 		ENTRY(WS_VSCROLL);
 		default:
-			return NULL;
+			return nullptr;
 	}
 }
 
@@ -150,7 +142,7 @@ const char* window_styles_to_string(UINT32 style, char* buffer, size_t length)
 	const char* sep = "";
 	for (size_t x = 0; x < 32; x++)
 	{
-		const UINT32 val = 1 << x;
+		const UINT32 val = 1u << x;
 		if ((style & val) != 0)
 		{
 			const char* str = window_style_to_string(val);
@@ -195,7 +187,7 @@ static const char* window_style_ex_to_string(UINT32 styleEx)
 		ENTRY(WS_EX_TRANSPARENT);
 		ENTRY(WS_EX_WINDOWEDGE);
 		default:
-			return NULL;
+			return nullptr;
 	}
 }
 
@@ -228,9 +220,9 @@ static void xf_SetWindowTitleText(xfContext* xfc, Window window, const char* nam
 
 	const size_t i = strnlen(name, MAX_PATH);
 	XStoreName(xfc->display, window, name);
-	Atom wm_Name = xfc->_NET_WM_NAME;
+	Atom wm_Name = xfc->NET_WM_NAME;
 	Atom utf8Str = xfc->UTF8_STRING;
-	LogTagAndXChangeProperty(TAG, xfc->display, window, wm_Name, utf8Str, 8, PropModeReplace,
+	LogDynAndXChangeProperty(xfc->log, xfc->display, window, wm_Name, utf8Str, 8, PropModeReplace,
 	                         (const unsigned char*)name, (int)i);
 }
 
@@ -239,8 +231,8 @@ static void xf_SetWindowTitleText(xfContext* xfc, Window window, const char* nam
  */
 void xf_SendClientEvent(xfContext* xfc, Window window, Atom atom, unsigned int numArgs, ...)
 {
-	XEvent xevent = { 0 };
-	va_list argp;
+	XEvent xevent = WINPR_C_ARRAY_INIT;
+	va_list argp = WINPR_C_ARRAY_INIT;
 	va_start(argp, numArgs);
 
 	xevent.xclient.type = ClientMessage;
@@ -256,10 +248,11 @@ void xf_SendClientEvent(xfContext* xfc, Window window, Atom atom, unsigned int n
 		xevent.xclient.data.l[i] = va_arg(argp, int);
 	}
 
-	DEBUG_X11("Send ClientMessage Event: wnd=0x%04lX", (unsigned long)xevent.xclient.window);
-	XSendEvent(xfc->display, RootWindowOfScreen(xfc->screen), False,
-	           SubstructureRedirectMask | SubstructureNotifyMask, &xevent);
-	XSync(xfc->display, False);
+	WLog_Print(xfc->log, WLOG_TRACE, "Send ClientMessage Event: wnd=0x%04lX",
+	           (unsigned long)xevent.xclient.window);
+	LogDynAndXSendEvent(xfc->log, xfc->display, RootWindowOfScreen(xfc->screen), False,
+	                    SubstructureRedirectMask | SubstructureNotifyMask, &xevent);
+	LogDynAndXSync(xfc->log, xfc->display, False);
 	va_end(argp);
 }
 
@@ -270,7 +263,7 @@ void xf_SetWindowMinimized(xfContext* xfc, xfWindow* window)
 
 void xf_SetWindowFullscreen(xfContext* xfc, xfWindow* window, BOOL fullscreen)
 {
-	const rdpSettings* settings = NULL;
+	const rdpSettings* settings = nullptr;
 	int startX = 0;
 	int startY = 0;
 	UINT32 width = WINPR_ASSERTING_INT_CAST(uint32_t, window->width);
@@ -286,7 +279,7 @@ void xf_SetWindowFullscreen(xfContext* xfc, xfWindow* window, BOOL fullscreen)
 	window->decorations = xfc->decorations;
 	/* show/hide decorations (e.g. title bar) as guided by xfc->decorations */
 	xf_SetWindowDecorations(xfc, window->handle, window->decorations);
-	DEBUG_X11(TAG, "X window decoration set to %d", (int)window->decorations);
+	WLog_Print(xfc->log, WLOG_TRACE, "X window decoration set to %d", (int)window->decorations);
 	xf_floatbar_toggle_fullscreen(xfc->window->floatbar, fullscreen);
 
 	if (fullscreen)
@@ -334,10 +327,8 @@ void xf_SetWindowFullscreen(xfContext* xfc, xfWindow* window, BOOL fullscreen)
 		/* Lastly apply any monitor shift(translation from remote to local coordinate system)
 		 *  to startX and startY values
 		 */
-		startX += WINPR_ASSERTING_INT_CAST(
-		    int, freerdp_settings_get_uint32(settings, FreeRDP_MonitorLocalShiftX));
-		startY += WINPR_ASSERTING_INT_CAST(
-		    int, freerdp_settings_get_uint32(settings, FreeRDP_MonitorLocalShiftY));
+		startX += freerdp_settings_get_int32(settings, FreeRDP_MonitorLocalShiftX);
+		startY += freerdp_settings_get_int32(settings, FreeRDP_MonitorLocalShiftY);
 	}
 
 	/*
@@ -346,7 +337,7 @@ void xf_SetWindowFullscreen(xfContext* xfc, xfWindow* window, BOOL fullscreen)
 	       - The window manager supports multiple monitor full screen
 	       - The user requested to use a single monitor to render the remote desktop
 	 */
-	if (xfc->_NET_WM_FULLSCREEN_MONITORS != None ||
+	if (xfc->NET_WM_FULLSCREEN_MONITORS != None ||
 	    freerdp_settings_get_uint32(settings, FreeRDP_MonitorCount) == 1)
 	{
 		xf_ResizeDesktopWindow(xfc, window, WINPR_ASSERTING_INT_CAST(int, width),
@@ -355,13 +346,13 @@ void xf_SetWindowFullscreen(xfContext* xfc, xfWindow* window, BOOL fullscreen)
 		if (fullscreen)
 		{
 			/* enter full screen: move the window before adding NET_WM_STATE_FULLSCREEN */
-			XMoveWindow(xfc->display, window->handle, startX, startY);
+			LogDynAndXMoveWindow(xfc->log, xfc->display, window->handle, startX, startY);
 		}
 
 		/* Set the fullscreen state */
-		xf_SendClientEvent(xfc, window->handle, xfc->_NET_WM_STATE, 4,
-		                   fullscreen ? _NET_WM_STATE_ADD : _NET_WM_STATE_REMOVE,
-		                   xfc->_NET_WM_STATE_FULLSCREEN, 0, 0);
+		xf_SendClientEvent(xfc, window->handle, xfc->NET_WM_STATE, 4,
+		                   fullscreen ? NET_WM_STATE_ADD : NET_WM_STATE_REMOVE,
+		                   xfc->NET_WM_STATE_FULLSCREEN, 0, 0);
 
 		if (!fullscreen)
 		{
@@ -371,13 +362,13 @@ void xf_SetWindowFullscreen(xfContext* xfc, xfWindow* window, BOOL fullscreen)
 			 */
 			xf_ResizeDesktopWindow(xfc, window, WINPR_ASSERTING_INT_CAST(int, width),
 			                       WINPR_ASSERTING_INT_CAST(int, height));
-			XMoveWindow(xfc->display, window->handle, startX, startY);
+			LogDynAndXMoveWindow(xfc->log, xfc->display, window->handle, startX, startY);
 		}
 
 		/* Set monitor bounds */
 		if (freerdp_settings_get_uint32(settings, FreeRDP_MonitorCount) > 1)
 		{
-			xf_SendClientEvent(xfc, window->handle, xfc->_NET_WM_FULLSCREEN_MONITORS, 5,
+			xf_SendClientEvent(xfc, window->handle, xfc->NET_WM_FULLSCREEN_MONITORS, 5,
 			                   xfc->fullscreenMonitors.top, xfc->fullscreenMonitors.bottom,
 			                   xfc->fullscreenMonitors.left, xfc->fullscreenMonitors.right, 1);
 		}
@@ -390,28 +381,30 @@ void xf_SetWindowFullscreen(xfContext* xfc, xfWindow* window, BOOL fullscreen)
 
 			if (xfc->fullscreenMonitors.top)
 			{
-				xf_SendClientEvent(xfc, window->handle, xfc->_NET_WM_STATE, 4, _NET_WM_STATE_ADD,
+				xf_SendClientEvent(xfc, window->handle, xfc->NET_WM_STATE, 4, NET_WM_STATE_ADD,
 				                   xfc->fullscreenMonitors.top, 0, 0);
 			}
 			else
 			{
-				XSetWindowAttributes xswa;
+				XSetWindowAttributes xswa = WINPR_C_ARRAY_INIT;
 				xswa.override_redirect = True;
-				XChangeWindowAttributes(xfc->display, window->handle, CWOverrideRedirect, &xswa);
-				XRaiseWindow(xfc->display, window->handle);
+				LogDynAndXChangeWindowAttributes(xfc->log, xfc->display, window->handle,
+				                                 CWOverrideRedirect, &xswa);
+				LogDynAndXRaiseWindow(xfc->log, xfc->display, window->handle);
 				xswa.override_redirect = False;
-				XChangeWindowAttributes(xfc->display, window->handle, CWOverrideRedirect, &xswa);
+				LogDynAndXChangeWindowAttributes(xfc->log, xfc->display, window->handle,
+				                                 CWOverrideRedirect, &xswa);
 			}
 
 			/* if window is in maximized state, save and remove */
-			if (xfc->_NET_WM_STATE_MAXIMIZED_VERT != None)
+			if (xfc->NET_WM_STATE_MAXIMIZED_VERT != None)
 			{
 				BYTE state = 0;
 				unsigned long nitems = 0;
 				unsigned long bytes = 0;
-				BYTE* prop = NULL;
+				BYTE* prop = nullptr;
 
-				if (xf_GetWindowProperty(xfc, window->handle, xfc->_NET_WM_STATE, 255, &nitems,
+				if (xf_GetWindowProperty(xfc, window->handle, xfc->NET_WM_STATE, 255, &nitems,
 				                         &bytes, &prop))
 				{
 					const Atom* aprop = (const Atom*)prop;
@@ -419,21 +412,21 @@ void xf_SetWindowFullscreen(xfContext* xfc, xfWindow* window, BOOL fullscreen)
 
 					for (size_t x = 0; x < nitems; x++)
 					{
-						if (aprop[x] == xfc->_NET_WM_STATE_MAXIMIZED_VERT)
+						if (aprop[x] == xfc->NET_WM_STATE_MAXIMIZED_VERT)
 							state |= 0x01;
 
-						if (aprop[x] == xfc->_NET_WM_STATE_MAXIMIZED_HORZ)
+						if (aprop[x] == xfc->NET_WM_STATE_MAXIMIZED_HORZ)
 							state |= 0x02;
 					}
 
 					if (state)
 					{
-						xf_SendClientEvent(xfc, window->handle, xfc->_NET_WM_STATE, 4,
-						                   _NET_WM_STATE_REMOVE, xfc->_NET_WM_STATE_MAXIMIZED_VERT,
-						                   0, 0);
-						xf_SendClientEvent(xfc, window->handle, xfc->_NET_WM_STATE, 4,
-						                   _NET_WM_STATE_REMOVE, xfc->_NET_WM_STATE_MAXIMIZED_HORZ,
-						                   0, 0);
+						xf_SendClientEvent(xfc, window->handle, xfc->NET_WM_STATE, 4,
+						                   NET_WM_STATE_REMOVE, xfc->NET_WM_STATE_MAXIMIZED_VERT, 0,
+						                   0);
+						xf_SendClientEvent(xfc, window->handle, xfc->NET_WM_STATE, 4,
+						                   NET_WM_STATE_REMOVE, xfc->NET_WM_STATE_MAXIMIZED_HORZ, 0,
+						                   0);
 						xfc->savedMaximizedState = state;
 					}
 
@@ -443,35 +436,37 @@ void xf_SetWindowFullscreen(xfContext* xfc, xfWindow* window, BOOL fullscreen)
 
 			width = xfc->vscreen.area.right - xfc->vscreen.area.left + 1;
 			height = xfc->vscreen.area.bottom - xfc->vscreen.area.top + 1;
-			DEBUG_X11("X window move and resize %dx%d@%dx%d", startX, startY, width, height);
+			WLog_Print(xfc->log, WLOG_TRACE,
+			           "X window move and resize %dx%d@%" PRIu32 "x%" PRIu32 "", startX, startY,
+			           width, height);
 			xf_ResizeDesktopWindow(xfc, window, WINPR_ASSERTING_INT_CAST(int, width),
 			                       WINPR_ASSERTING_INT_CAST(int, height));
-			XMoveWindow(xfc->display, window->handle, startX, startY);
+			LogDynAndXMoveWindow(xfc->log, xfc->display, window->handle, startX, startY);
 		}
 		else
 		{
 			xf_SetWindowDecorations(xfc, window->handle, window->decorations);
 			xf_ResizeDesktopWindow(xfc, window, WINPR_ASSERTING_INT_CAST(int, width),
 			                       WINPR_ASSERTING_INT_CAST(int, height));
-			XMoveWindow(xfc->display, window->handle, startX, startY);
+			LogDynAndXMoveWindow(xfc->log, xfc->display, window->handle, startX, startY);
 
 			if (xfc->fullscreenMonitors.top)
 			{
-				xf_SendClientEvent(xfc, window->handle, xfc->_NET_WM_STATE, 4, _NET_WM_STATE_REMOVE,
+				xf_SendClientEvent(xfc, window->handle, xfc->NET_WM_STATE, 4, NET_WM_STATE_REMOVE,
 				                   xfc->fullscreenMonitors.top, 0, 0);
 			}
 
 			/* restore maximized state, if the window was maximized before setting fullscreen */
 			if (xfc->savedMaximizedState & 0x01)
 			{
-				xf_SendClientEvent(xfc, window->handle, xfc->_NET_WM_STATE, 4, _NET_WM_STATE_ADD,
-				                   xfc->_NET_WM_STATE_MAXIMIZED_VERT, 0, 0);
+				xf_SendClientEvent(xfc, window->handle, xfc->NET_WM_STATE, 4, NET_WM_STATE_ADD,
+				                   xfc->NET_WM_STATE_MAXIMIZED_VERT, 0, 0);
 			}
 
 			if (xfc->savedMaximizedState & 0x02)
 			{
-				xf_SendClientEvent(xfc, window->handle, xfc->_NET_WM_STATE, 4, _NET_WM_STATE_ADD,
-				                   xfc->_NET_WM_STATE_MAXIMIZED_HORZ, 0, 0);
+				xf_SendClientEvent(xfc, window->handle, xfc->NET_WM_STATE, 4, NET_WM_STATE_ADD,
+				                   xfc->NET_WM_STATE_MAXIMIZED_HORZ, 0, 0);
 			}
 
 			xfc->savedMaximizedState = 0;
@@ -488,10 +483,12 @@ BOOL xf_GetWindowProperty(xfContext* xfc, Window window, Atom property, int leng
 	Atom actual_type = None;
 	int actual_format = 0;
 
+	WINPR_ASSERT(prop);
+
 	if (property == None)
 		return FALSE;
 
-	status = LogTagAndXGetWindowProperty(TAG, xfc->display, window, property, 0, length, False,
+	status = LogDynAndXGetWindowProperty(xfc->log, xfc->display, window, property, 0, length, False,
 	                                     AnyPropertyType, &actual_type, &actual_format, nitems,
 	                                     bytes, prop);
 
@@ -501,6 +498,9 @@ BOOL xf_GetWindowProperty(xfContext* xfc, Window window, Atom property, int leng
 	if (actual_type == None)
 	{
 		WLog_DBG(TAG, "Property %lu does not exist", (unsigned long)property);
+		if (*prop)
+			XFree(*prop);
+		*prop = nullptr;
 		return FALSE;
 	}
 
@@ -511,26 +511,28 @@ static BOOL xf_GetNumberOfDesktops(xfContext* xfc, Window root, unsigned* pval)
 {
 	unsigned long nitems = 0;
 	unsigned long bytes = 0;
-	BYTE* bprop = NULL;
+	BYTE* bprop = nullptr;
 
 	WINPR_ASSERT(xfc);
 	WINPR_ASSERT(pval);
 
 	const BOOL rc =
-	    xf_GetWindowProperty(xfc, root, xfc->_NET_NUMBER_OF_DESKTOPS, 1, &nitems, &bytes, &bprop);
+	    xf_GetWindowProperty(xfc, root, xfc->NET_NUMBER_OF_DESKTOPS, 1, &nitems, &bytes, &bprop);
 
 	long* prop = (long*)bprop;
 	*pval = 0;
-	if (!rc)
-		return FALSE;
 
 	BOOL res = FALSE;
-	if ((*prop >= 0) && (*prop <= UINT32_MAX))
+	if (rc)
 	{
-		*pval = (UINT32)*prop;
-		res = TRUE;
+		if ((*prop >= 0) && (*prop <= UINT32_MAX))
+		{
+			*pval = (UINT32)*prop;
+			res = TRUE;
+		}
 	}
-	XFree(prop);
+	if (prop)
+		XFree(prop);
 	return res;
 }
 
@@ -538,7 +540,7 @@ static BOOL xf_GetCurrentDesktop(xfContext* xfc, Window root)
 {
 	unsigned long nitems = 0;
 	unsigned long bytes = 0;
-	BYTE* bprop = NULL;
+	BYTE* bprop = nullptr;
 	unsigned max = 0;
 
 	if (!xf_GetNumberOfDesktops(xfc, root, &max))
@@ -547,16 +549,15 @@ static BOOL xf_GetCurrentDesktop(xfContext* xfc, Window root)
 		return FALSE;
 
 	const BOOL rc =
-	    xf_GetWindowProperty(xfc, root, xfc->_NET_CURRENT_DESKTOP, 1, &nitems, &bytes, &bprop);
+	    xf_GetWindowProperty(xfc, root, xfc->NET_CURRENT_DESKTOP, 1, &nitems, &bytes, &bprop);
 
 	long* prop = (long*)bprop;
 	xfc->current_desktop = 0;
-	if (!rc)
-		return FALSE;
-
-	xfc->current_desktop = (int)MIN(max - 1, *prop);
-	XFree(prop);
-	return TRUE;
+	if (rc)
+		xfc->current_desktop = (int)MIN(max - 1, *prop);
+	if (prop)
+		XFree(prop);
+	return rc;
 }
 
 static BOOL xf_GetWorkArea_NET_WORKAREA(xfContext* xfc, Window root)
@@ -564,10 +565,10 @@ static BOOL xf_GetWorkArea_NET_WORKAREA(xfContext* xfc, Window root)
 	BOOL rc = FALSE;
 	unsigned long nitems = 0;
 	unsigned long bytes = 0;
-	BYTE* bprop = NULL;
+	BYTE* bprop = nullptr;
 
 	const BOOL status =
-	    xf_GetWindowProperty(xfc, root, xfc->_NET_WORKAREA, INT_MAX, &nitems, &bytes, &bprop);
+	    xf_GetWindowProperty(xfc, root, xfc->NET_WORKAREA, INT_MAX, &nitems, &bytes, &bprop);
 	long* prop = (long*)bprop;
 
 	if (!status)
@@ -576,8 +577,8 @@ static BOOL xf_GetWorkArea_NET_WORKAREA(xfContext* xfc, Window root)
 	if ((xfc->current_desktop * 4 + 3) >= (INT64)nitems)
 		goto fail;
 
-	xfc->workArea.x = (UINT32)MIN(UINT32_MAX, prop[xfc->current_desktop * 4 + 0]);
-	xfc->workArea.y = (UINT32)MIN(UINT32_MAX, prop[xfc->current_desktop * 4 + 1]);
+	xfc->workArea.x = (INT32)MIN(INT32_MAX, prop[xfc->current_desktop * 4 + 0]);
+	xfc->workArea.y = (INT32)MIN(INT32_MAX, prop[xfc->current_desktop * 4 + 1]);
 	xfc->workArea.width = (UINT32)MIN(UINT32_MAX, prop[xfc->current_desktop * 4 + 2]);
 	xfc->workArea.height = (UINT32)MIN(UINT32_MAX, prop[xfc->current_desktop * 4 + 3]);
 
@@ -604,15 +605,16 @@ void xf_SetWindowDecorations(xfContext* xfc, Window window, BOOL show)
 		                       .inputMode = 0,
 		                       .status = 0 };
 	WINPR_ASSERT(xfc);
-	LogTagAndXChangeProperty(TAG, xfc->display, window, xfc->_MOTIF_WM_HINTS, xfc->_MOTIF_WM_HINTS,
-	                         32, PropModeReplace, (BYTE*)&hints, PROP_MOTIF_WM_HINTS_ELEMENTS);
+	LogDynAndXChangeProperty(xfc->log, xfc->display, window, xfc->MOTIF_WM_HINTS,
+	                         xfc->MOTIF_WM_HINTS, 32, PropModeReplace, (BYTE*)&hints,
+	                         PROP_MOTIF_WM_HINTS_ELEMENTS);
 }
 
 void xf_SetWindowUnlisted(xfContext* xfc, Window window)
 {
 	WINPR_ASSERT(xfc);
-	Atom window_state[] = { xfc->_NET_WM_STATE_SKIP_PAGER, xfc->_NET_WM_STATE_SKIP_TASKBAR };
-	LogTagAndXChangeProperty(TAG, xfc->display, window, xfc->_NET_WM_STATE, XA_ATOM, 32,
+	Atom window_state[] = { xfc->NET_WM_STATE_SKIP_PAGER, xfc->NET_WM_STATE_SKIP_TASKBAR };
+	LogDynAndXChangeProperty(xfc->log, xfc->display, window, xfc->NET_WM_STATE, XA_ATOM, 32,
 	                         PropModeReplace, (BYTE*)window_state, 2);
 }
 
@@ -624,9 +626,9 @@ static void xf_SetWindowPID(xfContext* xfc, Window window, pid_t pid)
 	if (!pid)
 		pid = getpid();
 
-	am_wm_pid = xfc->_NET_WM_PID;
-	LogTagAndXChangeProperty(TAG, xfc->display, window, am_wm_pid, XA_CARDINAL, 32, PropModeReplace,
-	                         (BYTE*)&pid, 1);
+	am_wm_pid = xfc->NET_WM_PID;
+	LogDynAndXChangeProperty(xfc->log, xfc->display, window, am_wm_pid, XA_CARDINAL, 32,
+	                         PropModeReplace, (BYTE*)&pid, 1);
 }
 
 static const char* get_shm_id(void)
@@ -639,28 +641,28 @@ static const char* get_shm_id(void)
 
 Window xf_CreateDummyWindow(xfContext* xfc)
 {
-	return XCreateWindow(xfc->display, RootWindowOfScreen(xfc->screen),
-	                     WINPR_ASSERTING_INT_CAST(int, xfc->workArea.x),
-	                     WINPR_ASSERTING_INT_CAST(int, xfc->workArea.y), 1, 1, 0, xfc->depth,
-	                     InputOutput, xfc->visual,
-	                     WINPR_ASSERTING_INT_CAST(uint32_t, xfc->attribs_mask), &xfc->attribs);
+	return LogDynAndXCreateWindow(
+	    xfc->log, xfc->display, RootWindowOfScreen(xfc->screen),
+	    WINPR_ASSERTING_INT_CAST(int, xfc->workArea.x),
+	    WINPR_ASSERTING_INT_CAST(int, xfc->workArea.y), 1, 1, 0, xfc->depth, InputOutput,
+	    xfc->visual, WINPR_ASSERTING_INT_CAST(uint32_t, xfc->attribs_mask), &xfc->attribs);
 }
 
 void xf_DestroyDummyWindow(xfContext* xfc, Window window)
 {
 	if (window)
-		XDestroyWindow(xfc->display, window);
+		LogDynAndXDestroyWindow(xfc->log, xfc->display, window);
 }
 
 xfWindow* xf_CreateDesktopWindow(xfContext* xfc, char* name, int width, int height)
 {
-	XEvent xevent = { 0 };
+	XEvent xevent = WINPR_C_ARRAY_INIT;
 	int input_mask = 0;
-	XClassHint* classHints = NULL;
+	XClassHint* classHints = nullptr;
 	xfWindow* window = (xfWindow*)calloc(1, sizeof(xfWindow));
 
 	if (!window)
-		return NULL;
+		return nullptr;
 
 	rdpSettings* settings = xfc->common.context.settings;
 	WINPR_ASSERT(settings);
@@ -673,37 +675,37 @@ xfWindow* xf_CreateDesktopWindow(xfContext* xfc, char* name, int width, int heig
 	window->is_transient = FALSE;
 
 	WINPR_ASSERT(xfc->depth != 0);
-	window->handle =
-	    XCreateWindow(xfc->display, RootWindowOfScreen(xfc->screen),
-	                  WINPR_ASSERTING_INT_CAST(int, xfc->workArea.x),
-	                  WINPR_ASSERTING_INT_CAST(int, xfc->workArea.y), xfc->workArea.width,
-	                  xfc->workArea.height, 0, xfc->depth, InputOutput, xfc->visual,
-	                  WINPR_ASSERTING_INT_CAST(uint32_t, xfc->attribs_mask), &xfc->attribs);
+	window->handle = LogDynAndXCreateWindow(
+	    xfc->log, xfc->display, RootWindowOfScreen(xfc->screen),
+	    WINPR_ASSERTING_INT_CAST(int, xfc->workArea.x),
+	    WINPR_ASSERTING_INT_CAST(int, xfc->workArea.y), xfc->workArea.width, xfc->workArea.height,
+	    0, xfc->depth, InputOutput, xfc->visual,
+	    WINPR_ASSERTING_INT_CAST(uint32_t, xfc->attribs_mask), &xfc->attribs);
 	window->shmid = shm_open(get_shm_id(), (O_CREAT | O_RDWR), (S_IREAD | S_IWRITE));
 
 	if (window->shmid < 0)
 	{
-		DEBUG_X11("xf_CreateDesktopWindow: failed to get access to shared memory - shmget()\n");
+		WLog_Print(xfc->log, WLOG_TRACE,
+		           "xf_CreateDesktopWindow: failed to get access to shared memory - shmget()\n");
 	}
 	else
 	{
 		int rc = ftruncate(window->shmid, sizeof(window->handle));
 		if (rc != 0)
 		{
-#ifdef WITH_DEBUG_X11
-			char ebuffer[256] = { 0 };
-			DEBUG_X11("ftruncate failed with %s [%d]", winpr_strerror(rc, ebuffer, sizeof(ebuffer)),
-			          rc);
-#endif
+			char ebuffer[256] = WINPR_C_ARRAY_INIT;
+			WLog_Print(xfc->log, WLOG_TRACE, "ftruncate failed with %s [%d]",
+			           winpr_strerror(rc, ebuffer, sizeof(ebuffer)), rc);
 		}
 		else
 		{
-			void* mem = mmap(0, sizeof(window->handle), PROT_READ | PROT_WRITE, MAP_SHARED,
+			void* mem = mmap(nullptr, sizeof(window->handle), PROT_READ | PROT_WRITE, MAP_SHARED,
 			                 window->shmid, 0);
 
 			if (mem == MAP_FAILED)
 			{
-				DEBUG_X11(
+				WLog_Print(
+				    xfc->log, WLOG_TRACE,
 				    "xf_CreateDesktopWindow: failed to assign pointer to the memory address - "
 				    "shmat()\n");
 			}
@@ -721,7 +723,7 @@ xfWindow* xf_CreateDesktopWindow(xfContext* xfc, char* name, int width, int heig
 	{
 		classHints->res_name = "xfreerdp";
 
-		char* res_class = NULL;
+		char* res_class = nullptr;
 		const char* WmClass = freerdp_settings_get_string(settings, FreeRDP_WmClass);
 		if (WmClass)
 			res_class = _strdup(WmClass);
@@ -744,17 +746,21 @@ xfWindow* xf_CreateDesktopWindow(xfContext* xfc, char* name, int width, int heig
 	if (xfc->grab_keyboard)
 		input_mask |= EnterWindowMask | LeaveWindowMask;
 
-	LogTagAndXChangeProperty(TAG, xfc->display, window->handle, xfc->_NET_WM_ICON, XA_CARDINAL, 32,
-	                         PropModeReplace, (BYTE*)xf_icon_prop, ARRAYSIZE(xf_icon_prop));
+	LogDynAndXChangeProperty(xfc->log, xfc->display, window->handle, xfc->NET_WM_ICON, XA_CARDINAL,
+	                         32, PropModeReplace, (BYTE*)xf_icon_prop, ARRAYSIZE(xf_icon_prop));
 
 	if (parentWindow)
-		XReparentWindow(xfc->display, window->handle, parentWindow, 0, 0);
+		LogDynAndXReparentWindow(xfc->log, xfc->display, window->handle, parentWindow, 0, 0);
 
 	XSelectInput(xfc->display, window->handle, input_mask);
-	XClearWindow(xfc->display, window->handle);
+	LogDynAndXClearWindow(xfc->log, xfc->display, window->handle);
 	xf_SetWindowTitleText(xfc, window->handle, name);
-	XMapWindow(xfc->display, window->handle);
-	xf_input_init(xfc, window->handle);
+	LogDynAndXMapWindow(xfc->log, xfc->display, window->handle);
+	if (xf_input_init(xfc, window->handle) < 0)
+	{
+		xf_DestroyDesktopWindow(xfc, window);
+		return nullptr;
+	}
 
 	/*
 	 * NOTE: This must be done here to handle reparenting the window,
@@ -772,31 +778,31 @@ xfWindow* xf_CreateDesktopWindow(xfContext* xfc, char* name, int width, int heig
 	 */
 	if (freerdp_settings_get_bool(settings, FreeRDP_RemoteApplicationMode))
 	{
-		XMoveWindow(xfc->display, window->handle, 0, 0);
+		LogDynAndXMoveWindow(xfc->log, xfc->display, window->handle, 0, 0);
 	}
 	else if ((freerdp_settings_get_uint32(settings, FreeRDP_DesktopPosX) != UINT32_MAX) &&
 	         (freerdp_settings_get_uint32(settings, FreeRDP_DesktopPosY) != UINT32_MAX))
 	{
-		XMoveWindow(xfc->display, window->handle,
-		            WINPR_ASSERTING_INT_CAST(
-		                int, freerdp_settings_get_uint32(settings, FreeRDP_DesktopPosX)),
-		            WINPR_ASSERTING_INT_CAST(
-		                int, freerdp_settings_get_uint32(settings, FreeRDP_DesktopPosY)));
+		LogDynAndXMoveWindow(xfc->log, xfc->display, window->handle,
+		                     WINPR_ASSERTING_INT_CAST(
+		                         int, freerdp_settings_get_uint32(settings, FreeRDP_DesktopPosX)),
+		                     WINPR_ASSERTING_INT_CAST(
+		                         int, freerdp_settings_get_uint32(settings, FreeRDP_DesktopPosY)));
 	}
 
 	window->floatbar = xf_floatbar_new(xfc, window->handle, name,
 	                                   freerdp_settings_get_uint32(settings, FreeRDP_Floatbar));
 
-	if (xfc->_XWAYLAND_MAY_GRAB_KEYBOARD)
-		xf_SendClientEvent(xfc, window->handle, xfc->_XWAYLAND_MAY_GRAB_KEYBOARD, 1, 1);
+	if (xfc->XWAYLAND_MAY_GRAB_KEYBOARD)
+		xf_SendClientEvent(xfc, window->handle, xfc->XWAYLAND_MAY_GRAB_KEYBOARD, 1, 1);
 
 	return window;
 }
 
 void xf_ResizeDesktopWindow(xfContext* xfc, xfWindow* window, int width, int height)
 {
-	XSizeHints* size_hints = NULL;
-	rdpSettings* settings = NULL;
+	XSizeHints* size_hints = nullptr;
+	rdpSettings* settings = nullptr;
 
 	if (!xfc || !window)
 		return;
@@ -811,8 +817,9 @@ void xf_ResizeDesktopWindow(xfContext* xfc, xfWindow* window, int width, int hei
 	size_hints->win_gravity = NorthWestGravity;
 	size_hints->min_width = size_hints->min_height = 1;
 	size_hints->max_width = size_hints->max_height = 16384;
-	XResizeWindow(xfc->display, window->handle, WINPR_ASSERTING_INT_CAST(uint32_t, width),
-	              WINPR_ASSERTING_INT_CAST(uint32_t, height));
+	LogDynAndXResizeWindow(xfc->log, xfc->display, window->handle,
+	                       WINPR_ASSERTING_INT_CAST(uint32_t, width),
+	                       WINPR_ASSERTING_INT_CAST(uint32_t, height));
 #ifdef WITH_XRENDER
 
 	if (!freerdp_settings_get_bool(settings, FreeRDP_SmartSizing) &&
@@ -834,25 +841,34 @@ void xf_ResizeDesktopWindow(xfContext* xfc, xfWindow* window, int width, int hei
 
 void xf_DestroyDesktopWindow(xfContext* xfc, xfWindow* window)
 {
+	WINPR_ASSERT(xfc);
+
 	if (!window)
 		return;
 
 	if (xfc->window == window)
-		xfc->window = NULL;
+		xfc->window = nullptr;
+
+	/* Reset XI2 event flags so standard X11 events are processed for RAIL
+	 * windows. The per-window XI2 registrations were on the now-destroyed
+	 * desktop window and will no longer fire. */
+	xfc->xi_event = false;
+	xfc->xi_rawevent = false;
+	xf_ungrab(xfc);
 
 	xf_floatbar_free(window->floatbar);
 
 	if (window->gc)
-		XFreeGC(xfc->display, window->gc);
+		LogDynAndXFreeGC(xfc->log, xfc->display, window->gc);
 
 	if (window->handle)
 	{
-		XUnmapWindow(xfc->display, window->handle);
-		XDestroyWindow(xfc->display, window->handle);
+		LogDynAndXUnmapWindow(xfc->log, xfc->display, window->handle);
+		LogDynAndXDestroyWindow(xfc->log, xfc->display, window->handle);
 	}
 
 	if (window->xfwin)
-		munmap(0, sizeof(*window->xfwin));
+		munmap(window->xfwin, sizeof(*window->xfwin));
 
 	if (window->shmid >= 0)
 		close(window->shmid);
@@ -868,14 +884,14 @@ void xf_SetWindowStyle(xfContext* xfc, xfAppWindow* appWindow, UINT32 style, UIN
 	Atom window_type = 0;
 	BOOL redirect = FALSE;
 
-	window_type = xfc->_NET_WM_WINDOW_TYPE_NORMAL;
+	window_type = xfc->NET_WM_WINDOW_TYPE_NORMAL;
 
 	if ((ex_style & WS_EX_NOACTIVATE) || (ex_style & WS_EX_TOOLWINDOW))
 	{
 		redirect = TRUE;
 		appWindow->is_transient = TRUE;
 		xf_SetWindowUnlisted(xfc, appWindow->handle);
-		window_type = xfc->_NET_WM_WINDOW_TYPE_DROPDOWN_MENU;
+		window_type = xfc->NET_WM_WINDOW_TYPE_DROPDOWN_MENU;
 	}
 	/*
 	 * TOPMOST window that is not a tool window is treated like a regular window (i.e. task
@@ -883,12 +899,12 @@ void xf_SetWindowStyle(xfContext* xfc, xfAppWindow* appWindow, UINT32 style, UIN
 	 */
 	else if (ex_style & WS_EX_TOPMOST)
 	{
-		window_type = xfc->_NET_WM_WINDOW_TYPE_NORMAL;
+		window_type = xfc->NET_WM_WINDOW_TYPE_NORMAL;
 	}
 
 	if (style & WS_POPUP)
 	{
-		window_type = xfc->_NET_WM_WINDOW_TYPE_DIALOG;
+		window_type = xfc->NET_WM_WINDOW_TYPE_DIALOG;
 		/* this includes dialogs, popups, etc, that need to be full-fledged windows */
 
 		if (!((ex_style & WS_EX_DLGMODALFRAME) || (ex_style & WS_EX_LAYERED) ||
@@ -916,12 +932,13 @@ void xf_SetWindowStyle(xfContext* xfc, xfAppWindow* appWindow, UINT32 style, UIN
 		 * sees that as a focus out event from the window owning the
 		 * dropdown.
 		 */
-		XSetWindowAttributes attrs = { 0 };
+		XSetWindowAttributes attrs = WINPR_C_ARRAY_INIT;
 		attrs.override_redirect = redirect ? True : False;
-		XChangeWindowAttributes(xfc->display, appWindow->handle, CWOverrideRedirect, &attrs);
+		LogDynAndXChangeWindowAttributes(xfc->log, xfc->display, appWindow->handle,
+		                                 CWOverrideRedirect, &attrs);
 	}
 
-	LogTagAndXChangeProperty(TAG, xfc->display, appWindow->handle, xfc->_NET_WM_WINDOW_TYPE,
+	LogDynAndXChangeProperty(xfc->log, xfc->display, appWindow->handle, xfc->NET_WM_WINDOW_TYPE,
 	                         XA_ATOM, 32, PropModeReplace, (BYTE*)&window_type, 1);
 
 	const BOOL above = (ex_style & WS_EX_TOPMOST) != 0;
@@ -931,9 +948,9 @@ void xf_SetWindowStyle(xfContext* xfc, xfAppWindow* appWindow, UINT32 style, UIN
 		xf_XSetTransientForHint(
 		    xfc, appWindow); // xf_XSetTransientForHint only sets the hint if there is a parent
 
-	xf_SendClientEvent(xfc, appWindow->handle, xfc->_NET_WM_STATE, 4,
-	                   above ? _NET_WM_STATE_ADD : _NET_WM_STATE_REMOVE, xfc->_NET_WM_STATE_ABOVE,
-	                   0, 0);
+	xf_SendClientEvent(xfc, appWindow->handle, xfc->NET_WM_STATE, 4,
+	                   above ? NET_WM_STATE_ADD : NET_WM_STATE_REMOVE, xfc->NET_WM_STATE_ABOVE, 0,
+	                   0);
 }
 
 void xf_SetWindowActions(xfContext* xfc, xfAppWindow* appWindow)
@@ -961,8 +978,8 @@ void xf_SetWindowActions(xfContext* xfc, xfAppWindow* appWindow)
 		allowed_actions[6] = 0;
 	}
 
-	XChangeProperty(xfc->display, appWindow->handle, xfc->NET_WM_ALLOWED_ACTIONS, XA_ATOM, 32,
-	                PropModeReplace, (unsigned char*)&allowed_actions, 8);
+	LogDynAndXChangeProperty(xfc->log, xfc->display, appWindow->handle, xfc->NET_WM_ALLOWED_ACTIONS,
+	                         XA_ATOM, 32, PropModeReplace, (unsigned char*)&allowed_actions, 8);
 }
 
 void xf_SetWindowText(xfContext* xfc, xfAppWindow* appWindow, const char* name)
@@ -1019,8 +1036,8 @@ int xf_AppWindowInit(xfContext* xfc, xfAppWindow* appWindow)
 	xf_SetWindowStyle(xfc, appWindow, appWindow->dwStyle, appWindow->dwExStyle);
 	xf_SetWindowPID(xfc, appWindow->handle, 0);
 	xf_ShowWindow(xfc, appWindow, WINDOW_SHOW);
-	XClearWindow(xfc->display, appWindow->handle);
-	XMapWindow(xfc->display, appWindow->handle);
+	LogDynAndXClearWindow(xfc->log, xfc->display, appWindow->handle);
+	LogDynAndXMapWindow(xfc->log, xfc->display, appWindow->handle);
 	/* Move doesn't seem to work until window is mapped. */
 	xf_MoveWindow(xfc, appWindow, appWindow->x, appWindow->y, appWindow->width, appWindow->height);
 	xf_SetWindowText(xfc, appWindow, appWindow->title);
@@ -1029,11 +1046,11 @@ int xf_AppWindowInit(xfContext* xfc, xfAppWindow* appWindow)
 
 BOOL xf_AppWindowCreate(xfContext* xfc, xfAppWindow* appWindow)
 {
-	XGCValues gcv = { 0 };
+	XGCValues gcv = WINPR_C_ARRAY_INIT;
 	int input_mask = 0;
-	XWMHints* InputModeHint = NULL;
-	XClassHint* class_hints = NULL;
-	const rdpSettings* settings = NULL;
+	XWMHints* InputModeHint = nullptr;
+	XClassHint* class_hints = nullptr;
+	const rdpSettings* settings = nullptr;
 
 	WINPR_ASSERT(xfc);
 	WINPR_ASSERT(appWindow);
@@ -1056,8 +1073,8 @@ BOOL xf_AppWindowCreate(xfContext* xfc, xfAppWindow* appWindow)
 	appWindow->rail_ignore_configure = FALSE;
 
 	WINPR_ASSERT(xfc->depth != 0);
-	appWindow->handle = XCreateWindow(
-	    xfc->display, RootWindowOfScreen(xfc->screen), appWindow->x, appWindow->y,
+	appWindow->handle = LogDynAndXCreateWindow(
+	    xfc->log, xfc->display, RootWindowOfScreen(xfc->screen), appWindow->x, appWindow->y,
 	    WINPR_ASSERTING_INT_CAST(uint32_t, appWindow->width),
 	    WINPR_ASSERTING_INT_CAST(uint32_t, appWindow->height), 0, xfc->depth, InputOutput,
 	    xfc->visual, WINPR_ASSERTING_INT_CAST(uint32_t, xfc->attribs_mask), &xfc->attribs);
@@ -1065,7 +1082,8 @@ BOOL xf_AppWindowCreate(xfContext* xfc, xfAppWindow* appWindow)
 	if (!appWindow->handle)
 		return FALSE;
 
-	appWindow->gc = XCreateGC(xfc->display, appWindow->handle, GCGraphicsExposures, &gcv);
+	appWindow->gc =
+	    LogDynAndXCreateGC(xfc->log, xfc->display, appWindow->handle, GCGraphicsExposures, &gcv);
 
 	if (!xf_AppWindowResize(xfc, appWindow))
 		return FALSE;
@@ -1074,7 +1092,7 @@ BOOL xf_AppWindowCreate(xfContext* xfc, xfAppWindow* appWindow)
 
 	if (class_hints)
 	{
-		char* strclass = NULL;
+		char* strclass = nullptr;
 
 		const char* WmClass = freerdp_settings_get_string(settings, FreeRDP_WmClass);
 		if (WmClass)
@@ -1106,17 +1124,18 @@ BOOL xf_AppWindowCreate(xfContext* xfc, xfAppWindow* appWindow)
 	             FocusChangeMask | PropertyChangeMask | ColormapChangeMask | OwnerGrabButtonMask;
 	XSelectInput(xfc->display, appWindow->handle, input_mask);
 
-	if (xfc->_XWAYLAND_MAY_GRAB_KEYBOARD)
-		xf_SendClientEvent(xfc, appWindow->handle, xfc->_XWAYLAND_MAY_GRAB_KEYBOARD, 1, 1);
+	if (xfc->XWAYLAND_MAY_GRAB_KEYBOARD)
+		xf_SendClientEvent(xfc, appWindow->handle, xfc->XWAYLAND_MAY_GRAB_KEYBOARD, 1, 1);
 
 	return TRUE;
 }
 
-void xf_SetWindowMinMaxInfo(xfContext* xfc, xfAppWindow* appWindow, int maxWidth, int maxHeight,
-                            int maxPosX, int maxPosY, int minTrackWidth, int minTrackHeight,
+void xf_SetWindowMinMaxInfo(xfContext* xfc, xfAppWindow* appWindow, WINPR_ATTR_UNUSED int maxWidth,
+                            WINPR_ATTR_UNUSED int maxHeight, WINPR_ATTR_UNUSED int maxPosX,
+                            WINPR_ATTR_UNUSED int maxPosY, int minTrackWidth, int minTrackHeight,
                             int maxTrackWidth, int maxTrackHeight)
 {
-	XSizeHints* size_hints = NULL;
+	XSizeHints* size_hints = nullptr;
 	size_hints = XAllocSizeHints();
 
 	if (size_hints)
@@ -1151,13 +1170,13 @@ void xf_StartLocalMoveSize(xfContext* xfc, xfAppWindow* appWindow, int direction
 
 	xf_SendClientEvent(
 	    xfc, appWindow->handle,
-	    xfc->_NET_WM_MOVERESIZE, /* request X window manager to initiate a local move */
-	    5,                       /* 5 arguments to follow */
-	    x,                       /* x relative to root window */
-	    y,                       /* y relative to root window */
-	    direction,               /* extended ICCM direction flag */
-	    1,                       /* simulated mouse button 1 */
-	    1);                      /* 1 == application request per extended ICCM */
+	    xfc->NET_WM_MOVERESIZE, /* request X window manager to initiate a local move */
+	    5,                      /* 5 arguments to follow */
+	    x,                      /* x relative to root window */
+	    y,                      /* y relative to root window */
+	    direction,              /* extended ICCM direction flag */
+	    1,                      /* simulated mouse button 1 */
+	    1);                     /* 1 == application request per extended ICCM */
 }
 
 void xf_EndLocalMoveSize(xfContext* xfc, xfAppWindow* appWindow)
@@ -1175,11 +1194,11 @@ void xf_EndLocalMoveSize(xfContext* xfc, xfAppWindow* appWindow)
 		 */
 		xf_SendClientEvent(
 		    xfc, appWindow->handle,
-		    xfc->_NET_WM_MOVERESIZE,      /* request X window manager to abort a local move */
+		    xfc->NET_WM_MOVERESIZE,       /* request X window manager to abort a local move */
 		    5,                            /* 5 arguments to follow */
 		    appWindow->local_move.root_x, /* x relative to root window */
 		    appWindow->local_move.root_y, /* y relative to root window */
-		    _NET_WM_MOVERESIZE_CANCEL,    /* extended ICCM direction flag */
+		    NET_WM_MOVERESIZE_CANCEL,     /* extended ICCM direction flag */
 		    1,                            /* simulated mouse button 1 */
 		    1);                           /* 1 == application request per extended ICCM */
 	}
@@ -1206,11 +1225,16 @@ void xf_MoveWindow(xfContext* xfc, xfAppWindow* appWindow, int x, int y, int wid
 	appWindow->height = height;
 
 	if (resize)
-		XMoveResizeWindow(xfc->display, appWindow->handle, x, y,
-		                  WINPR_ASSERTING_INT_CAST(uint32_t, width),
-		                  WINPR_ASSERTING_INT_CAST(uint32_t, height));
+	{
+		if (!xf_AppWindowResize(xfc, appWindow))
+			return;
+
+		LogDynAndXMoveResizeWindow(xfc->log, xfc->display, appWindow->handle, x, y,
+		                           WINPR_ASSERTING_INT_CAST(uint32_t, width),
+		                           WINPR_ASSERTING_INT_CAST(uint32_t, height));
+	}
 	else
-		XMoveWindow(xfc->display, appWindow->handle, x, y);
+		LogDynAndXMoveWindow(xfc->log, xfc->display, appWindow->handle, x, y);
 
 	xf_UpdateWindowArea(xfc, appWindow, 0, 0, width, height);
 }
@@ -1223,7 +1247,7 @@ void xf_ShowWindow(xfContext* xfc, xfAppWindow* appWindow, BYTE state)
 	switch (state)
 	{
 		case WINDOW_HIDE:
-			XWithdrawWindow(xfc->display, appWindow->handle, xfc->screen_number);
+			LogDynAndXWithdrawWindow(xfc->log, xfc->display, appWindow->handle, xfc->screen_number);
 			break;
 
 		case WINDOW_SHOW_MINIMIZED:
@@ -1235,8 +1259,8 @@ void xf_ShowWindow(xfContext* xfc, xfAppWindow* appWindow, BYTE state)
 			/* Set the window as maximized */
 			appWindow->maxHorz = TRUE;
 			appWindow->maxVert = TRUE;
-			xf_SendClientEvent(xfc, appWindow->handle, xfc->_NET_WM_STATE, 4, _NET_WM_STATE_ADD,
-			                   xfc->_NET_WM_STATE_MAXIMIZED_VERT, xfc->_NET_WM_STATE_MAXIMIZED_HORZ,
+			xf_SendClientEvent(xfc, appWindow->handle, xfc->NET_WM_STATE, 4, NET_WM_STATE_ADD,
+			                   xfc->NET_WM_STATE_MAXIMIZED_VERT, xfc->NET_WM_STATE_MAXIMIZED_HORZ,
 			                   0);
 
 			/*
@@ -1258,8 +1282,8 @@ void xf_ShowWindow(xfContext* xfc, xfAppWindow* appWindow, BYTE state)
 
 		case WINDOW_SHOW:
 			/* Ensure the window is not maximized */
-			xf_SendClientEvent(xfc, appWindow->handle, xfc->_NET_WM_STATE, 4, _NET_WM_STATE_REMOVE,
-			                   xfc->_NET_WM_STATE_MAXIMIZED_VERT, xfc->_NET_WM_STATE_MAXIMIZED_HORZ,
+			xf_SendClientEvent(xfc, appWindow->handle, xfc->NET_WM_STATE, 4, NET_WM_STATE_REMOVE,
+			                   xfc->NET_WM_STATE_MAXIMIZED_VERT, xfc->NET_WM_STATE_MAXIMIZED_HORZ,
 			                   0);
 
 			/*
@@ -1274,7 +1298,7 @@ void xf_ShowWindow(xfContext* xfc, xfAppWindow* appWindow, BYTE state)
 			if (appWindow->is_transient)
 				xf_SetWindowUnlisted(xfc, appWindow->handle);
 
-			XMapWindow(xfc->display, appWindow->handle);
+			LogDynAndXMapWindow(xfc->log, xfc->display, appWindow->handle);
 			break;
 		default:
 			break;
@@ -1282,12 +1306,12 @@ void xf_ShowWindow(xfContext* xfc, xfAppWindow* appWindow, BYTE state)
 
 	/* Save the current rail state of this window */
 	appWindow->rail_state = state;
-	XFlush(xfc->display);
+	LogDynAndXFlush(xfc->log, xfc->display);
 }
 
 void xf_SetWindowRects(xfContext* xfc, xfAppWindow* appWindow, RECTANGLE_16* rects, int nrects)
 {
-	XRectangle* xrects = NULL;
+	XRectangle* xrects = nullptr;
 
 	if (nrects < 1)
 		return;
@@ -1312,7 +1336,7 @@ void xf_SetWindowRects(xfContext* xfc, xfAppWindow* appWindow, RECTANGLE_16* rec
 void xf_SetWindowVisibilityRects(xfContext* xfc, xfAppWindow* appWindow, UINT32 rectsOffsetX,
                                  UINT32 rectsOffsetY, RECTANGLE_16* rects, int nrects)
 {
-	XRectangle* xrects = NULL;
+	XRectangle* xrects = nullptr;
 
 	if (nrects < 1)
 		return;
@@ -1340,14 +1364,14 @@ void xf_UpdateWindowArea(xfContext* xfc, xfAppWindow* appWindow, int x, int y, i
 {
 	int ax = 0;
 	int ay = 0;
-	const rdpSettings* settings = NULL;
+	const rdpSettings* settings = nullptr;
 
 	WINPR_ASSERT(xfc);
 
 	settings = xfc->common.context.settings;
 	WINPR_ASSERT(settings);
 
-	if (appWindow == NULL)
+	if (appWindow == nullptr)
 		return;
 
 	if (appWindow->surfaceId < UINT16_MAX)
@@ -1362,30 +1386,27 @@ void xf_UpdateWindowArea(xfContext* xfc, xfAppWindow* appWindow, int x, int y, i
 	if (ay + height > appWindow->windowOffsetY + appWindow->height)
 		height = (appWindow->windowOffsetY + appWindow->height - 1) - ay;
 
-	xf_lock_x11(xfc);
-
 	if (freerdp_settings_get_bool(settings, FreeRDP_SoftwareGdi))
 	{
-		XPutImage(xfc->display, appWindow->pixmap, appWindow->gc, xfc->image, ax, ay, x, y,
-		          WINPR_ASSERTING_INT_CAST(uint32_t, width),
-		          WINPR_ASSERTING_INT_CAST(uint32_t, height));
+		LogDynAndXPutImage(xfc->log, xfc->display, appWindow->pixmap, appWindow->gc, xfc->image, ax,
+		                   ay, x, y, WINPR_ASSERTING_INT_CAST(uint32_t, width),
+		                   WINPR_ASSERTING_INT_CAST(uint32_t, height));
 	}
 
-	XCopyArea(xfc->display, appWindow->pixmap, appWindow->handle, appWindow->gc, x, y,
-	          WINPR_ASSERTING_INT_CAST(uint32_t, width), WINPR_ASSERTING_INT_CAST(uint32_t, height),
-	          x, y);
-	XFlush(xfc->display);
-	xf_unlock_x11(xfc);
+	LogDynAndXCopyArea(xfc->log, xfc->display, appWindow->pixmap, appWindow->handle, appWindow->gc,
+	                   x, y, WINPR_ASSERTING_INT_CAST(uint32_t, width),
+	                   WINPR_ASSERTING_INT_CAST(uint32_t, height), x, y);
+	LogDynAndXFlush(xfc->log, xfc->display);
 }
 
-static void xf_AppWindowDestroyImage(xfAppWindow* appWindow)
+void xf_AppWindowDestroyImage(xfAppWindow* appWindow)
 {
 	WINPR_ASSERT(appWindow);
 	if (appWindow->image)
 	{
-		appWindow->image->data = NULL;
+		appWindow->image->data = nullptr;
 		XDestroyImage(appWindow->image);
-		appWindow->image = NULL;
+		appWindow->image = nullptr;
 	}
 }
 
@@ -1395,24 +1416,24 @@ void xf_DestroyWindow(xfContext* xfc, xfAppWindow* appWindow)
 		return;
 
 	if (xfc->appWindow == appWindow)
-		xfc->appWindow = NULL;
+		xfc->appWindow = nullptr;
 
 	if (appWindow->gc)
-		XFreeGC(xfc->display, appWindow->gc);
+		LogDynAndXFreeGC(xfc->log, xfc->display, appWindow->gc);
 
 	if (appWindow->pixmap)
-		XFreePixmap(xfc->display, appWindow->pixmap);
+		LogDynAndXFreePixmap(xfc->log, xfc->display, appWindow->pixmap);
 
 	xf_AppWindowDestroyImage(appWindow);
 
 	if (appWindow->handle)
 	{
-		XUnmapWindow(xfc->display, appWindow->handle);
-		XDestroyWindow(xfc->display, appWindow->handle);
+		LogDynAndXUnmapWindow(xfc->log, xfc->display, appWindow->handle);
+		LogDynAndXDestroyWindow(xfc->log, xfc->display, appWindow->handle);
 	}
 
 	if (appWindow->xfwin)
-		munmap(0, sizeof(*appWindow->xfwin));
+		munmap(nullptr, sizeof(*appWindow->xfwin));
 
 	if (appWindow->shmid >= 0)
 		close(appWindow->shmid);
@@ -1426,24 +1447,53 @@ void xf_DestroyWindow(xfContext* xfc, xfAppWindow* appWindow)
 	free(appWindow);
 }
 
-xfAppWindow* xf_AppWindowFromX11Window(xfContext* xfc, Window wnd)
+static xfAppWindow* get_windowUnlocked(xfContext* xfc, UINT64 id)
 {
-	ULONG_PTR* pKeys = NULL;
+	WINPR_ASSERT(xfc);
+	return HashTable_GetItemValue(xfc->railWindows, &id);
+}
+
+xfAppWindow* xf_rail_get_windowFrom(xfContext* xfc, UINT64 id, BOOL alreadyLocked, const char* file,
+                                    const char* fkt, size_t line)
+{
+	if (!xfc)
+		return nullptr;
+
+	if (!xfc->railWindows)
+		return nullptr;
+
+	if (!alreadyLocked)
+		xfAppWindowsLockFrom(xfc, file, fkt, line);
+
+	xfAppWindow* window = get_windowUnlocked(xfc, id);
+
+	if (!window && !alreadyLocked)
+		xfAppWindowsUnlockFrom(xfc, file, fkt, line);
+
+	return window;
+}
+
+xfAppWindow* xf_AppWindowFromX11WindowFrom(xfContext* xfc, Window wnd, const char* file,
+                                           const char* fkt, size_t line)
+{
+	ULONG_PTR* pKeys = nullptr;
 
 	WINPR_ASSERT(xfc);
 	if (!xfc->railWindows)
-		return NULL;
+		return nullptr;
 
+	xfAppWindowsLockFrom(xfc, file, fkt, line);
 	size_t count = HashTable_GetKeys(xfc->railWindows, &pKeys);
 
 	for (size_t index = 0; index < count; index++)
 	{
-		xfAppWindow* appWindow = xf_rail_get_window(xfc, *(UINT64*)pKeys[index]);
+		xfAppWindow* appWindow = get_windowUnlocked(xfc, *(UINT64*)pKeys[index]);
 
 		if (!appWindow)
 		{
+			xfAppWindowsUnlockFrom(xfc, file, fkt, line);
 			free(pKeys);
-			return NULL;
+			return nullptr;
 		}
 
 		if (appWindow->handle == wnd)
@@ -1453,19 +1503,20 @@ xfAppWindow* xf_AppWindowFromX11Window(xfContext* xfc, Window wnd)
 		}
 	}
 
+	xfAppWindowsUnlockFrom(xfc, file, fkt, line);
 	free(pKeys);
-	return NULL;
+	return nullptr;
 }
 
 UINT xf_AppUpdateWindowFromSurface(xfContext* xfc, gdiGfxSurface* surface)
 {
-	XImage* image = NULL;
+	XImage* image = nullptr;
 	UINT rc = ERROR_INTERNAL_ERROR;
 
 	WINPR_ASSERT(xfc);
 	WINPR_ASSERT(surface);
 
-	xfAppWindow* appWindow = xf_rail_get_window(xfc, surface->windowId);
+	xfAppWindow* appWindow = xf_rail_get_window(xfc, surface->windowId, FALSE);
 	if (!appWindow)
 	{
 		WLog_VRB(TAG, "Failed to find a window for id=0x%08" PRIx64, surface->windowId);
@@ -1476,7 +1527,6 @@ UINT xf_AppUpdateWindowFromSurface(xfContext* xfc, gdiGfxSurface* surface)
 	UINT32 nrects = 0;
 	const RECTANGLE_16* rects = region16_rects(&surface->invalidRegion, &nrects);
 
-	xf_lock_x11(xfc);
 	if (swGdi)
 	{
 		if (appWindow->surfaceId != surface->surfaceId)
@@ -1492,15 +1542,15 @@ UINT xf_AppUpdateWindowFromSurface(xfContext* xfc, gdiGfxSurface* surface)
 		if (!appWindow->image)
 		{
 			WINPR_ASSERT(xfc->depth != 0);
-			appWindow->image = XCreateImage(
-			    xfc->display, xfc->visual, WINPR_ASSERTING_INT_CAST(uint32_t, xfc->depth), ZPixmap,
-			    0, (char*)surface->data, surface->width, surface->height, xfc->scanline_pad,
-			    WINPR_ASSERTING_INT_CAST(int, surface->scanline));
+			appWindow->image = LogDynAndXCreateImage(
+			    xfc->log, xfc->display, xfc->visual, WINPR_ASSERTING_INT_CAST(uint32_t, xfc->depth),
+			    ZPixmap, 0, (char*)surface->data, surface->width, surface->height,
+			    xfc->scanline_pad, WINPR_ASSERTING_INT_CAST(int, surface->scanline));
 			if (!appWindow->image)
 			{
 				WLog_WARN(TAG,
 				          "Failed create a XImage[%" PRIu32 "x%" PRIu32 ", scanline=%" PRIu32
-				          ", bpp=%" PRIu32 "] for window id=0x%08" PRIx64,
+				          ", bpp=%" PRId32 "] for window id=0x%08" PRIx64,
 				          surface->width, surface->height, surface->scanline, xfc->depth,
 				          surface->windowId);
 				goto fail;
@@ -1523,17 +1573,19 @@ UINT xf_AppUpdateWindowFromSurface(xfContext* xfc, gdiGfxSurface* surface)
 		const UINT32 width = rect->right - rect->left;
 		const UINT32 height = rect->bottom - rect->top;
 
-		XPutImage(xfc->display, appWindow->pixmap, appWindow->gc, image, rect->left, rect->top,
-		          rect->left, rect->top, width, height);
+		LogDynAndXPutImage(xfc->log, xfc->display, appWindow->pixmap, appWindow->gc, image,
+		                   rect->left, rect->top, rect->left, rect->top, width, height);
 
-		XCopyArea(xfc->display, appWindow->pixmap, appWindow->handle, appWindow->gc, rect->left,
-		          rect->top, width, height, rect->left, rect->top);
+		LogDynAndXCopyArea(xfc->log, xfc->display, appWindow->pixmap, appWindow->handle,
+		                   appWindow->gc, rect->left, rect->top, width, height, rect->left,
+		                   rect->top);
 	}
 
 	rc = CHANNEL_RC_OK;
 fail:
-	XFlush(xfc->display);
-	xf_unlock_x11(xfc);
+	xf_rail_return_window(appWindow, FALSE);
+	LogDynAndXFlush(xfc->log, xfc->display);
+
 	return rc;
 }
 
@@ -1543,13 +1595,13 @@ BOOL xf_AppWindowResize(xfContext* xfc, xfAppWindow* appWindow)
 	WINPR_ASSERT(appWindow);
 
 	if (appWindow->pixmap != 0)
-		XFreePixmap(xfc->display, appWindow->pixmap);
+		LogDynAndXFreePixmap(xfc->log, xfc->display, appWindow->pixmap);
 
 	WINPR_ASSERT(xfc->depth != 0);
-	appWindow->pixmap = XCreatePixmap(xfc->display, xfc->drawable,
-	                                  WINPR_ASSERTING_INT_CAST(uint32_t, appWindow->width),
-	                                  WINPR_ASSERTING_INT_CAST(uint32_t, appWindow->height),
-	                                  WINPR_ASSERTING_INT_CAST(uint32_t, xfc->depth));
+	appWindow->pixmap = LogDynAndXCreatePixmap(
+	    xfc->log, xfc->display, xfc->drawable, WINPR_ASSERTING_INT_CAST(uint32_t, appWindow->width),
+	    WINPR_ASSERTING_INT_CAST(uint32_t, appWindow->height),
+	    WINPR_ASSERTING_INT_CAST(uint32_t, xfc->depth));
 	xf_AppWindowDestroyImage(appWindow);
 
 	return appWindow->pixmap != 0;
@@ -1563,15 +1615,48 @@ void xf_XSetTransientForHint(xfContext* xfc, xfAppWindow* window)
 	if (window->ownerWindowId == 0)
 		return;
 
-	xfAppWindow* parent = xf_rail_get_window(xfc, window->ownerWindowId);
+	xfAppWindow* parent = xf_rail_get_window(xfc, window->ownerWindowId, TRUE);
 	if (!parent)
 		return;
 
-	const int rc = XSetTransientForHint(xfc->display, window->handle, parent->handle);
-	if (rc)
-	{
-		char buffer[128] = { 0 };
-		WLog_WARN(TAG, "XSetTransientForHint [%d]{%s}", rc,
-		          x11_error_to_string(xfc, rc, buffer, sizeof(buffer)));
-	}
+	(void)LogDynAndXSetTransientForHint(xfc->log, xfc->display, window->handle, parent->handle);
+	xf_rail_return_window(parent, TRUE);
+}
+
+void xfAppWindowsLockFrom(xfContext* xfc, WINPR_ATTR_UNUSED const char* file,
+                          WINPR_ATTR_UNUSED const char* fkt, WINPR_ATTR_UNUSED size_t line)
+{
+	WINPR_ASSERT(xfc);
+
+#if defined(WITH_VERBOSE_WINPR_ASSERT)
+	const DWORD level = WLOG_TRACE;
+	if (WLog_IsLevelActive(xfc->log, level))
+		WLog_PrintTextMessage(xfc->log, level, line, file, fkt, "[rails] locking [%s]", fkt);
+#endif
+
+	xf_lock_x11(xfc);
+	HashTable_Lock(xfc->railWindows);
+
+#if defined(WITH_VERBOSE_WINPR_ASSERT)
+	WINPR_ASSERT(!xfc->isRailWindowsLocked);
+	xfc->isRailWindowsLocked = TRUE;
+#endif
+}
+
+void xfAppWindowsUnlockFrom(xfContext* xfc, WINPR_ATTR_UNUSED const char* file,
+                            WINPR_ATTR_UNUSED const char* fkt, WINPR_ATTR_UNUSED size_t line)
+{
+	WINPR_ASSERT(xfc);
+
+#if defined(WITH_VERBOSE_WINPR_ASSERT)
+	const DWORD level = WLOG_TRACE;
+	if (WLog_IsLevelActive(xfc->log, level))
+		WLog_PrintTextMessage(xfc->log, level, line, file, fkt, "[rails] unocking [%s]", fkt);
+
+	WINPR_ASSERT(xfc->isRailWindowsLocked);
+	xfc->isRailWindowsLocked = FALSE;
+#endif
+
+	HashTable_Unlock(xfc->railWindows);
+	xf_unlock_x11(xfc);
 }

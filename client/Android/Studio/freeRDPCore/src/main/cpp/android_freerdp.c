@@ -182,23 +182,20 @@ static BOOL android_desktop_resize(rdpContext* context)
 
 static BOOL android_pre_connect(freerdp* instance)
 {
-	int rc;
-	rdpSettings* settings;
-
 	WINPR_ASSERT(instance);
 	WINPR_ASSERT(instance->context);
 
-	settings = instance->context->settings;
+	rdpSettings* settings = instance->context->settings;
 
 	if (!settings)
 		return FALSE;
 
-	rc = PubSub_SubscribeChannelConnected(instance->context->pubSub,
-	                                      android_OnChannelConnectedEventHandler);
+	int rc = PubSub_SubscribeChannelConnected(instance->context->pubSub,
+	                                          android_OnChannelConnectedEventHandler);
 
 	if (rc != CHANNEL_RC_OK)
 	{
-		WLog_ERR(TAG, "Could not subscribe to connect event handler [%l08X]", rc);
+		WLog_ERR(TAG, "Could not subscribe to connect event handler [%08X]", rc);
 		return FALSE;
 	}
 
@@ -207,7 +204,7 @@ static BOOL android_pre_connect(freerdp* instance)
 
 	if (rc != CHANNEL_RC_OK)
 	{
-		WLog_ERR(TAG, "Could not subscribe to disconnect event handler [%l08X]", rc);
+		WLog_ERR(TAG, "Could not subscribe to disconnect event handler [%08X]", rc);
 		return FALSE;
 	}
 
@@ -260,7 +257,7 @@ static BOOL android_Pointer_SetDefault(rdpContext* context)
 
 static BOOL android_register_pointer(rdpGraphics* graphics)
 {
-	rdpPointer pointer = { 0 };
+	rdpPointer pointer = WINPR_C_ARRAY_INIT;
 
 	if (!graphics)
 		return FALSE;
@@ -345,15 +342,23 @@ static BOOL android_authenticate_int(freerdp* instance, char** username, char** 
 	return ((res == JNI_TRUE) ? TRUE : FALSE);
 }
 
-static BOOL android_authenticate(freerdp* instance, char** username, char** password, char** domain)
+static BOOL android_authenticate_ex(freerdp* instance, char** username, char** password,
+                                    char** domain, rdp_auth_reason reason)
 {
-	return android_authenticate_int(instance, username, password, domain, "OnAuthenticate");
-}
-
-static BOOL android_gw_authenticate(freerdp* instance, char** username, char** password,
-                                    char** domain)
-{
-	return android_authenticate_int(instance, username, password, domain, "OnGatewayAuthenticate");
+	switch (reason)
+	{
+		case AUTH_NLA:
+		case AUTH_TLS:
+		case AUTH_RDP:
+			return android_authenticate_int(instance, username, password, domain, "OnAuthenticate");
+		case GW_AUTH_HTTP:
+		case GW_AUTH_RDG:
+		case GW_AUTH_RPC:
+			return android_authenticate_int(instance, username, password, domain,
+			                                "OnGatewayAuthenticate");
+		default:
+			return FALSE;
+	}
 }
 
 static DWORD android_verify_certificate_ex(freerdp* instance, const char* host, UINT16 port,
@@ -422,7 +427,7 @@ static int android_freerdp_run(freerdp* instance)
 	DWORD count;
 	DWORD status = WAIT_FAILED;
 	HANDLE handles[MAXIMUM_WAIT_OBJECTS];
-	HANDLE inputEvent = NULL;
+	HANDLE inputEvent = nullptr;
 	const rdpSettings* settings = instance->context->settings;
 	rdpContext* context = instance->context;
 
@@ -448,8 +453,8 @@ static int android_freerdp_run(freerdp* instance)
 
 		if (status == WAIT_FAILED)
 		{
-			WLog_ERR(TAG, "WaitForMultipleObjects failed with %" PRIu32 " [%08lX]", status,
-			         GetLastError());
+			WLog_ERR(TAG, "WaitForMultipleObjects failed with %u [%08X]", status,
+			         (unsigned)GetLastError());
 			break;
 		}
 
@@ -535,11 +540,10 @@ static BOOL android_client_new(freerdp* instance, rdpContext* context)
 	instance->PreConnect = android_pre_connect;
 	instance->PostConnect = android_post_connect;
 	instance->PostDisconnect = android_post_disconnect;
-	instance->Authenticate = android_authenticate;
-	instance->GatewayAuthenticate = android_gw_authenticate;
+	instance->AuthenticateEx = android_authenticate_ex;
 	instance->VerifyCertificateEx = android_verify_certificate_ex;
 	instance->VerifyChangedCertificateEx = android_verify_changed_certificate_ex;
-	instance->LogonErrorInfo = NULL;
+	instance->LogonErrorInfo = nullptr;
 	return TRUE;
 }
 
@@ -559,13 +563,13 @@ static int RdpClientEntry(RDP_CLIENT_ENTRY_POINTS* pEntryPoints)
 
 	pEntryPoints->Version = RDP_CLIENT_INTERFACE_VERSION;
 	pEntryPoints->Size = sizeof(RDP_CLIENT_ENTRY_POINTS_V1);
-	pEntryPoints->GlobalInit = NULL;
-	pEntryPoints->GlobalUninit = NULL;
+	pEntryPoints->GlobalInit = nullptr;
+	pEntryPoints->GlobalUninit = nullptr;
 	pEntryPoints->ContextSize = sizeof(androidContext);
 	pEntryPoints->ClientNew = android_client_new;
 	pEntryPoints->ClientFree = android_client_free;
-	pEntryPoints->ClientStart = NULL;
-	pEntryPoints->ClientStop = NULL;
+	pEntryPoints->ClientStart = nullptr;
+	pEntryPoints->ClientStop = nullptr;
 	return 0;
 }
 
@@ -593,7 +597,7 @@ JNIEXPORT jlong JNICALL Java_com_freerdp_freerdpcore_services_LibFreeRDP_freerdp
 	{
 		WLog_FATAL(TAG, "Failed to load class references %s=%p, %s=%p", JAVA_CONTEXT_CLASS,
 		           (void*)contextClass, JAVA_FILE_CLASS, (void*)fileClass);
-		return (jlong)NULL;
+		return (jlong) nullptr;
 	}
 
 	getFilesDirID =
@@ -602,7 +606,7 @@ JNIEXPORT jlong JNICALL Java_com_freerdp_freerdpcore_services_LibFreeRDP_freerdp
 	if (!getFilesDirID)
 	{
 		WLog_FATAL(TAG, "Failed to find method ID getFilesDir ()L" JAVA_FILE_CLASS ";");
-		return (jlong)NULL;
+		return (jlong) nullptr;
 	}
 
 	getAbsolutePathID =
@@ -611,7 +615,7 @@ JNIEXPORT jlong JNICALL Java_com_freerdp_freerdpcore_services_LibFreeRDP_freerdp
 	if (!getAbsolutePathID)
 	{
 		WLog_FATAL(TAG, "Failed to find method ID getAbsolutePath ()Ljava/lang/String;");
-		return (jlong)NULL;
+		return (jlong) nullptr;
 	}
 
 	filesDirObj = (*env)->CallObjectMethod(env, context, getFilesDirID);
@@ -619,7 +623,7 @@ JNIEXPORT jlong JNICALL Java_com_freerdp_freerdpcore_services_LibFreeRDP_freerdp
 	if (!filesDirObj)
 	{
 		WLog_FATAL(TAG, "Failed to call getFilesDir");
-		return (jlong)NULL;
+		return (jlong) nullptr;
 	}
 
 	path = (*env)->CallObjectMethod(env, filesDirObj, getAbsolutePathID);
@@ -627,7 +631,7 @@ JNIEXPORT jlong JNICALL Java_com_freerdp_freerdpcore_services_LibFreeRDP_freerdp
 	if (!path)
 	{
 		WLog_FATAL(TAG, "Failed to call getAbsolutePath");
-		return (jlong)NULL;
+		return (jlong) nullptr;
 	}
 
 	raw = (*env)->GetStringUTFChars(env, path, 0);
@@ -635,7 +639,7 @@ JNIEXPORT jlong JNICALL Java_com_freerdp_freerdpcore_services_LibFreeRDP_freerdp
 	if (!raw)
 	{
 		WLog_FATAL(TAG, "Failed to get C string from java string");
-		return (jlong)NULL;
+		return (jlong) nullptr;
 	}
 
 	envStr = _strdup(raw);
@@ -644,22 +648,22 @@ JNIEXPORT jlong JNICALL Java_com_freerdp_freerdpcore_services_LibFreeRDP_freerdp
 	if (!envStr)
 	{
 		WLog_FATAL(TAG, "_strdup(%s) failed", raw);
-		return (jlong)NULL;
+		return (jlong) nullptr;
 	}
 
 	if (setenv("HOME", _strdup(envStr), 1) != 0)
 	{
-		char ebuffer[256] = { 0 };
-		WLog_FATAL(TAG, "Failed to set environment HOME=%s %s [%d]", env,
+		char ebuffer[256] = WINPR_C_ARRAY_INIT;
+		WLog_FATAL(TAG, "Failed to set environment HOME=%s %s [%d]", envStr,
 		           winpr_strerror(errno, ebuffer, sizeof(ebuffer)), errno);
-		return (jlong)NULL;
+		return (jlong) nullptr;
 	}
 
 	RdpClientEntry(&clientEntryPoints);
 	ctx = freerdp_client_context_new(&clientEntryPoints);
 
 	if (!ctx)
-		return (jlong)NULL;
+		return (jlong) nullptr;
 
 	return (jlong)ctx->instance;
 }
@@ -732,17 +736,17 @@ JNIEXPORT jboolean JNICALL Java_com_freerdp_freerdpcore_services_LibFreeRDP_free
     JNIEnv* env, jclass cls, jlong instance)
 {
 	freerdp* inst = (freerdp*)instance;
-	androidContext* ctx;
 
 	if (!inst || !inst->context)
 	{
-		WLog_FATAL(TAG, "(env=%p, cls=%p, instance=%d", (void*)env, (void*)cls, instance);
+		WLog_FATAL(TAG, "(env=%p, cls=%p, instance=%" PRId64, (void*)env, (void*)cls,
+		           (int64_t)instance);
 		return JNI_FALSE;
 	}
 
-	ctx = (androidContext*)inst->context;
+	androidContext* ctx = (androidContext*)inst->context;
 
-	if (!(ctx->thread = CreateThread(NULL, 0, android_thread_func, inst, 0, NULL)))
+	if (!(ctx->thread = CreateThread(nullptr, 0, android_thread_func, inst, 0, nullptr)))
 	{
 		return JNI_FALSE;
 	}
@@ -754,17 +758,16 @@ JNIEXPORT jboolean JNICALL Java_com_freerdp_freerdpcore_services_LibFreeRDP_free
     JNIEnv* env, jclass cls, jlong instance)
 {
 	freerdp* inst = (freerdp*)instance;
-	androidContext* ctx;
-	ANDROID_EVENT* event;
 
 	if (!inst || !inst->context || !cls || !env)
 	{
-		WLog_FATAL(TAG, "(env=%p, cls=%p, instance=%d", (void*)env, (void*)cls, instance);
+		WLog_FATAL(TAG, "(env=%p, cls=%p, instance=%" PRId64, (void*)env, (void*)cls,
+		           (int64_t)instance);
 		return JNI_FALSE;
 	}
 
-	ctx = (androidContext*)inst->context;
-	event = (ANDROID_EVENT*)android_event_disconnect_new();
+	androidContext* ctx = (androidContext*)inst->context;
+	ANDROID_EVENT* event = (ANDROID_EVENT*)android_event_disconnect_new();
 
 	if (!event)
 		return JNI_FALSE;
@@ -798,7 +801,8 @@ Java_com_freerdp_freerdpcore_services_LibFreeRDP_freerdp_1update_1graphics(JNIEn
 
 	if (!env || !cls || !inst)
 	{
-		WLog_FATAL(TAG, "(env=%p, cls=%p, instance=%d", (void*)env, (void*)cls, instance);
+		WLog_FATAL(TAG, "(env=%p, cls=%p, instance=%" PRId64, (void*)env, (void*)cls,
+		           (int64_t)instance);
 		return JNI_FALSE;
 	}
 
@@ -930,7 +934,7 @@ Java_com_freerdp_freerdpcore_services_LibFreeRDP_freerdp_1send_1clipboard_1data(
 {
 	ANDROID_EVENT* event;
 	freerdp* inst = (freerdp*)instance;
-	const char* data = jdata != NULL ? (*env)->GetStringUTFChars(env, jdata, NULL) : NULL;
+	const char* data = jdata != nullptr ? (*env)->GetStringUTFChars(env, jdata, nullptr) : nullptr;
 	const size_t data_length = data ? (*env)->GetStringUTFLength(env, jdata) : 0;
 	jboolean ret = JNI_FALSE;
 	event = (ANDROID_EVENT*)android_event_clipboard_new((void*)data, data_length);
@@ -990,7 +994,7 @@ Java_com_freerdp_freerdpcore_services_LibFreeRDP_freerdp_1get_1build_1config(JNI
 	return (*env)->NewStringUTF(env, freerdp_get_build_config());
 }
 
-static jclass gJavaActivityClass = NULL;
+static jclass gJavaActivityClass = nullptr;
 
 jint JNI_OnLoad(JavaVM* vm, void* reserved)
 {

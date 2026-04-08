@@ -40,7 +40,7 @@ void winpr_HexDump(const char* tag, UINT32 level, const void* data, size_t lengt
 	winpr_HexLogDump(log, level, data, length);
 }
 
-void winpr_HexLogDump(wLog* log, UINT32 lvl, const void* data, size_t length)
+void winpr_HexLogDump(wLog* log, UINT32 level, const void* data, size_t length)
 {
 	const BYTE* p = data;
 	size_t line = 0;
@@ -57,9 +57,9 @@ void winpr_HexLogDump(wLog* log, UINT32 lvl, const void* data, size_t length)
 	                    WINPR_HEXDUMP_LINE_LENGTH + 1ULL;
 	size_t pos = 0;
 
-	char* buffer = NULL;
+	char* buffer = nullptr;
 
-	if (!WLog_IsLevelActive(log, lvl))
+	if (!WLog_IsLevelActive(log, level))
 		return;
 
 	if (!log)
@@ -69,8 +69,8 @@ void winpr_HexLogDump(wLog* log, UINT32 lvl, const void* data, size_t length)
 
 	if (!buffer)
 	{
-		char ebuffer[256] = { 0 };
-		WLog_Print(log, WLOG_ERROR, "malloc(%" PRIuz ") failed with [%" PRIuz "] %s", blen, errno,
+		char ebuffer[256] = WINPR_C_ARRAY_INIT;
+		WLog_Print(log, WLOG_ERROR, "malloc(%" PRIuz ") failed with [%d] %s", blen, errno,
 		           winpr_strerror(errno, ebuffer, sizeof(ebuffer)));
 		return;
 	}
@@ -120,13 +120,13 @@ void winpr_HexLogDump(wLog* log, UINT32 lvl, const void* data, size_t length)
 			pos += (size_t)rc;
 		}
 
-		WLog_Print(log, lvl, "%s", buffer);
+		WLog_Print(log, level, "%s", buffer);
 		offset += line;
 		p += line;
 		pos = 0;
 	}
 
-	WLog_Print(log, lvl, "[length=%" PRIuz "] ", length);
+	WLog_Print(log, level, "[length=%" PRIuz "] ", length);
 fail:
 	free(buffer);
 }
@@ -141,7 +141,7 @@ void winpr_CArrayDump(const char* tag, UINT32 level, const void* data, size_t le
 
 	if (!buffer)
 	{
-		char ebuffer[256] = { 0 };
+		char ebuffer[256] = WINPR_C_ARRAY_INIT;
 		WLog_ERR(tag, "malloc(%" PRIuz ") failed with [%d] %s", llen, errno,
 		         winpr_strerror(errno, ebuffer, sizeof(ebuffer)));
 		return;
@@ -249,13 +249,13 @@ char* winpr_BinToHexString(const BYTE* data, size_t length, BOOL space)
 	char* p = (char*)malloc(size);
 
 	if (!p)
-		return NULL;
+		return nullptr;
 
 	rc = winpr_BinToHexStringBuffer(data, length, p, size, space);
 	if (rc == 0)
 	{
 		free(p);
-		return NULL;
+		return nullptr;
 	}
 
 	return p;

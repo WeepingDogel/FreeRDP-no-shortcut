@@ -26,6 +26,7 @@
 #include "nsc_sse2.h"
 
 #include "../../core/simd.h"
+#include "../../primitives/sse/prim_avxsse.h"
 
 #if defined(SSE_AVX_INTRINSICS_ENABLED)
 #include <stdio.h>
@@ -38,6 +39,269 @@
 #include <freerdp/codec/color.h>
 #include <winpr/crt.h>
 #include <winpr/sysinfo.h>
+
+static inline size_t nsc_encode_next_bgrx32(const BYTE* src, __m128i* r_val, __m128i* g_val,
+                                            __m128i* b_val, __m128i* a_val)
+{
+	*b_val = _mm_set_epi16(*(src + 28), *(src + 24), *(src + 20), *(src + 16), *(src + 12),
+	                       *(src + 8), *(src + 4), *src);
+	*g_val = _mm_set_epi16(*(src + 29), *(src + 25), *(src + 21), *(src + 17), *(src + 13),
+	                       *(src + 9), *(src + 5), *(src + 1));
+	*r_val = _mm_set_epi16(*(src + 30), *(src + 26), *(src + 22), *(src + 18), *(src + 14),
+	                       *(src + 10), *(src + 6), *(src + 2));
+	*a_val = _mm_set1_epi16(0xFF);
+	return 32;
+}
+
+static inline size_t nsc_encode_next_bgra32(const BYTE* src, __m128i* r_val, __m128i* g_val,
+                                            __m128i* b_val, __m128i* a_val)
+{
+	*b_val = _mm_set_epi16(*(src + 28), *(src + 24), *(src + 20), *(src + 16), *(src + 12),
+	                       *(src + 8), *(src + 4), *src);
+	*g_val = _mm_set_epi16(*(src + 29), *(src + 25), *(src + 21), *(src + 17), *(src + 13),
+	                       *(src + 9), *(src + 5), *(src + 1));
+	*r_val = _mm_set_epi16(*(src + 30), *(src + 26), *(src + 22), *(src + 18), *(src + 14),
+	                       *(src + 10), *(src + 6), *(src + 2));
+	*a_val = _mm_set_epi16(*(src + 31), *(src + 27), *(src + 23), *(src + 19), *(src + 15),
+	                       *(src + 11), *(src + 7), *(src + 3));
+	return 32;
+}
+
+static inline size_t nsc_encode_next_rgbx32(const BYTE* src, __m128i* r_val, __m128i* g_val,
+                                            __m128i* b_val, __m128i* a_val)
+{
+	*r_val = _mm_set_epi16(*(src + 28), *(src + 24), *(src + 20), *(src + 16), *(src + 12),
+	                       *(src + 8), *(src + 4), *src);
+	*g_val = _mm_set_epi16(*(src + 29), *(src + 25), *(src + 21), *(src + 17), *(src + 13),
+	                       *(src + 9), *(src + 5), *(src + 1));
+	*b_val = _mm_set_epi16(*(src + 30), *(src + 26), *(src + 22), *(src + 18), *(src + 14),
+	                       *(src + 10), *(src + 6), *(src + 2));
+	*a_val = _mm_set1_epi16(0xFF);
+	return 32;
+}
+
+static inline size_t nsc_encode_next_rgba32(const BYTE* src, __m128i* r_val, __m128i* g_val,
+                                            __m128i* b_val, __m128i* a_val)
+{
+	*r_val = _mm_set_epi16(*(src + 28), *(src + 24), *(src + 20), *(src + 16), *(src + 12),
+	                       *(src + 8), *(src + 4), *src);
+	*g_val = _mm_set_epi16(*(src + 29), *(src + 25), *(src + 21), *(src + 17), *(src + 13),
+	                       *(src + 9), *(src + 5), *(src + 1));
+	*b_val = _mm_set_epi16(*(src + 30), *(src + 26), *(src + 22), *(src + 18), *(src + 14),
+	                       *(src + 10), *(src + 6), *(src + 2));
+	*a_val = _mm_set_epi16(*(src + 31), *(src + 27), *(src + 23), *(src + 19), *(src + 15),
+	                       *(src + 11), *(src + 7), *(src + 3));
+	return 32;
+}
+
+static inline size_t nsc_encode_next_bgr24(const BYTE* src, __m128i* r_val, __m128i* g_val,
+                                           __m128i* b_val, __m128i* a_val)
+{
+	*b_val = _mm_set_epi16(*(src + 21), *(src + 18), *(src + 15), *(src + 12), *(src + 9),
+	                       *(src + 6), *(src + 3), *src);
+	*g_val = _mm_set_epi16(*(src + 22), *(src + 19), *(src + 16), *(src + 13), *(src + 10),
+	                       *(src + 7), *(src + 4), *(src + 1));
+	*r_val = _mm_set_epi16(*(src + 23), *(src + 20), *(src + 17), *(src + 14), *(src + 11),
+	                       *(src + 8), *(src + 5), *(src + 2));
+	*a_val = _mm_set1_epi16(0xFF);
+	return 24;
+}
+
+static inline size_t nsc_encode_next_rgb24(const BYTE* src, __m128i* r_val, __m128i* g_val,
+                                           __m128i* b_val, __m128i* a_val)
+{
+	*r_val = _mm_set_epi16(*(src + 21), *(src + 18), *(src + 15), *(src + 12), *(src + 9),
+	                       *(src + 6), *(src + 3), *src);
+	*g_val = _mm_set_epi16(*(src + 22), *(src + 19), *(src + 16), *(src + 13), *(src + 10),
+	                       *(src + 7), *(src + 4), *(src + 1));
+	*b_val = _mm_set_epi16(*(src + 23), *(src + 20), *(src + 17), *(src + 14), *(src + 11),
+	                       *(src + 8), *(src + 5), *(src + 2));
+	*a_val = _mm_set1_epi16(0xFF);
+	return 24;
+}
+
+static inline size_t nsc_encode_next_bgr16(const BYTE* src, __m128i* r_val, __m128i* g_val,
+                                           __m128i* b_val, __m128i* a_val)
+{
+	*b_val = _mm_set_epi16(
+	    WINPR_ASSERTING_INT_CAST(INT16, ((*(src + 15)) & 0xF8) | ((*(src + 15)) >> 5)),
+	    WINPR_ASSERTING_INT_CAST(INT16, ((*(src + 13)) & 0xF8) | ((*(src + 13)) >> 5)),
+	    WINPR_ASSERTING_INT_CAST(INT16, ((*(src + 11)) & 0xF8) | ((*(src + 11)) >> 5)),
+	    WINPR_ASSERTING_INT_CAST(INT16, ((*(src + 9)) & 0xF8) | ((*(src + 9)) >> 5)),
+	    WINPR_ASSERTING_INT_CAST(INT16, ((*(src + 7)) & 0xF8) | ((*(src + 7)) >> 5)),
+	    WINPR_ASSERTING_INT_CAST(INT16, ((*(src + 5)) & 0xF8) | ((*(src + 5)) >> 5)),
+	    WINPR_ASSERTING_INT_CAST(INT16, ((*(src + 3)) & 0xF8) | ((*(src + 3)) >> 5)),
+	    WINPR_ASSERTING_INT_CAST(INT16, ((*(src + 1)) & 0xF8) | ((*(src + 1)) >> 5)));
+	*g_val = _mm_set_epi16(
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 15)) & 0x07) << 5) | (((*(src + 14)) & 0xE0) >> 3)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 13)) & 0x07) << 5) | (((*(src + 12)) & 0xE0) >> 3)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 11)) & 0x07) << 5) | (((*(src + 10)) & 0xE0) >> 3)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 9)) & 0x07) << 5) | (((*(src + 8)) & 0xE0) >> 3)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 7)) & 0x07) << 5) | (((*(src + 6)) & 0xE0) >> 3)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 5)) & 0x07) << 5) | (((*(src + 4)) & 0xE0) >> 3)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 3)) & 0x07) << 5) | (((*(src + 2)) & 0xE0) >> 3)),
+	    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 1)) & 0x07) << 5) | (((*src) & 0xE0) >> 3)));
+	*r_val = _mm_set_epi16(
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 14)) & 0x1F) << 3) | (((*(src + 14)) >> 2) & 0x07)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 12)) & 0x1F) << 3) | (((*(src + 12)) >> 2) & 0x07)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 10)) & 0x1F) << 3) | (((*(src + 10)) >> 2) & 0x07)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 8)) & 0x1F) << 3) | (((*(src + 8)) >> 2) & 0x07)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 6)) & 0x1F) << 3) | (((*(src + 6)) >> 2) & 0x07)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 4)) & 0x1F) << 3) | (((*(src + 4)) >> 2) & 0x07)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 2)) & 0x1F) << 3) | (((*(src + 2)) >> 2) & 0x07)),
+	    WINPR_ASSERTING_INT_CAST(INT16, (((*src) & 0x1F) << 3) | (((*src) >> 2) & 0x07)));
+	*a_val = _mm_set1_epi16(0xFF);
+	return 16;
+}
+
+static inline size_t nsc_encode_next_rgb16(const BYTE* src, __m128i* r_val, __m128i* g_val,
+                                           __m128i* b_val, __m128i* a_val)
+{
+	*r_val = _mm_set_epi16(WINPR_ASSERTING_INT_CAST(INT16, ((src[15] & 0xF8) | (src[15] >> 5))),
+	                       WINPR_ASSERTING_INT_CAST(INT16, ((src[13] & 0xF8) | (src[13] >> 5))),
+	                       WINPR_ASSERTING_INT_CAST(INT16, ((src[11] & 0xF8) | (src[11] >> 5))),
+	                       WINPR_ASSERTING_INT_CAST(INT16, ((src[9] & 0xF8) | (src[9] >> 5))),
+	                       WINPR_ASSERTING_INT_CAST(INT16, ((src[7] & 0xF8) | (src[7] >> 5))),
+	                       WINPR_ASSERTING_INT_CAST(INT16, ((src[5] & 0xF8) | (src[5] >> 5))),
+	                       WINPR_ASSERTING_INT_CAST(INT16, ((src[3] & 0xF8) | (src[3] >> 5))),
+	                       WINPR_ASSERTING_INT_CAST(INT16, ((src[1] & 0xF8) | (src[1] >> 5))));
+	*g_val = _mm_set_epi16(
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 15)) & 0x07) << 5) | (((*(src + 14)) & 0xE0) >> 3)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 13)) & 0x07) << 5) | (((*(src + 12)) & 0xE0) >> 3)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 11)) & 0x07) << 5) | (((*(src + 10)) & 0xE0) >> 3)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 9)) & 0x07) << 5) | (((*(src + 8)) & 0xE0) >> 3)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 7)) & 0x07) << 5) | (((*(src + 6)) & 0xE0) >> 3)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 5)) & 0x07) << 5) | (((*(src + 4)) & 0xE0) >> 3)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 3)) & 0x07) << 5) | (((*(src + 2)) & 0xE0) >> 3)),
+	    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 1)) & 0x07) << 5) | (((*src) & 0xE0) >> 3)));
+	*b_val = _mm_set_epi16(
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 14)) & 0x1F) << 3) | (((*(src + 14)) >> 2) & 0x07)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 12)) & 0x1F) << 3) | (((*(src + 12)) >> 2) & 0x07)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 10)) & 0x1F) << 3) | (((*(src + 10)) >> 2) & 0x07)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 8)) & 0x1F) << 3) | (((*(src + 8)) >> 2) & 0x07)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 6)) & 0x1F) << 3) | (((*(src + 6)) >> 2) & 0x07)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 4)) & 0x1F) << 3) | (((*(src + 4)) >> 2) & 0x07)),
+	    WINPR_ASSERTING_INT_CAST(INT16,
+	                             (((*(src + 2)) & 0x1F) << 3) | (((*(src + 2)) >> 2) & 0x07)),
+	    WINPR_ASSERTING_INT_CAST(INT16, (((*src) & 0x1F) << 3) | (((*src) >> 2) & 0x07)));
+	*a_val = _mm_set1_epi16(0xFF);
+	return 16;
+}
+
+static inline size_t nsc_encode_next_a4(const BYTE* src, const BYTE* palette, __m128i* r_val,
+                                        __m128i* g_val, __m128i* b_val, __m128i* a_val)
+{
+	BYTE idx[8] = WINPR_C_ARRAY_INIT;
+
+	for (int shift = 7; shift >= 0; shift--)
+	{
+		idx[shift] = ((*src) >> shift) & 1;
+		idx[shift] |= (((*(src + 1)) >> shift) & 1) << 1;
+		idx[shift] |= (((*(src + 2)) >> shift) & 1) << 2;
+		idx[shift] |= (((*(src + 3)) >> shift) & 1) << 3;
+		idx[shift] *= 3;
+	}
+
+	*r_val = _mm_set_epi16(palette[idx[0]], palette[idx[1]], palette[idx[2]], palette[idx[3]],
+	                       palette[idx[4]], palette[idx[5]], palette[idx[6]], palette[idx[7]]);
+	*g_val = _mm_set_epi16(palette[idx[0] + 1], palette[idx[1] + 1], palette[idx[2] + 1],
+	                       palette[idx[3] + 1], palette[idx[4] + 1], palette[idx[5] + 1],
+	                       palette[idx[6] + 1], palette[idx[7] + 1]);
+	*b_val = _mm_set_epi16(palette[idx[0] + 2], palette[idx[1] + 2], palette[idx[2] + 2],
+	                       palette[idx[3] + 2], palette[idx[4] + 2], palette[idx[5] + 2],
+	                       palette[idx[6] + 2], palette[idx[7] + 2]);
+	*a_val = _mm_set1_epi16(0xFF);
+	return 4;
+}
+
+static inline size_t nsc_encode_next_rgb8(const BYTE* src, const BYTE* palette, __m128i* r_val,
+                                          __m128i* g_val, __m128i* b_val, __m128i* a_val)
+{
+	*r_val = _mm_set_epi16(palette[(*(src + 7ULL)) * 3ULL], palette[(*(src + 6ULL)) * 3ULL],
+	                       palette[(*(src + 5ULL)) * 3ULL], palette[(*(src + 4ULL)) * 3ULL],
+	                       palette[(*(src + 3ULL)) * 3ULL], palette[(*(src + 2ULL)) * 3ULL],
+	                       palette[(*(src + 1ULL)) * 3ULL], palette[(*src) * 3ULL]);
+	*g_val = _mm_set_epi16(
+	    palette[(*(src + 7ULL)) * 3ULL + 1ULL], palette[(*(src + 6ULL)) * 3ULL + 1ULL],
+	    palette[(*(src + 5ULL)) * 3ULL + 1ULL], palette[(*(src + 4ULL)) * 3ULL + 1ULL],
+	    palette[(*(src + 3ULL)) * 3ULL + 1ULL], palette[(*(src + 2ULL)) * 3ULL + 1ULL],
+	    palette[(*(src + 1ULL)) * 3ULL + 1ULL], palette[(*src) * 3ULL + 1ULL]);
+	*b_val = _mm_set_epi16(
+	    palette[(*(src + 7ULL)) * 3ULL + 2ULL], palette[(*(src + 6ULL)) * 3ULL + 2ULL],
+	    palette[(*(src + 5ULL)) * 3ULL + 2ULL], palette[(*(src + 4ULL)) * 3ULL + 2ULL],
+	    palette[(*(src + 3ULL)) * 3ULL + 2ULL], palette[(*(src + 2ULL)) * 3ULL + 2ULL],
+	    palette[(*(src + 1ULL)) * 3ULL + 2ULL], palette[(*src) * 3ULL + 2ULL]);
+	*a_val = _mm_set1_epi16(0xFF);
+	return 8;
+}
+
+static inline size_t nsc_encode_next_rgba(UINT32 format, const BYTE* src, const BYTE* palette,
+                                          __m128i* r_val, __m128i* g_val, __m128i* b_val,
+                                          __m128i* a_val)
+{
+	switch (format)
+	{
+		case PIXEL_FORMAT_BGRX32:
+			return nsc_encode_next_bgrx32(src, r_val, g_val, b_val, a_val);
+
+		case PIXEL_FORMAT_BGRA32:
+			return nsc_encode_next_bgra32(src, r_val, g_val, b_val, a_val);
+
+		case PIXEL_FORMAT_RGBX32:
+			return nsc_encode_next_rgbx32(src, r_val, g_val, b_val, a_val);
+
+		case PIXEL_FORMAT_RGBA32:
+			return nsc_encode_next_rgba32(src, r_val, g_val, b_val, a_val);
+
+		case PIXEL_FORMAT_BGR24:
+			return nsc_encode_next_bgr24(src, r_val, g_val, b_val, a_val);
+
+		case PIXEL_FORMAT_RGB24:
+			return nsc_encode_next_rgb24(src, r_val, g_val, b_val, a_val);
+
+		case PIXEL_FORMAT_BGR16:
+			return nsc_encode_next_bgr16(src, r_val, g_val, b_val, a_val);
+
+		case PIXEL_FORMAT_RGB16:
+			return nsc_encode_next_rgb16(src, r_val, g_val, b_val, a_val);
+
+		case PIXEL_FORMAT_A4:
+			return nsc_encode_next_a4(src, palette, r_val, g_val, b_val, a_val);
+
+		case PIXEL_FORMAT_RGB8:
+			return nsc_encode_next_rgb8(src, palette, r_val, g_val, b_val, a_val);
+
+		default:
+			return 0;
+	}
+}
 
 static BOOL nsc_encode_argb_to_aycocg_sse2(NSC_CONTEXT* context, const BYTE* data, UINT32 scanline)
 {
@@ -61,252 +325,14 @@ static BOOL nsc_encode_argb_to_aycocg_sse2(NSC_CONTEXT* context, const BYTE* dat
 
 		for (UINT16 x = 0; x < context->width; x += 8)
 		{
-			__m128i r_val = { 0 };
-			__m128i g_val = { 0 };
-			__m128i b_val = { 0 };
-			__m128i a_val = { 0 };
+			__m128i r_val = WINPR_C_ARRAY_INIT;
+			__m128i g_val = WINPR_C_ARRAY_INIT;
+			__m128i b_val = WINPR_C_ARRAY_INIT;
+			__m128i a_val = WINPR_C_ARRAY_INIT;
 
-			switch (context->format)
-			{
-				case PIXEL_FORMAT_BGRX32:
-					b_val = _mm_set_epi16(*(src + 28), *(src + 24), *(src + 20), *(src + 16),
-					                      *(src + 12), *(src + 8), *(src + 4), *src);
-					g_val = _mm_set_epi16(*(src + 29), *(src + 25), *(src + 21), *(src + 17),
-					                      *(src + 13), *(src + 9), *(src + 5), *(src + 1));
-					r_val = _mm_set_epi16(*(src + 30), *(src + 26), *(src + 22), *(src + 18),
-					                      *(src + 14), *(src + 10), *(src + 6), *(src + 2));
-					a_val = _mm_set1_epi16(0xFF);
-					src += 32;
-					break;
-
-				case PIXEL_FORMAT_BGRA32:
-					b_val = _mm_set_epi16(*(src + 28), *(src + 24), *(src + 20), *(src + 16),
-					                      *(src + 12), *(src + 8), *(src + 4), *src);
-					g_val = _mm_set_epi16(*(src + 29), *(src + 25), *(src + 21), *(src + 17),
-					                      *(src + 13), *(src + 9), *(src + 5), *(src + 1));
-					r_val = _mm_set_epi16(*(src + 30), *(src + 26), *(src + 22), *(src + 18),
-					                      *(src + 14), *(src + 10), *(src + 6), *(src + 2));
-					a_val = _mm_set_epi16(*(src + 31), *(src + 27), *(src + 23), *(src + 19),
-					                      *(src + 15), *(src + 11), *(src + 7), *(src + 3));
-					src += 32;
-					break;
-
-				case PIXEL_FORMAT_RGBX32:
-					r_val = _mm_set_epi16(*(src + 28), *(src + 24), *(src + 20), *(src + 16),
-					                      *(src + 12), *(src + 8), *(src + 4), *src);
-					g_val = _mm_set_epi16(*(src + 29), *(src + 25), *(src + 21), *(src + 17),
-					                      *(src + 13), *(src + 9), *(src + 5), *(src + 1));
-					b_val = _mm_set_epi16(*(src + 30), *(src + 26), *(src + 22), *(src + 18),
-					                      *(src + 14), *(src + 10), *(src + 6), *(src + 2));
-					a_val = _mm_set1_epi16(0xFF);
-					src += 32;
-					break;
-
-				case PIXEL_FORMAT_RGBA32:
-					r_val = _mm_set_epi16(*(src + 28), *(src + 24), *(src + 20), *(src + 16),
-					                      *(src + 12), *(src + 8), *(src + 4), *src);
-					g_val = _mm_set_epi16(*(src + 29), *(src + 25), *(src + 21), *(src + 17),
-					                      *(src + 13), *(src + 9), *(src + 5), *(src + 1));
-					b_val = _mm_set_epi16(*(src + 30), *(src + 26), *(src + 22), *(src + 18),
-					                      *(src + 14), *(src + 10), *(src + 6), *(src + 2));
-					a_val = _mm_set_epi16(*(src + 31), *(src + 27), *(src + 23), *(src + 19),
-					                      *(src + 15), *(src + 11), *(src + 7), *(src + 3));
-					src += 32;
-					break;
-
-				case PIXEL_FORMAT_BGR24:
-					b_val = _mm_set_epi16(*(src + 21), *(src + 18), *(src + 15), *(src + 12),
-					                      *(src + 9), *(src + 6), *(src + 3), *src);
-					g_val = _mm_set_epi16(*(src + 22), *(src + 19), *(src + 16), *(src + 13),
-					                      *(src + 10), *(src + 7), *(src + 4), *(src + 1));
-					r_val = _mm_set_epi16(*(src + 23), *(src + 20), *(src + 17), *(src + 14),
-					                      *(src + 11), *(src + 8), *(src + 5), *(src + 2));
-					a_val = _mm_set1_epi16(0xFF);
-					src += 24;
-					break;
-
-				case PIXEL_FORMAT_RGB24:
-					r_val = _mm_set_epi16(*(src + 21), *(src + 18), *(src + 15), *(src + 12),
-					                      *(src + 9), *(src + 6), *(src + 3), *src);
-					g_val = _mm_set_epi16(*(src + 22), *(src + 19), *(src + 16), *(src + 13),
-					                      *(src + 10), *(src + 7), *(src + 4), *(src + 1));
-					b_val = _mm_set_epi16(*(src + 23), *(src + 20), *(src + 17), *(src + 14),
-					                      *(src + 11), *(src + 8), *(src + 5), *(src + 2));
-					a_val = _mm_set1_epi16(0xFF);
-					src += 24;
-					break;
-				case PIXEL_FORMAT_BGR16:
-					b_val = _mm_set_epi16(WINPR_ASSERTING_INT_CAST(INT16, ((*(src + 15)) & 0xF8) |
-					                                                          ((*(src + 15)) >> 5)),
-					                      WINPR_ASSERTING_INT_CAST(INT16, ((*(src + 13)) & 0xF8) |
-					                                                          ((*(src + 13)) >> 5)),
-					                      WINPR_ASSERTING_INT_CAST(INT16, ((*(src + 11)) & 0xF8) |
-					                                                          ((*(src + 11)) >> 5)),
-					                      WINPR_ASSERTING_INT_CAST(INT16, ((*(src + 9)) & 0xF8) |
-					                                                          ((*(src + 9)) >> 5)),
-					                      WINPR_ASSERTING_INT_CAST(INT16, ((*(src + 7)) & 0xF8) |
-					                                                          ((*(src + 7)) >> 5)),
-					                      WINPR_ASSERTING_INT_CAST(INT16, ((*(src + 5)) & 0xF8) |
-					                                                          ((*(src + 5)) >> 5)),
-					                      WINPR_ASSERTING_INT_CAST(INT16, ((*(src + 3)) & 0xF8) |
-					                                                          ((*(src + 3)) >> 5)),
-					                      WINPR_ASSERTING_INT_CAST(INT16, ((*(src + 1)) & 0xF8) |
-					                                                          ((*(src + 1)) >> 5)));
-					g_val = _mm_set_epi16(
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 15)) & 0x07) << 5) |
-					                                        (((*(src + 14)) & 0xE0) >> 3)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 13)) & 0x07) << 5) |
-					                                        (((*(src + 12)) & 0xE0) >> 3)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 11)) & 0x07) << 5) |
-					                                        (((*(src + 10)) & 0xE0) >> 3)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 9)) & 0x07) << 5) |
-					                                        (((*(src + 8)) & 0xE0) >> 3)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 7)) & 0x07) << 5) |
-					                                        (((*(src + 6)) & 0xE0) >> 3)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 5)) & 0x07) << 5) |
-					                                        (((*(src + 4)) & 0xE0) >> 3)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 3)) & 0x07) << 5) |
-					                                        (((*(src + 2)) & 0xE0) >> 3)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 1)) & 0x07) << 5) |
-					                                        (((*src) & 0xE0) >> 3)));
-					r_val = _mm_set_epi16(
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 14)) & 0x1F) << 3) |
-					                                        (((*(src + 14)) >> 2) & 0x07)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 12)) & 0x1F) << 3) |
-					                                        (((*(src + 12)) >> 2) & 0x07)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 10)) & 0x1F) << 3) |
-					                                        (((*(src + 10)) >> 2) & 0x07)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 8)) & 0x1F) << 3) |
-					                                        (((*(src + 8)) >> 2) & 0x07)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 6)) & 0x1F) << 3) |
-					                                        (((*(src + 6)) >> 2) & 0x07)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 4)) & 0x1F) << 3) |
-					                                        (((*(src + 4)) >> 2) & 0x07)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 2)) & 0x1F) << 3) |
-					                                        (((*(src + 2)) >> 2) & 0x07)),
-					    WINPR_ASSERTING_INT_CAST(INT16,
-					                             (((*src) & 0x1F) << 3) | (((*src) >> 2) & 0x07)));
-					a_val = _mm_set1_epi16(0xFF);
-					src += 16;
-					break;
-
-				case PIXEL_FORMAT_RGB16:
-					r_val = _mm_set_epi16(
-					    WINPR_ASSERTING_INT_CAST(INT16, ((src[15] & 0xF8) | (src[15] >> 5))),
-					    WINPR_ASSERTING_INT_CAST(INT16, ((src[13] & 0xF8) | (src[13] >> 5))),
-					    WINPR_ASSERTING_INT_CAST(INT16, ((src[11] & 0xF8) | (src[11] >> 5))),
-					    WINPR_ASSERTING_INT_CAST(INT16, ((src[9] & 0xF8) | (src[9] >> 5))),
-					    WINPR_ASSERTING_INT_CAST(INT16, ((src[7] & 0xF8) | (src[7] >> 5))),
-					    WINPR_ASSERTING_INT_CAST(INT16, ((src[5] & 0xF8) | (src[5] >> 5))),
-					    WINPR_ASSERTING_INT_CAST(INT16, ((src[3] & 0xF8) | (src[3] >> 5))),
-					    WINPR_ASSERTING_INT_CAST(INT16, ((src[1] & 0xF8) | (src[1] >> 5))));
-					g_val = _mm_set_epi16(
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 15)) & 0x07) << 5) |
-					                                        (((*(src + 14)) & 0xE0) >> 3)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 13)) & 0x07) << 5) |
-					                                        (((*(src + 12)) & 0xE0) >> 3)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 11)) & 0x07) << 5) |
-					                                        (((*(src + 10)) & 0xE0) >> 3)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 9)) & 0x07) << 5) |
-					                                        (((*(src + 8)) & 0xE0) >> 3)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 7)) & 0x07) << 5) |
-					                                        (((*(src + 6)) & 0xE0) >> 3)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 5)) & 0x07) << 5) |
-					                                        (((*(src + 4)) & 0xE0) >> 3)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 3)) & 0x07) << 5) |
-					                                        (((*(src + 2)) & 0xE0) >> 3)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 1)) & 0x07) << 5) |
-					                                        (((*src) & 0xE0) >> 3)));
-					b_val = _mm_set_epi16(
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 14)) & 0x1F) << 3) |
-					                                        (((*(src + 14)) >> 2) & 0x07)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 12)) & 0x1F) << 3) |
-					                                        (((*(src + 12)) >> 2) & 0x07)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 10)) & 0x1F) << 3) |
-					                                        (((*(src + 10)) >> 2) & 0x07)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 8)) & 0x1F) << 3) |
-					                                        (((*(src + 8)) >> 2) & 0x07)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 6)) & 0x1F) << 3) |
-					                                        (((*(src + 6)) >> 2) & 0x07)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 4)) & 0x1F) << 3) |
-					                                        (((*(src + 4)) >> 2) & 0x07)),
-					    WINPR_ASSERTING_INT_CAST(INT16, (((*(src + 2)) & 0x1F) << 3) |
-					                                        (((*(src + 2)) >> 2) & 0x07)),
-					    WINPR_ASSERTING_INT_CAST(INT16,
-					                             (((*src) & 0x1F) << 3) | (((*src) >> 2) & 0x07)));
-					a_val = _mm_set1_epi16(0xFF);
-					src += 16;
-					break;
-
-				case PIXEL_FORMAT_A4:
-				{
-					BYTE idx[8] = { 0 };
-
-					for (int shift = 7; shift >= 0; shift--)
-					{
-						idx[shift] = ((*src) >> shift) & 1;
-						idx[shift] |= (((*(src + 1)) >> shift) & 1) << 1;
-						idx[shift] |= (((*(src + 2)) >> shift) & 1) << 2;
-						idx[shift] |= (((*(src + 3)) >> shift) & 1) << 3;
-						idx[shift] *= 3;
-					}
-
-					r_val = _mm_set_epi16(context->palette[idx[0]], context->palette[idx[1]],
-					                      context->palette[idx[2]], context->palette[idx[3]],
-					                      context->palette[idx[4]], context->palette[idx[5]],
-					                      context->palette[idx[6]], context->palette[idx[7]]);
-					g_val =
-					    _mm_set_epi16(context->palette[idx[0] + 1], context->palette[idx[1] + 1],
-					                  context->palette[idx[2] + 1], context->palette[idx[3] + 1],
-					                  context->palette[idx[4] + 1], context->palette[idx[5] + 1],
-					                  context->palette[idx[6] + 1], context->palette[idx[7] + 1]);
-					b_val =
-					    _mm_set_epi16(context->palette[idx[0] + 2], context->palette[idx[1] + 2],
-					                  context->palette[idx[2] + 2], context->palette[idx[3] + 2],
-					                  context->palette[idx[4] + 2], context->palette[idx[5] + 2],
-					                  context->palette[idx[6] + 2], context->palette[idx[7] + 2]);
-					src += 4;
-				}
-
-					a_val = _mm_set1_epi16(0xFF);
-					break;
-
-				case PIXEL_FORMAT_RGB8:
-				{
-					r_val = _mm_set_epi16(context->palette[(*(src + 7ULL)) * 3ULL],
-					                      context->palette[(*(src + 6ULL)) * 3ULL],
-					                      context->palette[(*(src + 5ULL)) * 3ULL],
-					                      context->palette[(*(src + 4ULL)) * 3ULL],
-					                      context->palette[(*(src + 3ULL)) * 3ULL],
-					                      context->palette[(*(src + 2ULL)) * 3ULL],
-					                      context->palette[(*(src + 1ULL)) * 3ULL],
-					                      context->palette[(*src) * 3ULL]);
-					g_val = _mm_set_epi16(context->palette[(*(src + 7ULL)) * 3ULL + 1ULL],
-					                      context->palette[(*(src + 6ULL)) * 3ULL + 1ULL],
-					                      context->palette[(*(src + 5ULL)) * 3ULL + 1ULL],
-					                      context->palette[(*(src + 4ULL)) * 3ULL + 1ULL],
-					                      context->palette[(*(src + 3ULL)) * 3ULL + 1ULL],
-					                      context->palette[(*(src + 2ULL)) * 3ULL + 1ULL],
-					                      context->palette[(*(src + 1ULL)) * 3ULL + 1ULL],
-					                      context->palette[(*src) * 3ULL + 1ULL]);
-					b_val = _mm_set_epi16(context->palette[(*(src + 7ULL)) * 3ULL + 2ULL],
-					                      context->palette[(*(src + 6ULL)) * 3ULL + 2ULL],
-					                      context->palette[(*(src + 5ULL)) * 3ULL + 2ULL],
-					                      context->palette[(*(src + 4ULL)) * 3ULL + 2ULL],
-					                      context->palette[(*(src + 3ULL)) * 3ULL + 2ULL],
-					                      context->palette[(*(src + 2ULL)) * 3ULL + 2ULL],
-					                      context->palette[(*(src + 1ULL)) * 3ULL + 2ULL],
-					                      context->palette[(*src) * 3ULL + 2ULL]);
-					src += 8;
-				}
-
-					a_val = _mm_set1_epi16(0xFF);
-					break;
-
-				default:
-					r_val = g_val = b_val = a_val = _mm_set1_epi16(0);
-					break;
-			}
+			const size_t rc = nsc_encode_next_rgba(context->format, src, context->palette, &r_val,
+			                                       &g_val, &b_val, &a_val);
+			src += rc;
 
 			__m128i y_val = _mm_srai_epi16(r_val, 2);
 			y_val = _mm_add_epi16(y_val, _mm_srai_epi16(g_val, 1));
@@ -317,13 +343,13 @@ static BOOL nsc_encode_argb_to_aycocg_sse2(NSC_CONTEXT* context, const BYTE* dat
 			cg_val = _mm_sub_epi16(cg_val, _mm_srai_epi16(b_val, 1));
 			cg_val = _mm_srai_epi16(cg_val, ccl);
 			y_val = _mm_packus_epi16(y_val, y_val);
-			_mm_storeu_si128((__m128i*)yplane, y_val);
+			STORE_SI128(yplane, y_val);
 			co_val = _mm_packs_epi16(co_val, co_val);
-			_mm_storeu_si128((__m128i*)coplane, co_val);
+			STORE_SI128(coplane, co_val);
 			cg_val = _mm_packs_epi16(cg_val, cg_val);
-			_mm_storeu_si128((__m128i*)cgplane, cg_val);
+			STORE_SI128(cgplane, cg_val);
 			a_val = _mm_packus_epi16(a_val, a_val);
-			_mm_storeu_si128((__m128i*)aplane, a_val);
+			STORE_SI128(aplane, a_val);
 			yplane += 8;
 			coplane += 8;
 			cgplane += 8;
@@ -356,12 +382,12 @@ static BOOL nsc_encode_argb_to_aycocg_sse2(NSC_CONTEXT* context, const BYTE* dat
 
 static void nsc_encode_subsampling_sse2(NSC_CONTEXT* context)
 {
-	BYTE* co_dst = NULL;
-	BYTE* cg_dst = NULL;
-	INT8* co_src0 = NULL;
-	INT8* co_src1 = NULL;
-	INT8* cg_src0 = NULL;
-	INT8* cg_src1 = NULL;
+	BYTE* co_dst = nullptr;
+	BYTE* cg_dst = nullptr;
+	INT8* co_src0 = nullptr;
+	INT8* co_src1 = nullptr;
+	INT8* cg_src0 = nullptr;
+	INT8* cg_src1 = nullptr;
 	UINT32 tempWidth = 0;
 	UINT32 tempHeight = 0;
 	__m128i t;
@@ -381,21 +407,21 @@ static void nsc_encode_subsampling_sse2(NSC_CONTEXT* context)
 
 		for (UINT32 x = 0; x < tempWidth >> 1; x += 8)
 		{
-			t = _mm_loadu_si128((__m128i*)co_src0);
-			t = _mm_avg_epu8(t, _mm_loadu_si128((__m128i*)co_src1));
+			t = LOAD_SI128(co_src0);
+			t = _mm_avg_epu8(t, LOAD_SI128(co_src1));
 			val = _mm_and_si128(_mm_srli_si128(t, 1), mask);
 			val = _mm_avg_epu16(val, _mm_and_si128(t, mask));
 			val = _mm_packus_epi16(val, val);
-			_mm_storeu_si128((__m128i*)co_dst, val);
+			STORE_SI128(co_dst, val);
 			co_dst += 8;
 			co_src0 += 16;
 			co_src1 += 16;
-			t = _mm_loadu_si128((__m128i*)cg_src0);
-			t = _mm_avg_epu8(t, _mm_loadu_si128((__m128i*)cg_src1));
+			t = LOAD_SI128(cg_src0);
+			t = _mm_avg_epu8(t, LOAD_SI128(cg_src1));
 			val = _mm_and_si128(_mm_srli_si128(t, 1), mask);
 			val = _mm_avg_epu16(val, _mm_and_si128(t, mask));
 			val = _mm_packus_epi16(val, val);
-			_mm_storeu_si128((__m128i*)cg_dst, val);
+			STORE_SI128(cg_dst, val);
 			cg_dst += 8;
 			cg_src0 += 16;
 			cg_src1 += 16;
@@ -403,7 +429,8 @@ static void nsc_encode_subsampling_sse2(NSC_CONTEXT* context)
 	}
 }
 
-static BOOL nsc_encode_sse2(NSC_CONTEXT* context, const BYTE* data, UINT32 scanline)
+static BOOL nsc_encode_sse2(NSC_CONTEXT* WINPR_RESTRICT context, const BYTE* WINPR_RESTRICT data,
+                            UINT32 scanline)
 {
 	if (!nsc_encode_argb_to_aycocg_sse2(context, data, scanline))
 		return FALSE;
@@ -415,15 +442,14 @@ static BOOL nsc_encode_sse2(NSC_CONTEXT* context, const BYTE* data, UINT32 scanl
 }
 #endif
 
-void nsc_init_sse2(NSC_CONTEXT* context)
+void nsc_init_sse2_int(NSC_CONTEXT* WINPR_RESTRICT context)
 {
 #if defined(SSE_AVX_INTRINSICS_ENABLED)
-	if (!IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE))
-		return;
-
+	WLog_VRB(PRIM_TAG, "SSE2/SSE3 optimizations");
 	PROFILER_RENAME(context->priv->prof_nsc_encode, "nsc_encode_sse2")
 	context->encode = nsc_encode_sse2;
 #else
+	WLog_VRB(PRIM_TAG, "undefined WITH_SIMD or SSE2 intrinsics not available");
 	WINPR_UNUSED(context);
 #endif
 }

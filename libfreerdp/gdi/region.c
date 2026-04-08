@@ -37,10 +37,10 @@
 
 #define TAG FREERDP_TAG("gdi.region")
 
-static char* gdi_rect_str(char* buffer, size_t size, const HGDI_RECT rect)
+static char* gdi_rect_str(char* buffer, size_t size, const GDI_RECT* rect)
 {
 	if (!buffer || (size < 1) || !rect)
-		return NULL;
+		return nullptr;
 
 	(void)_snprintf(buffer, size - 1,
 	                "[top/left=%" PRId32 "x%" PRId32 "-bottom/right%" PRId32 "x%" PRId32 "]",
@@ -50,10 +50,10 @@ static char* gdi_rect_str(char* buffer, size_t size, const HGDI_RECT rect)
 	return buffer;
 }
 
-static char* gdi_regn_str(char* buffer, size_t size, const HGDI_RGN rgn)
+static char* gdi_regn_str(char* buffer, size_t size, const GDI_RGN* rgn)
 {
 	if (!buffer || (size < 1) || !rgn)
-		return NULL;
+		return nullptr;
 
 	(void)_snprintf(buffer, size - 1, "[%" PRId32 "x%" PRId32 "-%" PRId32 "x%" PRId32 "]", rgn->x,
 	                rgn->y, rgn->w, rgn->h);
@@ -74,11 +74,11 @@ static char* gdi_regn_str(char* buffer, size_t size, const HGDI_RGN rgn)
  * @return new region
  */
 
-HGDI_RGN gdi_CreateRectRgn(INT32 nLeftRect, INT32 nTopRect, INT32 nRightRect, INT32 nBottomRect)
+GDI_RGN* gdi_CreateRectRgn(INT32 nLeftRect, INT32 nTopRect, INT32 nRightRect, INT32 nBottomRect)
 {
 	INT64 w = 0;
 	INT64 h = 0;
-	HGDI_RGN hRgn = NULL;
+	GDI_RGN* hRgn = nullptr;
 
 	w = nRightRect - nLeftRect + 1ll;
 	h = nBottomRect - nTopRect + 1ll;
@@ -88,12 +88,12 @@ HGDI_RGN gdi_CreateRectRgn(INT32 nLeftRect, INT32 nTopRect, INT32 nRightRect, IN
 		         "Can not create region top/left=%" PRId32 "x%" PRId32 "-bottom/right=%" PRId32
 		         "x%" PRId32,
 		         nTopRect, nLeftRect, nBottomRect, nRightRect);
-		return NULL;
+		return nullptr;
 	}
-	hRgn = (HGDI_RGN)calloc(1, sizeof(GDI_RGN));
+	hRgn = (GDI_RGN*)calloc(1, sizeof(GDI_RGN));
 
 	if (!hRgn)
-		return NULL;
+		return nullptr;
 
 	hRgn->objectType = GDIOBJECT_REGION;
 	hRgn->x = nLeftRect;
@@ -113,19 +113,19 @@ HGDI_RGN gdi_CreateRectRgn(INT32 nLeftRect, INT32 nTopRect, INT32 nRightRect, IN
  * @return new rectangle
  */
 
-HGDI_RECT gdi_CreateRect(INT32 xLeft, INT32 yTop, INT32 xRight, INT32 yBottom)
+GDI_RECT* gdi_CreateRect(INT32 xLeft, INT32 yTop, INT32 xRight, INT32 yBottom)
 {
-	HGDI_RECT hRect = NULL;
+	GDI_RECT* hRect = nullptr;
 
 	if (xLeft > xRight)
-		return NULL;
+		return nullptr;
 	if (yTop > yBottom)
-		return NULL;
+		return nullptr;
 
-	hRect = (HGDI_RECT)calloc(1, sizeof(GDI_RECT));
+	hRect = (GDI_RECT*)calloc(1, sizeof(GDI_RECT));
 
 	if (!hRect)
-		return NULL;
+		return nullptr;
 
 	hRect->objectType = GDIOBJECT_RECT;
 	hRect->left = xLeft;
@@ -141,13 +141,14 @@ HGDI_RECT gdi_CreateRect(INT32 xLeft, INT32 yTop, INT32 xRight, INT32 yBottom)
  * @param rgn destination region
  */
 
-BOOL gdi_RectToRgn(const HGDI_RECT rect, HGDI_RGN rgn)
+BOOL gdi_RectToRgn(const GDI_RECT* rect, GDI_RGN* rgn)
 {
+	WINPR_ASSERT(rect);
+	WINPR_ASSERT(rgn);
+
 	BOOL rc = TRUE;
-	INT64 w = 0;
-	INT64 h = 0;
-	w = rect->right - rect->left + 1ll;
-	h = rect->bottom - rect->top + 1ll;
+	INT64 w = rect->right - rect->left + 1ll;
+	INT64 h = rect->bottom - rect->top + 1ll;
 
 	if ((w < 0) || (h < 0) || (w > INT32_MAX) || (h > INT32_MAX))
 	{
@@ -177,7 +178,7 @@ BOOL gdi_RectToRgn(const HGDI_RECT rect, HGDI_RGN rgn)
  * @param rgn destination region
  */
 
-BOOL gdi_CRectToRgn(INT32 left, INT32 top, INT32 right, INT32 bottom, HGDI_RGN rgn)
+BOOL gdi_CRectToRgn(INT32 left, INT32 top, INT32 right, INT32 bottom, GDI_RGN* rgn)
 {
 	BOOL rc = TRUE;
 	INT64 w = 0;
@@ -215,7 +216,7 @@ BOOL gdi_CRectToRgn(INT32 left, INT32 top, INT32 right, INT32 bottom, HGDI_RGN r
  * @param h height
  */
 
-BOOL gdi_RectToCRgn(const HGDI_RECT rect, INT32* x, INT32* y, INT32* w, INT32* h)
+BOOL gdi_RectToCRgn(const GDI_RECT* rect, INT32* x, INT32* y, INT32* w, INT32* h)
 {
 	BOOL rc = TRUE;
 	*x = rect->left;
@@ -289,7 +290,7 @@ BOOL gdi_CRectToCRgn(INT32 left, INT32 top, INT32 right, INT32 bottom, INT32* x,
  * @param rect destination rectangle
  */
 
-BOOL gdi_RgnToRect(const HGDI_RGN rgn, HGDI_RECT rect)
+BOOL gdi_RgnToRect(const GDI_RGN* rgn, GDI_RECT* rect)
 {
 	INT64 r = 0;
 	INT64 b = 0;
@@ -322,7 +323,7 @@ BOOL gdi_RgnToRect(const HGDI_RGN rgn, HGDI_RECT rect)
  * @param rect destination rectangle
  */
 
-BOOL gdi_CRgnToRect(INT64 x, INT64 y, INT32 w, INT32 h, HGDI_RECT rect)
+BOOL gdi_CRgnToRect(INT64 x, INT64 y, INT32 w, INT32 h, GDI_RECT* rect)
 {
 	BOOL invalid = FALSE;
 	const INT64 r = x + w - 1;
@@ -368,9 +369,11 @@ BOOL gdi_CRgnToRect(INT64 x, INT64 y, INT32 w, INT32 h, HGDI_RECT rect)
  * @param bottom y2
  */
 
-BOOL gdi_RgnToCRect(const HGDI_RGN rgn, INT32* left, INT32* top, INT32* right, INT32* bottom)
+BOOL gdi_RgnToCRect(const GDI_RGN* rgn, INT32* left, INT32* top, INT32* right, INT32* bottom)
 {
 	BOOL rc = TRUE;
+
+	WINPR_ASSERT(rgn);
 	if ((rgn->w < 0) || (rgn->h < 0))
 	{
 		char buffer[256];
@@ -398,8 +401,8 @@ BOOL gdi_RgnToCRect(const HGDI_RGN rgn, INT32* left, INT32* top, INT32* right, I
  * @param bottom y2
  */
 
-INLINE BOOL gdi_CRgnToCRect(INT32 x, INT32 y, INT32 w, INT32 h, INT32* left, INT32* top,
-                            INT32* right, INT32* bottom)
+BOOL gdi_CRgnToCRect(INT32 x, INT32 y, INT32 w, INT32 h, INT32* left, INT32* top, INT32* right,
+                     INT32* bottom)
 {
 	BOOL rc = TRUE;
 	*left = x;
@@ -438,12 +441,14 @@ INLINE BOOL gdi_CRgnToCRect(INT32 x, INT32 y, INT32 w, INT32 h, INT32* left, INT
  * @return nonzero if there is an overlap, 0 otherwise
  */
 
-INLINE BOOL gdi_CopyOverlap(INT32 x, INT32 y, INT32 width, INT32 height, INT32 srcx, INT32 srcy)
+inline BOOL gdi_CopyOverlap(INT32 x, INT32 y, INT32 width, INT32 height, INT32 srcx, INT32 srcy)
 {
 	GDI_RECT dst;
 	GDI_RECT src;
-	gdi_CRgnToRect(x, y, width, height, &dst);
-	gdi_CRgnToRect(srcx, srcy, width, height, &src);
+	if (!gdi_CRgnToRect(x, y, width, height, &dst))
+		return FALSE;
+	if (!gdi_CRgnToRect(srcx, srcy, width, height, &src))
+		return FALSE;
 
 	if (dst.right < src.left)
 		return FALSE;
@@ -469,7 +474,7 @@ INLINE BOOL gdi_CopyOverlap(INT32 x, INT32 y, INT32 width, INT32 height, INT32 s
  * @return nonzero if successful, 0 otherwise
  */
 
-INLINE BOOL gdi_SetRect(HGDI_RECT rc, INT32 xLeft, INT32 yTop, INT32 xRight, INT32 yBottom)
+inline BOOL gdi_SetRect(GDI_RECT* rc, INT32 xLeft, INT32 yTop, INT32 xRight, INT32 yBottom)
 {
 	if (!rc)
 		return FALSE;
@@ -495,7 +500,7 @@ INLINE BOOL gdi_SetRect(HGDI_RECT rc, INT32 xLeft, INT32 yTop, INT32 xRight, INT
  * @return nonzero if successful, 0 otherwise
  */
 
-INLINE BOOL gdi_SetRgn(HGDI_RGN hRgn, INT32 nXLeft, INT32 nYLeft, INT32 nWidth, INT32 nHeight)
+inline BOOL gdi_SetRgn(GDI_RGN* hRgn, INT32 nXLeft, INT32 nYLeft, INT32 nWidth, INT32 nHeight)
 {
 	if (!hRgn)
 		return FALSE;
@@ -521,7 +526,7 @@ INLINE BOOL gdi_SetRgn(HGDI_RGN hRgn, INT32 nXLeft, INT32 nYLeft, INT32 nWidth, 
  * @return nonzero if successful, 0 otherwise
  */
 
-INLINE BOOL gdi_SetRectRgn(HGDI_RGN hRgn, INT32 nLeftRect, INT32 nTopRect, INT32 nRightRect,
+inline BOOL gdi_SetRectRgn(GDI_RGN* hRgn, INT32 nLeftRect, INT32 nTopRect, INT32 nRightRect,
                            INT32 nBottomRect)
 {
 	if (!gdi_CRectToRgn(nLeftRect, nTopRect, nRightRect, nBottomRect, hRgn))
@@ -539,15 +544,12 @@ INLINE BOOL gdi_SetRectRgn(HGDI_RGN hRgn, INT32 nLeftRect, INT32 nTopRect, INT32
  * @return nonzero if both regions are equal, 0 otherwise
  */
 
-INLINE BOOL gdi_EqualRgn(const HGDI_RGN hSrcRgn1, const HGDI_RGN hSrcRgn2)
+inline BOOL gdi_EqualRgn(const GDI_RGN* hSrcRgn1, const GDI_RGN* hSrcRgn2)
 {
-	if ((hSrcRgn1->x == hSrcRgn2->x) && (hSrcRgn1->y == hSrcRgn2->y) &&
-	    (hSrcRgn1->w == hSrcRgn2->w) && (hSrcRgn1->h == hSrcRgn2->h))
-	{
-		return TRUE;
-	}
-
-	return FALSE;
+	WINPR_ASSERT(hSrcRgn1);
+	WINPR_ASSERT(hSrcRgn2);
+	return ((hSrcRgn1->x == hSrcRgn2->x) && (hSrcRgn1->y == hSrcRgn2->y) &&
+	        (hSrcRgn1->w == hSrcRgn2->w) && (hSrcRgn1->h == hSrcRgn2->h));
 }
 
 /**
@@ -559,7 +561,7 @@ INLINE BOOL gdi_EqualRgn(const HGDI_RGN hSrcRgn1, const HGDI_RGN hSrcRgn2)
  * @return nonzero if successful, 0 otherwise
  */
 
-INLINE BOOL gdi_CopyRect(HGDI_RECT dst, const HGDI_RECT src)
+inline BOOL gdi_CopyRect(GDI_RECT* dst, const GDI_RECT* src)
 {
 	if (!dst || !src)
 		return FALSE;
@@ -580,7 +582,7 @@ INLINE BOOL gdi_CopyRect(HGDI_RECT dst, const HGDI_RECT src)
  * @return nonzero if the point is inside, 0 otherwise
  */
 
-INLINE BOOL gdi_PtInRect(const HGDI_RECT rc, INT32 x, INT32 y)
+inline BOOL gdi_PtInRect(const GDI_RECT* rc, INT32 x, INT32 y)
 {
 	/*
 	 * points on the left and top sides are considered in,
@@ -608,12 +610,10 @@ INLINE BOOL gdi_PtInRect(const HGDI_RECT rc, INT32 x, INT32 y)
  * @return nonzero on success, 0 otherwise
  */
 
-INLINE BOOL gdi_InvalidateRegion(HGDI_DC hdc, INT32 x, INT32 y, INT32 w, INT32 h)
+inline BOOL gdi_InvalidateRegion(HGDI_DC hdc, INT32 x, INT32 y, INT32 w, INT32 h)
 {
-	GDI_RECT inv;
-	GDI_RECT rgn;
-	HGDI_RGN invalid = NULL;
-	HGDI_RGN cinvalid = NULL;
+	GDI_RECT inv = WINPR_C_ARRAY_INIT;
+	GDI_RECT rgn = WINPR_C_ARRAY_INIT;
 
 	if (!hdc->hwnd)
 		return TRUE;
@@ -624,16 +624,16 @@ INLINE BOOL gdi_InvalidateRegion(HGDI_DC hdc, INT32 x, INT32 y, INT32 w, INT32 h
 	if (w == 0 || h == 0)
 		return TRUE;
 
-	cinvalid = hdc->hwnd->cinvalid;
+	GDI_RGN* cinvalid = hdc->hwnd->cinvalid;
 
 	if ((hdc->hwnd->ninvalid + 1) > (INT64)hdc->hwnd->count)
 	{
-		HGDI_RGN new_rgn = NULL;
+		GDI_RGN* new_rgn = nullptr;
 		size_t new_cnt = 2ULL * hdc->hwnd->count;
 		if (new_cnt > UINT32_MAX)
 			return FALSE;
 
-		new_rgn = (HGDI_RGN)realloc(cinvalid, sizeof(GDI_RGN) * new_cnt);
+		new_rgn = (GDI_RGN*)realloc(cinvalid, sizeof(GDI_RGN) * new_cnt);
 
 		if (!new_rgn)
 			return FALSE;
@@ -642,9 +642,21 @@ INLINE BOOL gdi_InvalidateRegion(HGDI_DC hdc, INT32 x, INT32 y, INT32 w, INT32 h
 		cinvalid = new_rgn;
 	}
 
-	gdi_SetRgn(&cinvalid[hdc->hwnd->ninvalid++], x, y, w, h);
 	hdc->hwnd->cinvalid = cinvalid;
-	invalid = hdc->hwnd->invalid;
+	GDI_RGN* invalid = hdc->hwnd->invalid;
+
+	if (!gdi_SetRgn(&cinvalid[hdc->hwnd->ninvalid++], x, y, w, h))
+		return FALSE;
+
+	if (!gdi_CRgnToRect(x, y, w, h, &rgn))
+	{
+		invalid->x = 0;
+		invalid->y = 0;
+		invalid->w = 0;
+		invalid->h = 0;
+		invalid->null = TRUE;
+		return TRUE;
+	}
 
 	if (invalid->null)
 	{
@@ -656,8 +668,8 @@ INLINE BOOL gdi_InvalidateRegion(HGDI_DC hdc, INT32 x, INT32 y, INT32 w, INT32 h
 		return TRUE;
 	}
 
-	gdi_CRgnToRect(x, y, w, h, &rgn);
-	gdi_RgnToRect(invalid, &inv);
+	if (!gdi_RgnToRect(invalid, &inv))
+		return FALSE;
 
 	if (rgn.left < inv.left)
 		inv.left = rgn.left;
@@ -671,6 +683,5 @@ INLINE BOOL gdi_InvalidateRegion(HGDI_DC hdc, INT32 x, INT32 y, INT32 w, INT32 h
 	if (rgn.bottom > inv.bottom)
 		inv.bottom = rgn.bottom;
 
-	gdi_RectToRgn(&inv, invalid);
-	return TRUE;
+	return gdi_RectToRgn(&inv, invalid);
 }

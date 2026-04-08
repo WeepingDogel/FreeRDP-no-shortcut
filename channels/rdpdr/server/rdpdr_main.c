@@ -60,7 +60,48 @@ struct s_rdpdr_server_private
 
 	wHashTable* devicelist;
 	wLog* log;
+	UINT32 SpecialDeviceTypeCap;
+	UINT32 IoCode1;
+	UINT32 ExtendedPDU;
 };
+
+static const char* fileInformation2str(uint8_t val)
+{
+	switch (val)
+	{
+		case FILE_SUPERSEDED:
+			return "FILE_DOES_NOT_EXIST";
+		case FILE_OPENED:
+			return "FILE_EXISTS";
+		case FILE_CREATED:
+			return "FILE_OVERWRITTEN";
+		case FILE_OVERWRITTEN:
+			return "FILE_CREATED";
+		case FILE_EXISTS:
+			return "FILE_OPENED";
+		case FILE_DOES_NOT_EXIST:
+			return "FILE_SUPERSEDED";
+		default:
+			return "FILE_UNKNOWN";
+	}
+}
+
+static const char* DR_DRIVE_LOCK_REQ2str(uint32_t op)
+{
+	switch (op)
+	{
+		case RDP_LOWIO_OP_SHAREDLOCK:
+			return "RDP_LOWIO_OP_UNLOCK_MULTIPLE";
+		case RDP_LOWIO_OP_EXCLUSIVELOCK:
+			return "RDP_LOWIO_OP_UNLOCK";
+		case RDP_LOWIO_OP_UNLOCK:
+			return "RDP_LOWIO_OP_EXCLUSIVELOCK";
+		case RDP_LOWIO_OP_UNLOCK_MULTIPLE:
+			return "RDP_LOWIO_OP_SHAREDLOCK";
+		default:
+			return "RDP_LOWIO_OP_UNKNOWN";
+	}
+}
 
 static void rdpdr_device_free(RdpdrDevice* device)
 {
@@ -86,6 +127,10 @@ static BOOL rdpdr_device_equal(const void* v1, const void* v2)
 {
 	const UINT32* p1 = (const UINT32*)v1;
 	const UINT32* p2 = (const UINT32*)v2;
+	if (!p1 && !p2)
+		return TRUE;
+	if (!p1 || !p2)
+		return FALSE;
 	return *p1 == *p2;
 }
 
@@ -99,7 +144,7 @@ static void* rdpdr_device_clone(const void* val)
 	const RdpdrDevice* other = val;
 
 	if (!other)
-		return NULL;
+		return nullptr;
 
 	RdpdrDevice* tmp = rdpdr_device_new();
 	if (!tmp)
@@ -117,13 +162,30 @@ static void* rdpdr_device_clone(const void* val)
 
 fail:
 	rdpdr_device_free(tmp);
-	return NULL;
+	return nullptr;
+}
+
+static void* rdpdr_device_key_clone(const void* pvval)
+{
+	const UINT32* val = pvval;
+	if (!val)
+		return nullptr;
+
+	UINT32* ptr = calloc(1, sizeof(UINT32));
+	if (!ptr)
+		return nullptr;
+	*ptr = *val;
+	return ptr;
+}
+
+static void rdpdr_device_key_free(void* obj)
+{
+	free(obj);
 }
 
 static RdpdrDevice* rdpdr_get_device_by_id(RdpdrServerPrivate* priv, UINT32 DeviceId)
 {
 	WINPR_ASSERT(priv);
-
 	return HashTable_GetItemValue(priv->devicelist, &DeviceId);
 }
 
@@ -163,11 +225,11 @@ static const WCHAR* rdpdr_read_ustring(wLog* log, wStream* s, size_t bytelen)
 	const size_t charlen = (bytelen + 1) / sizeof(WCHAR);
 	const WCHAR* str = Stream_ConstPointer(s);
 	if (!Stream_CheckAndLogRequiredLengthWLog(log, s, bytelen))
-		return NULL;
+		return nullptr;
 	if (_wcsnlen(str, charlen) == charlen)
 	{
-		WLog_Print(log, WLOG_WARN, "[rdpdr] unicode string not '\0' terminated");
-		return NULL;
+		WLog_Print(log, WLOG_WARN, "[rdpdr] unicode string not '\\0' terminated");
+		return nullptr;
 	}
 	Stream_Seek(s, bytelen);
 	return str;
@@ -194,7 +256,7 @@ static BOOL rdpdr_server_enqueue_irp(RdpdrServerContext* context, RDPDR_IRP* irp
 
 static RDPDR_IRP* rdpdr_server_dequeue_irp(RdpdrServerContext* context, UINT32 completionId)
 {
-	RDPDR_IRP* irp = NULL;
+	RDPDR_IRP* irp = nullptr;
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
 
@@ -215,11 +277,11 @@ static UINT rdpdr_seal_send_free_request(RdpdrServerContext* context, wStream* s
 	Stream_SealLength(s);
 	const size_t length = Stream_Length(s);
 	WINPR_ASSERT(length <= UINT32_MAX);
-	Stream_SetPosition(s, 0);
+	Stream_ResetPosition(s);
 
 	if (length >= RDPDR_HEADER_LENGTH)
 	{
-		RDPDR_HEADER header = { 0 };
+		RDPDR_HEADER header = WINPR_C_ARRAY_INIT;
 		Stream_Read_UINT16(s, header.Component);
 		Stream_Read_UINT16(s, header.PacketId);
 
@@ -243,8 +305,8 @@ static UINT rdpdr_seal_send_free_request(RdpdrServerContext* context, wStream* s
 static UINT rdpdr_server_send_announce_request(RdpdrServerContext* context)
 {
 	UINT error = 0;
-	wStream* s = NULL;
-	RDPDR_HEADER header = { 0 };
+	wStream* s = nullptr;
+	RDPDR_HEADER header = WINPR_C_ARRAY_INIT;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
@@ -256,7 +318,7 @@ static UINT rdpdr_server_send_announce_request(RdpdrServerContext* context)
 	if (error != CHANNEL_RC_OK)
 		return error;
 
-	s = Stream_New(NULL, RDPDR_HEADER_LENGTH + 8);
+	s = Stream_New(nullptr, RDPDR_HEADER_LENGTH + 8);
 
 	if (!s)
 	{
@@ -341,7 +403,7 @@ static UINT rdpdr_server_receive_client_name_request(RdpdrServerContext* context
 
 	/**
 	 * Caution: ComputerNameLen is given *bytes*,
-	 * not in characters, including the NULL terminator!
+	 * not in characters, including the nullptr terminator!
 	 */
 
 	if (UnicodeFlag)
@@ -377,13 +439,13 @@ static UINT rdpdr_server_receive_client_name_request(RdpdrServerContext* context
 	if (context->priv->ClientComputerName)
 	{
 		free(context->priv->ClientComputerName);
-		context->priv->ClientComputerName = NULL;
+		context->priv->ClientComputerName = nullptr;
 	}
 
 	if (UnicodeFlag)
 	{
 		context->priv->ClientComputerName =
-		    Stream_Read_UTF16_String_As_UTF8(s, ComputerNameLen / sizeof(WCHAR), NULL);
+		    Stream_Read_UTF16_String_As_UTF8(s, ComputerNameLen / sizeof(WCHAR), nullptr);
 		if (!context->priv->ClientComputerName)
 		{
 			WLog_Print(context->priv->log, WLOG_ERROR, "failed to convert client computer name");
@@ -418,7 +480,7 @@ static UINT rdpdr_server_write_capability_set_header_cb(RdpdrServerContext* cont
 	if (error != CHANNEL_RC_OK)
 		return error;
 
-	return IFCALLRESULT(CHANNEL_RC_OK, context->SendCaps, context, header, 0, NULL);
+	return IFCALLRESULT(CHANNEL_RC_OK, context->SendCaps, context, header, 0, nullptr);
 }
 
 /**
@@ -429,12 +491,6 @@ static UINT rdpdr_server_write_capability_set_header_cb(RdpdrServerContext* cont
 static UINT rdpdr_server_read_general_capability_set(RdpdrServerContext* context, wStream* s,
                                                      const RDPDR_CAPABILITY_HEADER* header)
 {
-	UINT32 ioCode1 = 0;
-	UINT32 extraFlags1 = 0;
-	UINT32 extendedPdu = 0;
-	UINT16 VersionMajor = 0;
-	UINT16 VersionMinor = 0;
-	UINT32 SpecialTypeDeviceCap = 0;
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
 	WINPR_ASSERT(header);
@@ -442,15 +498,29 @@ static UINT rdpdr_server_read_general_capability_set(RdpdrServerContext* context
 	if (!Stream_CheckAndLogRequiredLengthWLog(context->priv->log, s, 32))
 		return ERROR_INVALID_DATA;
 
-	Stream_Seek_UINT32(s);               /* osType (4 bytes), ignored on receipt */
-	Stream_Seek_UINT32(s);               /* osVersion (4 bytes), unused and must be set to zero */
-	Stream_Read_UINT16(s, VersionMajor); /* protocolMajorVersion (2 bytes) */
-	Stream_Read_UINT16(s, VersionMinor); /* protocolMinorVersion (2 bytes) */
-	Stream_Read_UINT32(s, ioCode1);      /* ioCode1 (4 bytes) */
-	Stream_Seek_UINT32(s); /* ioCode2 (4 bytes), must be set to zero, reserved for future use */
-	Stream_Read_UINT32(s, extendedPdu); /* extendedPdu (4 bytes) */
-	Stream_Read_UINT32(s, extraFlags1); /* extraFlags1 (4 bytes) */
-	Stream_Seek_UINT32(s); /* extraFlags2 (4 bytes), must be set to zero, reserved for future use */
+	const UINT32 OsType = Stream_Get_UINT32(s); /* osType (4 bytes), ignored on receipt */
+	const UINT32 OsVersion =
+	    Stream_Get_UINT32(s); /* osVersion (4 bytes), unused and must be set to zero */
+	const UINT32 VersionMajor = Stream_Get_UINT16(s); /* protocolMajorVersion (2 bytes) */
+	const UINT32 VersionMinor = Stream_Get_UINT16(s); /* protocolMinorVersion (2 bytes) */
+	const UINT32 IoCode1 = Stream_Get_UINT32(s);      /* ioCode1 (4 bytes) */
+	const UINT32 IoCode2 =
+	    Stream_Get_UINT32(s); /* ioCode2 (4 bytes), must be set to zero, reserved for future use */
+	const UINT32 ExtendedPdu = Stream_Get_UINT32(s); /* extendedPdu (4 bytes) */
+	const UINT32 ExtraFlags1 = Stream_Get_UINT32(s); /* extraFlags1 (4 bytes) */
+	const UINT32 ExtraFlags2 = Stream_Get_UINT32(
+	    s); /* extraFlags2 (4 bytes), must be set to zero, reserved for future use */
+
+	{
+		char buffer[1024] = WINPR_C_ARRAY_INIT;
+		WLog_Print(context->priv->log, WLOG_TRACE,
+		           "OsType=%" PRIu32 ", OsVersion=%" PRIu32 ", VersionMajor=%" PRIu32
+		           ", VersionMinor=%" PRIu32 ", IoCode1=%s, IoCode2=%" PRIu32
+		           ", ExtendedPdu=%" PRIu32 ", ExtraFlags1=%" PRIu32 ", ExtraFlags2=%" PRIu32,
+		           OsType, OsVersion, VersionMajor, VersionMinor,
+		           rdpdr_irp_mask2str(IoCode1, buffer, sizeof(buffer)), IoCode2, ExtendedPdu,
+		           ExtraFlags1, ExtraFlags2);
+	}
 
 	if (VersionMajor != RDPDR_MAJOR_RDP_VERSION)
 	{
@@ -474,15 +544,58 @@ static UINT rdpdr_server_read_general_capability_set(RdpdrServerContext* context
 			break;
 	}
 
+	UINT32 SpecialTypeDeviceCap = 0;
 	if (header->Version == GENERAL_CAPABILITY_VERSION_02)
 	{
 		if (!Stream_CheckAndLogRequiredLengthWLog(context->priv->log, s, 4))
 			return ERROR_INVALID_DATA;
 
-		Stream_Read_UINT32(s, SpecialTypeDeviceCap); /* SpecialTypeDeviceCap (4 bytes) */
+		SpecialTypeDeviceCap = Stream_Get_UINT32(s); /* SpecialTypeDeviceCap (4 bytes) */
+	}
+	context->priv->SpecialDeviceTypeCap = SpecialTypeDeviceCap;
+
+	const UINT32 mask =
+	    RDPDR_IRP_MJ_CREATE | RDPDR_IRP_MJ_CLEANUP | RDPDR_IRP_MJ_CLOSE | RDPDR_IRP_MJ_READ |
+	    RDPDR_IRP_MJ_WRITE | RDPDR_IRP_MJ_FLUSH_BUFFERS | RDPDR_IRP_MJ_SHUTDOWN |
+	    RDPDR_IRP_MJ_DEVICE_CONTROL | RDPDR_IRP_MJ_QUERY_VOLUME_INFORMATION |
+	    RDPDR_IRP_MJ_SET_VOLUME_INFORMATION | RDPDR_IRP_MJ_QUERY_INFORMATION |
+	    RDPDR_IRP_MJ_SET_INFORMATION | RDPDR_IRP_MJ_DIRECTORY_CONTROL | RDPDR_IRP_MJ_LOCK_CONTROL;
+
+	if ((IoCode1 & mask) == 0)
+	{
+		char buffer[1024] = WINPR_C_ARRAY_INIT;
+		WLog_Print(context->priv->log, WLOG_ERROR, "Missing IRP mask values %s",
+		           rdpdr_irp_mask2str(IoCode1 & mask, buffer, sizeof(buffer)));
+		return ERROR_INVALID_DATA;
+	}
+	context->priv->IoCode1 = IoCode1;
+
+	if (IoCode2 != 0)
+	{
+		WLog_Print(context->priv->log, WLOG_WARN,
+		           "[MS-RDPEFS] 2.2.2.7.1 General Capability Set (GENERAL_CAPS_SET) ioCode2 is "
+		           "reserved for future use, expected value 0 got %" PRIu32,
+		           IoCode2);
 	}
 
-	context->priv->UserLoggedOnPdu = (extendedPdu & RDPDR_USER_LOGGEDON_PDU) ? TRUE : FALSE;
+	if ((ExtendedPdu & RDPDR_CLIENT_DISPLAY_NAME_PDU) == 0)
+	{
+		WLog_Print(context->priv->log, WLOG_WARN,
+		           "[MS-RDPEFS] 2.2.2.7.1 General Capability Set (GENERAL_CAPS_SET) extendedPDU "
+		           "should always set RDPDR_CLIENT_DISPLAY_NAME_PDU[0x00000002]");
+	}
+
+	context->priv->ExtendedPDU = ExtendedPdu;
+	context->priv->UserLoggedOnPdu = (ExtendedPdu & RDPDR_USER_LOGGEDON_PDU) != 0;
+
+	if (ExtraFlags2 != 0)
+	{
+		WLog_Print(context->priv->log, WLOG_WARN,
+		           "[MS-RDPEFS] 2.2.2.7.1 General Capability Set (GENERAL_CAPS_SET) ExtraFlags2 is "
+		           "reserved for future use, expected value 0 got %" PRIu32,
+		           ExtraFlags2);
+	}
+
 	return CHANNEL_RC_OK;
 }
 
@@ -695,8 +808,8 @@ static UINT rdpdr_server_write_smartcard_capability_set(RdpdrServerContext* cont
  */
 static UINT rdpdr_server_send_core_capability_request(RdpdrServerContext* context)
 {
-	wStream* s = NULL;
-	RDPDR_HEADER header = { 0 };
+	wStream* s = nullptr;
+	RDPDR_HEADER header = WINPR_C_ARRAY_INIT;
 	UINT16 numCapabilities = 0;
 	UINT error = 0;
 	WINPR_ASSERT(context);
@@ -719,7 +832,7 @@ static UINT rdpdr_server_send_core_capability_request(RdpdrServerContext* contex
 	if ((context->supported & RDPDR_DTYP_SMARTCARD) != 0)
 		numCapabilities++;
 
-	s = Stream_New(NULL, RDPDR_HEADER_LENGTH + 512);
+	s = Stream_New(nullptr, RDPDR_HEADER_LENGTH + 512);
 
 	if (!s)
 	{
@@ -816,7 +929,7 @@ static UINT rdpdr_server_receive_core_capability_response(RdpdrServerContext* co
 	UINT16 caps = 0;
 	for (UINT16 i = 0; i < numCapabilities; i++)
 	{
-		RDPDR_CAPABILITY_HEADER capabilityHeader = { 0 };
+		RDPDR_CAPABILITY_HEADER capabilityHeader = WINPR_C_ARRAY_INIT;
 		const size_t start = Stream_GetPosition(s);
 
 		if ((status = rdpdr_read_capset_header(context->priv->log, s, &capabilityHeader)))
@@ -896,7 +1009,7 @@ static UINT rdpdr_server_receive_core_capability_response(RdpdrServerContext* co
 
 		for (UINT16 x = 0; x < 16; x++)
 		{
-			const UINT16 mask = (UINT16)(1 << x);
+			const UINT16 mask = (UINT16)(1u << x);
 			if (((caps & mask) != 0) && ((context->supported & mask) == 0))
 			{
 				WLog_Print(context->priv->log, WLOG_WARN,
@@ -932,15 +1045,15 @@ static UINT rdpdr_server_receive_core_capability_response(RdpdrServerContext* co
  */
 static UINT rdpdr_server_send_client_id_confirm(RdpdrServerContext* context)
 {
-	wStream* s = NULL;
-	RDPDR_HEADER header = { 0 };
+	wStream* s = nullptr;
+	RDPDR_HEADER header = WINPR_C_ARRAY_INIT;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
 
 	header.Component = RDPDR_CTYP_CORE;
 	header.PacketId = PAKID_CORE_CLIENTID_CONFIRM;
-	s = Stream_New(NULL, RDPDR_HEADER_LENGTH + 8);
+	s = Stream_New(nullptr, RDPDR_HEADER_LENGTH + 8);
 
 	if (!s)
 	{
@@ -981,7 +1094,7 @@ static UINT rdpdr_server_receive_device_list_announce_request(RdpdrServerContext
 	for (UINT32 i = 0; i < DeviceCount; i++)
 	{
 		UINT error = 0;
-		RdpdrDevice device = { 0 };
+		RdpdrDevice device = WINPR_C_ARRAY_INIT;
 
 		if (!Stream_CheckAndLogRequiredLengthWLog(context->priv->log, s, 20))
 			return ERROR_INVALID_DATA;
@@ -1097,7 +1210,7 @@ static UINT rdpdr_server_receive_device_list_remove_request(RdpdrServerContext* 
 	for (UINT32 i = 0; i < DeviceCount; i++)
 	{
 		UINT error = 0;
-		const RdpdrDevice* device = NULL;
+		const RdpdrDevice* device = nullptr;
 
 		if (!Stream_CheckAndLogRequiredLengthWLog(context->priv->log, s, 4))
 			return ERROR_INVALID_DATA;
@@ -1161,10 +1274,11 @@ static UINT rdpdr_server_receive_device_list_remove_request(RdpdrServerContext* 
 }
 
 static UINT rdpdr_server_receive_io_create_request(RdpdrServerContext* context, wStream* s,
-                                                   UINT32 DeviceId, UINT32 FileId,
-                                                   UINT32 CompletionId)
+                                                   WINPR_ATTR_UNUSED UINT32 DeviceId,
+                                                   WINPR_ATTR_UNUSED UINT32 FileId,
+                                                   WINPR_ATTR_UNUSED UINT32 CompletionId)
 {
-	const WCHAR* path = NULL;
+	const WCHAR* path = nullptr;
 	UINT32 DesiredAccess = 0;
 	UINT32 AllocationSize = 0;
 	UINT32 FileAttributes = 0;
@@ -1197,8 +1311,9 @@ static UINT rdpdr_server_receive_io_create_request(RdpdrServerContext* context, 
 }
 
 static UINT rdpdr_server_receive_io_close_request(RdpdrServerContext* context, wStream* s,
-                                                  UINT32 DeviceId, UINT32 FileId,
-                                                  UINT32 CompletionId)
+                                                  WINPR_ATTR_UNUSED UINT32 DeviceId,
+                                                  WINPR_ATTR_UNUSED UINT32 FileId,
+                                                  WINPR_ATTR_UNUSED UINT32 CompletionId)
 {
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
@@ -1216,8 +1331,9 @@ static UINT rdpdr_server_receive_io_close_request(RdpdrServerContext* context, w
 }
 
 static UINT rdpdr_server_receive_io_read_request(RdpdrServerContext* context, wStream* s,
-                                                 UINT32 DeviceId, UINT32 FileId,
-                                                 UINT32 CompletionId)
+                                                 WINPR_ATTR_UNUSED UINT32 DeviceId,
+                                                 WINPR_ATTR_UNUSED UINT32 FileId,
+                                                 WINPR_ATTR_UNUSED UINT32 CompletionId)
 {
 	UINT32 Length = 0;
 	UINT64 Offset = 0;
@@ -1230,6 +1346,9 @@ static UINT rdpdr_server_receive_io_read_request(RdpdrServerContext* context, wS
 	Stream_Read_UINT32(s, Length);
 	Stream_Read_UINT64(s, Offset);
 	Stream_Seek(s, 20); /* Padding */
+
+	WLog_Print(context->priv->log, WLOG_DEBUG, "Got Offset [0x%016" PRIx64 "], Length %" PRIu32,
+	           Offset, Length);
 
 	WLog_Print(context->priv->log, WLOG_WARN,
 	           "[MS-RDPEFS] 2.2.1.4.3 Device Read Request (DR_READ_REQ) not implemented");
@@ -1239,8 +1358,9 @@ static UINT rdpdr_server_receive_io_read_request(RdpdrServerContext* context, wS
 }
 
 static UINT rdpdr_server_receive_io_write_request(RdpdrServerContext* context, wStream* s,
-                                                  UINT32 DeviceId, UINT32 FileId,
-                                                  UINT32 CompletionId)
+                                                  WINPR_ATTR_UNUSED UINT32 DeviceId,
+                                                  WINPR_ATTR_UNUSED UINT32 FileId,
+                                                  WINPR_ATTR_UNUSED UINT32 CompletionId)
 {
 	UINT32 Length = 0;
 	UINT64 Offset = 0;
@@ -1255,6 +1375,9 @@ static UINT rdpdr_server_receive_io_write_request(RdpdrServerContext* context, w
 	Stream_Read_UINT64(s, Offset);
 	Stream_Seek(s, 20); /* Padding */
 
+	WLog_Print(context->priv->log, WLOG_DEBUG, "Got Offset [0x%016" PRIx64 "], Length %" PRIu32,
+	           Offset, Length);
+
 	const BYTE* data = Stream_ConstPointer(s);
 	if (!Stream_CheckAndLogRequiredLengthWLog(context->priv->log, s, Length))
 		return ERROR_INVALID_DATA;
@@ -1262,14 +1385,15 @@ static UINT rdpdr_server_receive_io_write_request(RdpdrServerContext* context, w
 
 	WLog_Print(context->priv->log, WLOG_WARN,
 	           "[MS-RDPEFS] 2.2.1.4.4 Device Write Request (DR_WRITE_REQ) not implemented");
-	WLog_Print(context->priv->log, WLOG_WARN, "TODO: parse %p", data);
+	WLog_Print(context->priv->log, WLOG_WARN, "TODO: parse %p", (const void*)data);
 
 	return CHANNEL_RC_OK;
 }
 
 static UINT rdpdr_server_receive_io_device_control_request(RdpdrServerContext* context, wStream* s,
-                                                           UINT32 DeviceId, UINT32 FileId,
-                                                           UINT32 CompletionId)
+                                                           WINPR_ATTR_UNUSED UINT32 DeviceId,
+                                                           WINPR_ATTR_UNUSED UINT32 FileId,
+                                                           WINPR_ATTR_UNUSED UINT32 CompletionId)
 {
 	UINT32 OutputBufferLength = 0;
 	UINT32 InputBufferLength = 0;
@@ -1293,15 +1417,16 @@ static UINT rdpdr_server_receive_io_device_control_request(RdpdrServerContext* c
 
 	WLog_Print(context->priv->log, WLOG_WARN,
 	           "[MS-RDPEFS] 2.2.1.4.5 Device Control Request (DR_CONTROL_REQ) not implemented");
-	WLog_Print(context->priv->log, WLOG_WARN, "TODO: parse %p", InputBuffer);
+	WLog_Print(context->priv->log, WLOG_WARN,
+	           "TODO: parse %p [%" PRIu32 "], OutputBufferLength=%" PRIu32,
+	           (const void*)InputBuffer, InputBufferLength, OutputBufferLength);
 
 	return CHANNEL_RC_OK;
 }
 
-static UINT rdpdr_server_receive_io_query_volume_information_request(RdpdrServerContext* context,
-                                                                     wStream* s, UINT32 DeviceId,
-                                                                     UINT32 FileId,
-                                                                     UINT32 CompletionId)
+static UINT rdpdr_server_receive_io_query_volume_information_request(
+    RdpdrServerContext* context, wStream* s, WINPR_ATTR_UNUSED UINT32 DeviceId,
+    WINPR_ATTR_UNUSED UINT32 FileId, WINPR_ATTR_UNUSED UINT32 CompletionId)
 {
 	UINT32 FsInformationClass = 0;
 	UINT32 Length = 0;
@@ -1313,6 +1438,10 @@ static UINT rdpdr_server_receive_io_query_volume_information_request(RdpdrServer
 	Stream_Read_UINT32(s, FsInformationClass);
 	Stream_Read_UINT32(s, Length);
 	Stream_Seek(s, 24); /* Padding */
+
+	WLog_Print(context->priv->log, WLOG_DEBUG,
+	           "Got FSInformationClass %s [0x%08" PRIx32 "], Length %" PRIu32,
+	           FSInformationClass2Tag(FsInformationClass), FsInformationClass, Length);
 
 	const BYTE* QueryVolumeBuffer = Stream_ConstPointer(s);
 	if (!Stream_CheckAndLogRequiredLengthWLog(context->priv->log, s, Length))
@@ -1322,15 +1451,14 @@ static UINT rdpdr_server_receive_io_query_volume_information_request(RdpdrServer
 	WLog_Print(context->priv->log, WLOG_WARN,
 	           "[MS-RDPEFS] 2.2.3.3.6 Server Drive Query Volume Information Request "
 	           "(DR_DRIVE_QUERY_VOLUME_INFORMATION_REQ) not implemented");
-	WLog_Print(context->priv->log, WLOG_WARN, "TODO: parse %p", QueryVolumeBuffer);
+	WLog_Print(context->priv->log, WLOG_WARN, "TODO: parse %p", (const void*)QueryVolumeBuffer);
 
 	return CHANNEL_RC_OK;
 }
 
-static UINT rdpdr_server_receive_io_set_volume_information_request(RdpdrServerContext* context,
-                                                                   wStream* s, UINT32 DeviceId,
-                                                                   UINT32 FileId,
-                                                                   UINT32 CompletionId)
+static UINT rdpdr_server_receive_io_set_volume_information_request(
+    RdpdrServerContext* context, wStream* s, WINPR_ATTR_UNUSED UINT32 DeviceId,
+    WINPR_ATTR_UNUSED UINT32 FileId, WINPR_ATTR_UNUSED UINT32 CompletionId)
 {
 	UINT32 FsInformationClass = 0;
 	UINT32 Length = 0;
@@ -1344,6 +1472,10 @@ static UINT rdpdr_server_receive_io_set_volume_information_request(RdpdrServerCo
 	Stream_Read_UINT32(s, FsInformationClass);
 	Stream_Read_UINT32(s, Length);
 	Stream_Seek(s, 24); /* Padding */
+
+	WLog_Print(context->priv->log, WLOG_DEBUG,
+	           "Got FSInformationClass %s [0x%08" PRIx32 "], Length %" PRIu32,
+	           FSInformationClass2Tag(FsInformationClass), FsInformationClass, Length);
 
 	const BYTE* SetVolumeBuffer = Stream_ConstPointer(s);
 	if (!Stream_CheckAndLogRequiredLengthWLog(context->priv->log, s, Length))
@@ -1353,14 +1485,16 @@ static UINT rdpdr_server_receive_io_set_volume_information_request(RdpdrServerCo
 	WLog_Print(context->priv->log, WLOG_WARN,
 	           "[MS-RDPEFS] 2.2.3.3.7 Server Drive Set Volume Information Request "
 	           "(DR_DRIVE_SET_VOLUME_INFORMATION_REQ) not implemented");
-	WLog_Print(context->priv->log, WLOG_WARN, "TODO: parse %p", SetVolumeBuffer);
+	WLog_Print(context->priv->log, WLOG_WARN, "TODO: parse %p", (const void*)SetVolumeBuffer);
 
 	return CHANNEL_RC_OK;
 }
 
 static UINT rdpdr_server_receive_io_query_information_request(RdpdrServerContext* context,
-                                                              wStream* s, UINT32 DeviceId,
-                                                              UINT32 FileId, UINT32 CompletionId)
+                                                              wStream* s,
+                                                              WINPR_ATTR_UNUSED UINT32 DeviceId,
+                                                              WINPR_ATTR_UNUSED UINT32 FileId,
+                                                              WINPR_ATTR_UNUSED UINT32 CompletionId)
 {
 	UINT32 FsInformationClass = 0;
 	UINT32 Length = 0;
@@ -1374,6 +1508,10 @@ static UINT rdpdr_server_receive_io_query_information_request(RdpdrServerContext
 	Stream_Read_UINT32(s, FsInformationClass);
 	Stream_Read_UINT32(s, Length);
 	Stream_Seek(s, 24); /* Padding */
+
+	WLog_Print(context->priv->log, WLOG_DEBUG,
+	           "Got FSInformationClass %s [0x%08" PRIx32 "], Length %" PRIu32,
+	           FSInformationClass2Tag(FsInformationClass), FsInformationClass, Length);
 
 	const BYTE* QueryBuffer = Stream_ConstPointer(s);
 	if (!Stream_CheckAndLogRequiredLengthWLog(context->priv->log, s, Length))
@@ -1383,14 +1521,15 @@ static UINT rdpdr_server_receive_io_query_information_request(RdpdrServerContext
 	WLog_Print(context->priv->log, WLOG_WARN,
 	           "[MS-RDPEFS] 2.2.3.3.8 Server Drive Query Information Request "
 	           "(DR_DRIVE_QUERY_INFORMATION_REQ) not implemented");
-	WLog_Print(context->priv->log, WLOG_WARN, "TODO: parse %p", QueryBuffer);
+	WLog_Print(context->priv->log, WLOG_WARN, "TODO: parse %p", (const void*)QueryBuffer);
 
 	return CHANNEL_RC_OK;
 }
 
 static UINT rdpdr_server_receive_io_set_information_request(RdpdrServerContext* context, wStream* s,
-                                                            UINT32 DeviceId, UINT32 FileId,
-                                                            UINT32 CompletionId)
+                                                            WINPR_ATTR_UNUSED UINT32 DeviceId,
+                                                            WINPR_ATTR_UNUSED UINT32 FileId,
+                                                            WINPR_ATTR_UNUSED UINT32 CompletionId)
 {
 	UINT32 FsInformationClass = 0;
 	UINT32 Length = 0;
@@ -1405,6 +1544,10 @@ static UINT rdpdr_server_receive_io_set_information_request(RdpdrServerContext* 
 	Stream_Read_UINT32(s, Length);
 	Stream_Seek(s, 24); /* Padding */
 
+	WLog_Print(context->priv->log, WLOG_DEBUG,
+	           "Got FSInformationClass %s [0x%08" PRIx32 "], Length %" PRIu32,
+	           FSInformationClass2Tag(FsInformationClass), FsInformationClass, Length);
+
 	const BYTE* SetBuffer = Stream_ConstPointer(s);
 	if (!Stream_CheckAndLogRequiredLengthWLog(context->priv->log, s, Length))
 		return ERROR_INVALID_DATA;
@@ -1413,19 +1556,19 @@ static UINT rdpdr_server_receive_io_set_information_request(RdpdrServerContext* 
 	WLog_Print(context->priv->log, WLOG_WARN,
 	           "[MS-RDPEFS] 2.2.3.3.9 Server Drive Set Information Request "
 	           "(DR_DRIVE_SET_INFORMATION_REQ) not implemented");
-	WLog_Print(context->priv->log, WLOG_WARN, "TODO: parse %p", SetBuffer);
+	WLog_Print(context->priv->log, WLOG_WARN, "TODO: parse %p", (const void*)SetBuffer);
 
 	return CHANNEL_RC_OK;
 }
 
 static UINT rdpdr_server_receive_io_query_directory_request(RdpdrServerContext* context, wStream* s,
-                                                            UINT32 DeviceId, UINT32 FileId,
-                                                            UINT32 CompletionId)
+                                                            WINPR_ATTR_UNUSED UINT32 DeviceId,
+                                                            WINPR_ATTR_UNUSED UINT32 FileId,
+                                                            WINPR_ATTR_UNUSED UINT32 CompletionId)
 {
 	BYTE InitialQuery = 0;
 	UINT32 FsInformationClass = 0;
 	UINT32 PathLength = 0;
-	const WCHAR* Path = NULL;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
@@ -1438,9 +1581,17 @@ static UINT rdpdr_server_receive_io_query_directory_request(RdpdrServerContext* 
 	Stream_Read_UINT32(s, PathLength);
 	Stream_Seek(s, 23); /* Padding */
 
-	Path = rdpdr_read_ustring(context->priv->log, s, PathLength);
-	if (!Path && (PathLength > 0))
+	const WCHAR* wPath = rdpdr_read_ustring(context->priv->log, s, PathLength);
+	if (!wPath && (PathLength > 0))
 		return ERROR_INVALID_DATA;
+
+	char* Path = ConvertWCharNToUtf8Alloc(wPath, PathLength / sizeof(WCHAR), nullptr);
+	WLog_Print(context->priv->log, WLOG_DEBUG,
+	           "Got FSInformationClass %s [0x%08" PRIx32 "], InitialQuery [%" PRIu8
+	           "] Path[%" PRIu32 "] %s",
+	           FSInformationClass2Tag(FsInformationClass), FsInformationClass, InitialQuery,
+	           PathLength, Path);
+	free(Path);
 
 	WLog_Print(context->priv->log, WLOG_WARN,
 	           "[MS-RDPEFS] 2.2.3.3.10 Server Drive Query Directory Request "
@@ -1451,8 +1602,10 @@ static UINT rdpdr_server_receive_io_query_directory_request(RdpdrServerContext* 
 }
 
 static UINT rdpdr_server_receive_io_change_directory_request(RdpdrServerContext* context,
-                                                             wStream* s, UINT32 DeviceId,
-                                                             UINT32 FileId, UINT32 CompletionId)
+                                                             wStream* s,
+                                                             WINPR_ATTR_UNUSED UINT32 DeviceId,
+                                                             WINPR_ATTR_UNUSED UINT32 FileId,
+                                                             WINPR_ATTR_UNUSED UINT32 CompletionId)
 {
 	BYTE WatchTree = 0;
 	UINT32 CompletionFilter = 0;
@@ -1501,25 +1654,26 @@ static UINT rdpdr_server_receive_io_directory_control_request(RdpdrServerContext
 }
 
 static UINT rdpdr_server_receive_io_lock_control_request(RdpdrServerContext* context, wStream* s,
-                                                         UINT32 DeviceId, UINT32 FileId,
-                                                         UINT32 CompletionId)
+                                                         WINPR_ATTR_UNUSED UINT32 DeviceId,
+                                                         WINPR_ATTR_UNUSED UINT32 FileId,
+                                                         WINPR_ATTR_UNUSED UINT32 CompletionId)
 {
-	UINT32 Operation = 0;
-	UINT32 Lock = 0;
-	UINT32 NumLocks = 0;
-
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
 
 	if (!Stream_CheckAndLogRequiredLengthWLog(context->priv->log, s, 32))
 		return ERROR_INVALID_DATA;
 
-	Stream_Read_UINT32(s, Operation);
-	Stream_Read_UINT32(s, Lock);
-	Stream_Read_UINT32(s, NumLocks);
+	const uint32_t Operation = Stream_Get_UINT32(s);
+	uint32_t Lock = Stream_Get_UINT32(s);
+	const uint32_t NumLocks = Stream_Get_UINT32(s);
 	Stream_Seek(s, 20); /* Padding */
 
-	Lock &= 0x01; /* Only byte 0 is of importance */
+	WLog_Print(context->priv->log, WLOG_DEBUG,
+	           "IRP_MJ_LOCK_CONTROL, Operation=%s, Lock=0x%08" PRIx32 ", NumLocks=%" PRIu32,
+	           DR_DRIVE_LOCK_REQ2str(Operation), Lock, NumLocks);
+
+	Lock &= 0x01; /* Only bit 0 is of importance */
 
 	for (UINT32 x = 0; x < NumLocks; x++)
 	{
@@ -1531,6 +1685,9 @@ static UINT rdpdr_server_receive_io_lock_control_request(RdpdrServerContext* con
 
 		Stream_Read_UINT64(s, Length);
 		Stream_Read_UINT64(s, Offset);
+
+		WLog_Print(context->priv->log, WLOG_DEBUG,
+		           "Locking at Offset=0x%08" PRIx64 " [Length %" PRIu64 "]", Offset, Length);
 	}
 
 	WLog_Print(context->priv->log, WLOG_WARN,
@@ -1544,7 +1701,7 @@ static UINT rdpdr_server_receive_io_lock_control_request(RdpdrServerContext* con
 }
 
 static UINT rdpdr_server_receive_device_io_request(RdpdrServerContext* context, wStream* s,
-                                                   const RDPDR_HEADER* header)
+                                                   WINPR_ATTR_UNUSED const RDPDR_HEADER* header)
 {
 	UINT32 DeviceId = 0;
 	UINT32 FileId = 0;
@@ -1601,6 +1758,10 @@ static UINT rdpdr_server_receive_device_io_request(RdpdrServerContext* context, 
 		case IRP_MJ_LOCK_CONTROL:
 			return rdpdr_server_receive_io_lock_control_request(context, s, DeviceId, FileId,
 			                                                    CompletionId);
+		case IRP_MJ_SET_VOLUME_INFORMATION:
+			return rdpdr_server_receive_io_set_volume_information_request(context, s, DeviceId,
+			                                                              FileId, CompletionId);
+
 		default:
 			WLog_Print(
 			    context->priv->log, WLOG_WARN,
@@ -1625,7 +1786,7 @@ static UINT rdpdr_server_receive_device_io_completion(RdpdrServerContext* contex
 	UINT32 deviceId = 0;
 	UINT32 completionId = 0;
 	UINT32 ioStatus = 0;
-	RDPDR_IRP* irp = NULL;
+	RDPDR_IRP* irp = nullptr;
 	UINT error = CHANNEL_RC_OK;
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
@@ -1668,15 +1829,15 @@ static UINT rdpdr_server_receive_device_io_completion(RdpdrServerContext* contex
  */
 static UINT rdpdr_server_send_user_logged_on(RdpdrServerContext* context)
 {
-	wStream* s = NULL;
-	RDPDR_HEADER header = { 0 };
+	wStream* s = nullptr;
+	RDPDR_HEADER header = WINPR_C_ARRAY_INIT;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
 
 	header.Component = RDPDR_CTYP_CORE;
 	header.PacketId = PAKID_CORE_USER_LOGGEDON;
-	s = Stream_New(NULL, RDPDR_HEADER_LENGTH);
+	s = Stream_New(nullptr, RDPDR_HEADER_LENGTH);
 
 	if (!s)
 	{
@@ -1691,14 +1852,14 @@ static UINT rdpdr_server_send_user_logged_on(RdpdrServerContext* context)
 
 static UINT rdpdr_server_receive_prn_cache_add_printer(RdpdrServerContext* context, wStream* s)
 {
-	char PortDosName[9] = { 0 };
+	char PortDosName[9] = WINPR_C_ARRAY_INIT;
 	UINT32 PnPNameLen = 0;
 	UINT32 DriverNameLen = 0;
 	UINT32 PrinterNameLen = 0;
 	UINT32 CachedFieldsLen = 0;
-	const WCHAR* PnPName = NULL;
-	const WCHAR* DriverName = NULL;
-	const WCHAR* PrinterName = NULL;
+	const WCHAR* PnPName = nullptr;
+	const WCHAR* DriverName = nullptr;
+	const WCHAR* PrinterName = nullptr;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
@@ -1736,7 +1897,7 @@ static UINT rdpdr_server_receive_prn_cache_update_printer(RdpdrServerContext* co
 {
 	UINT32 PrinterNameLen = 0;
 	UINT32 CachedFieldsLen = 0;
-	const WCHAR* PrinterName = NULL;
+	const WCHAR* PrinterName = nullptr;
 
 	WINPR_ASSERT(context);
 
@@ -1758,14 +1919,14 @@ static UINT rdpdr_server_receive_prn_cache_update_printer(RdpdrServerContext* co
 	WLog_Print(
 	    context->priv->log, WLOG_WARN,
 	    "[MS-RDPEPC] 2.2.2.4 Update Printer Cachedata (DR_PRN_UPDATE_CACHEDATA) not implemented");
-	WLog_Print(context->priv->log, WLOG_WARN, "TODO: parse %p", config);
+	WLog_Print(context->priv->log, WLOG_WARN, "TODO: parse %p", (const void*)config);
 	return CHANNEL_RC_OK;
 }
 
 static UINT rdpdr_server_receive_prn_cache_delete_printer(RdpdrServerContext* context, wStream* s)
 {
 	UINT32 PrinterNameLen = 0;
-	const WCHAR* PrinterName = NULL;
+	const WCHAR* PrinterName = nullptr;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
@@ -1790,8 +1951,8 @@ static UINT rdpdr_server_receive_prn_cache_rename_cachedata(RdpdrServerContext* 
 {
 	UINT32 OldPrinterNameLen = 0;
 	UINT32 NewPrinterNameLen = 0;
-	const WCHAR* OldPrinterName = NULL;
-	const WCHAR* NewPrinterName = NULL;
+	const WCHAR* OldPrinterName = nullptr;
+	const WCHAR* NewPrinterName = nullptr;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
@@ -1816,8 +1977,9 @@ static UINT rdpdr_server_receive_prn_cache_rename_cachedata(RdpdrServerContext* 
 	return CHANNEL_RC_OK;
 }
 
-static UINT rdpdr_server_receive_prn_cache_data_request(RdpdrServerContext* context, wStream* s,
-                                                        const RDPDR_HEADER* header)
+static UINT
+rdpdr_server_receive_prn_cache_data_request(RdpdrServerContext* context, wStream* s,
+                                            WINPR_ATTR_UNUSED const RDPDR_HEADER* header)
 {
 	UINT32 EventId = 0;
 
@@ -1847,7 +2009,7 @@ static UINT rdpdr_server_receive_prn_cache_data_request(RdpdrServerContext* cont
 }
 
 static UINT rdpdr_server_receive_prn_using_xps_request(RdpdrServerContext* context, wStream* s,
-                                                       const RDPDR_HEADER* header)
+                                                       WINPR_ATTR_UNUSED const RDPDR_HEADER* header)
 {
 	UINT32 PrinterId = 0;
 	UINT32 Flags = 0;
@@ -1998,13 +2160,13 @@ static DWORD WINAPI rdpdr_server_thread(LPVOID arg)
 {
 	DWORD status = 0;
 	DWORD nCount = 0;
-	void* buffer = NULL;
-	HANDLE events[8] = { 0 };
-	HANDLE ChannelEvent = NULL;
+	void* buffer = nullptr;
+	HANDLE events[8] = WINPR_C_ARRAY_INIT;
+	HANDLE ChannelEvent = nullptr;
 	DWORD BytesReturned = 0;
 	UINT error = 0;
 	RdpdrServerContext* context = (RdpdrServerContext*)arg;
-	wStream* s = Stream_New(NULL, 4096);
+	wStream* s = Stream_New(nullptr, 4096);
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
@@ -2063,7 +2225,7 @@ static DWORD WINAPI rdpdr_server_thread(LPVOID arg)
 		if (status == WAIT_OBJECT_0)
 			break;
 
-		if (!WTSVirtualChannelRead(context->priv->ChannelHandle, 0, NULL, 0, &BytesReturned))
+		if (!WTSVirtualChannelRead(context->priv->ChannelHandle, 0, nullptr, 0, &BytesReturned))
 		{
 			WLog_Print(context->priv->log, WLOG_ERROR, "WTSVirtualChannelRead failed!");
 			error = ERROR_INTERNAL_ERROR;
@@ -2087,12 +2249,16 @@ static DWORD WINAPI rdpdr_server_thread(LPVOID arg)
 
 		if (BytesReturned >= RDPDR_HEADER_LENGTH)
 		{
-			Stream_SetPosition(s, 0);
-			Stream_SetLength(s, BytesReturned);
+			Stream_ResetPosition(s);
+			if (!Stream_SetLength(s, BytesReturned))
+			{
+				error = ERROR_INTERNAL_ERROR;
+				goto out_stream;
+			}
 
 			while (Stream_GetRemainingLength(s) >= RDPDR_HEADER_LENGTH)
 			{
-				RDPDR_HEADER header = { 0 };
+				RDPDR_HEADER header = WINPR_C_ARRAY_INIT;
 
 				Stream_Read_UINT16(s, header.Component); /* Component (2 bytes) */
 				Stream_Read_UINT16(s, header.PacketId);  /* PacketId (2 bytes) */
@@ -2136,18 +2302,18 @@ static UINT rdpdr_server_start(RdpdrServerContext* context)
 		return CHANNEL_RC_BAD_CHANNEL;
 	}
 
-	if (!(context->priv->StopEvent = CreateEvent(NULL, TRUE, FALSE, NULL)))
+	if (!(context->priv->StopEvent = CreateEvent(nullptr, TRUE, FALSE, nullptr)))
 	{
 		WLog_Print(context->priv->log, WLOG_ERROR, "CreateEvent failed!");
 		return ERROR_INTERNAL_ERROR;
 	}
 
 	if (!(context->priv->Thread =
-	          CreateThread(NULL, 0, rdpdr_server_thread, (void*)context, 0, NULL)))
+	          CreateThread(nullptr, 0, rdpdr_server_thread, (void*)context, 0, nullptr)))
 	{
 		WLog_Print(context->priv->log, WLOG_ERROR, "CreateThread failed!");
 		(void)CloseHandle(context->priv->StopEvent);
-		context->priv->StopEvent = NULL;
+		context->priv->StopEvent = nullptr;
 		return ERROR_INTERNAL_ERROR;
 	}
 
@@ -2178,15 +2344,15 @@ static UINT rdpdr_server_stop(RdpdrServerContext* context)
 		}
 
 		(void)CloseHandle(context->priv->Thread);
-		context->priv->Thread = NULL;
+		context->priv->Thread = nullptr;
 		(void)CloseHandle(context->priv->StopEvent);
-		context->priv->StopEvent = NULL;
+		context->priv->StopEvent = nullptr;
 	}
 
 	if (context->priv->ChannelHandle)
 	{
 		(void)WTSVirtualChannelClose(context->priv->ChannelHandle);
-		context->priv->ChannelHandle = NULL;
+		context->priv->ChannelHandle = nullptr;
 	}
 	return CHANNEL_RC_OK;
 }
@@ -2233,9 +2399,17 @@ static UINT rdpdr_server_read_file_directory_information(wLog* log, wStream* s,
 	if (!Stream_CheckAndLogRequiredLengthWLog(log, s, fileNameLength))
 		return ERROR_INVALID_DATA;
 
+	if (fileNameLength / sizeof(WCHAR) > ARRAYSIZE(fdi->FileName))
+		return ERROR_INVALID_DATA;
+
+#if defined(__MINGW32__) || defined(WITH_WCHAR_FILE_DIRECTORY_INFORMATION)
+	if (Stream_Read_UTF16_String(s, fdi->FileName, fileNameLength / sizeof(WCHAR)))
+		return ERROR_INVALID_DATA;
+#else
 	if (Stream_Read_UTF16_String_As_UTF8_Buffer(s, fileNameLength / sizeof(WCHAR), fdi->FileName,
 	                                            ARRAYSIZE(fdi->FileName)) < 0)
 		return ERROR_INVALID_DATA;
+#endif
 	return CHANNEL_RC_OK;
 }
 
@@ -2250,7 +2424,7 @@ static UINT rdpdr_server_send_device_create_request(RdpdrServerContext* context,
                                                     UINT32 createDisposition)
 {
 	size_t pathLength = 0;
-	wStream* s = NULL;
+	wStream* s = nullptr;
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
 
@@ -2261,7 +2435,7 @@ static UINT rdpdr_server_send_device_create_request(RdpdrServerContext* context,
 	           deviceId, path, desiredAccess, createOptions, createDisposition);
 	/* Compute the required Unicode size. */
 	pathLength = (strlen(path) + 1U) * sizeof(WCHAR);
-	s = Stream_New(NULL, 256U + pathLength);
+	s = Stream_New(nullptr, 256U + pathLength);
 
 	if (!s)
 	{
@@ -2297,14 +2471,14 @@ static UINT rdpdr_server_send_device_create_request(RdpdrServerContext* context,
 static UINT rdpdr_server_send_device_close_request(RdpdrServerContext* context, UINT32 deviceId,
                                                    UINT32 fileId, UINT32 completionId)
 {
-	wStream* s = NULL;
+	wStream* s = nullptr;
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
 
 	WLog_Print(context->priv->log, WLOG_DEBUG,
 	           "RdpdrServerSendDeviceCloseRequest: deviceId=%" PRIu32 ", fileId=%" PRIu32 "",
 	           deviceId, fileId);
-	s = Stream_New(NULL, 128);
+	s = Stream_New(nullptr, 128);
 
 	if (!s)
 	{
@@ -2326,7 +2500,7 @@ static UINT rdpdr_server_send_device_read_request(RdpdrServerContext* context, U
                                                   UINT32 fileId, UINT32 completionId, UINT32 length,
                                                   UINT32 offset)
 {
-	wStream* s = NULL;
+	wStream* s = nullptr;
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
 
@@ -2334,7 +2508,7 @@ static UINT rdpdr_server_send_device_read_request(RdpdrServerContext* context, U
 	           "RdpdrServerSendDeviceReadRequest: deviceId=%" PRIu32 ", fileId=%" PRIu32
 	           ", length=%" PRIu32 ", offset=%" PRIu32 "",
 	           deviceId, fileId, length, offset);
-	s = Stream_New(NULL, 128);
+	s = Stream_New(nullptr, 128);
 
 	if (!s)
 	{
@@ -2359,7 +2533,7 @@ static UINT rdpdr_server_send_device_write_request(RdpdrServerContext* context, 
                                                    UINT32 fileId, UINT32 completionId,
                                                    const char* data, UINT32 length, UINT32 offset)
 {
-	wStream* s = NULL;
+	wStream* s = nullptr;
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
 
@@ -2367,7 +2541,7 @@ static UINT rdpdr_server_send_device_write_request(RdpdrServerContext* context, 
 	           "RdpdrServerSendDeviceWriteRequest: deviceId=%" PRIu32 ", fileId=%" PRIu32
 	           ", length=%" PRIu32 ", offset=%" PRIu32 "",
 	           deviceId, fileId, length, offset);
-	s = Stream_New(NULL, 64 + length);
+	s = Stream_New(nullptr, 64 + length);
 
 	if (!s)
 	{
@@ -2394,7 +2568,7 @@ static UINT rdpdr_server_send_device_query_directory_request(RdpdrServerContext*
                                                              UINT32 completionId, const char* path)
 {
 	size_t pathLength = 0;
-	wStream* s = NULL;
+	wStream* s = nullptr;
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
 
@@ -2404,7 +2578,7 @@ static UINT rdpdr_server_send_device_query_directory_request(RdpdrServerContext*
 	           deviceId, fileId, path);
 	/* Compute the required Unicode size. */
 	pathLength = path ? (strlen(path) + 1) * sizeof(WCHAR) : 0;
-	s = Stream_New(NULL, 64 + pathLength);
+	s = Stream_New(nullptr, 64 + pathLength);
 
 	if (!s)
 	{
@@ -2444,7 +2618,7 @@ static UINT rdpdr_server_send_device_file_rename_request(RdpdrServerContext* con
                                                          UINT32 completionId, const char* path)
 {
 	size_t pathLength = 0;
-	wStream* s = NULL;
+	wStream* s = nullptr;
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
 
@@ -2454,7 +2628,7 @@ static UINT rdpdr_server_send_device_file_rename_request(RdpdrServerContext* con
 	           deviceId, fileId, path);
 	/* Compute the required Unicode size. */
 	pathLength = path ? (strlen(path) + 1) * sizeof(WCHAR) : 0;
-	s = Stream_New(NULL, 64 + pathLength);
+	s = Stream_New(nullptr, 64 + pathLength);
 
 	if (!s)
 	{
@@ -2537,8 +2711,6 @@ static UINT rdpdr_server_drive_create_directory_callback1(RdpdrServerContext* co
                                                           RDPDR_IRP* irp, UINT32 deviceId,
                                                           UINT32 completionId, UINT32 ioStatus)
 {
-	UINT32 fileId = 0;
-	UINT8 information = 0;
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
 	WINPR_ASSERT(s);
@@ -2560,8 +2732,11 @@ static UINT rdpdr_server_drive_create_directory_callback1(RdpdrServerContext* co
 	if (!Stream_CheckAndLogRequiredLengthWLog(context->priv->log, s, 5))
 		return ERROR_INVALID_DATA;
 
-	Stream_Read_UINT32(s, fileId);     /* FileId (4 bytes) */
-	Stream_Read_UINT8(s, information); /* Information (1 byte) */
+	const uint32_t fileId = Stream_Get_UINT32(s);    /* FileId (4 bytes) */
+	const uint8_t information = Stream_Get_UINT8(s); /* Information (1 byte) */
+	WLog_Print(context->priv->log, WLOG_DEBUG, "fileId [0x%08" PRIx32 "], information %s", fileId,
+	           fileInformation2str(information));
+
 	/* Setup the IRP. */
 	irp->CompletionId = context->priv->NextCompletionId++;
 	irp->Callback = rdpdr_server_drive_create_directory_callback2;
@@ -2587,7 +2762,7 @@ static UINT rdpdr_server_drive_create_directory_callback1(RdpdrServerContext* co
 static UINT rdpdr_server_drive_create_directory(RdpdrServerContext* context, void* callbackData,
                                                 UINT32 deviceId, const char* path)
 {
-	RDPDR_IRP* irp = NULL;
+	RDPDR_IRP* irp = nullptr;
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
 	WINPR_ASSERT(callbackData);
@@ -2658,8 +2833,6 @@ static UINT rdpdr_server_drive_delete_directory_callback1(RdpdrServerContext* co
                                                           RDPDR_IRP* irp, UINT32 deviceId,
                                                           UINT32 completionId, UINT32 ioStatus)
 {
-	UINT32 fileId = 0;
-	UINT8 information = 0;
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
 	WINPR_ASSERT(irp);
@@ -2680,8 +2853,11 @@ static UINT rdpdr_server_drive_delete_directory_callback1(RdpdrServerContext* co
 	if (!Stream_CheckAndLogRequiredLengthWLog(context->priv->log, s, 5))
 		return ERROR_INVALID_DATA;
 
-	Stream_Read_UINT32(s, fileId);     /* FileId (4 bytes) */
-	Stream_Read_UINT8(s, information); /* Information (1 byte) */
+	const uint32_t fileId = Stream_Get_UINT32(s);    /* FileId (4 bytes) */
+	const uint8_t information = Stream_Get_UINT8(s); /* Information (1 byte) */
+	WLog_Print(context->priv->log, WLOG_DEBUG, "fileId [0x%08" PRIx32 "], information %s", fileId,
+	           fileInformation2str(information));
+
 	/* Setup the IRP. */
 	irp->CompletionId = context->priv->NextCompletionId++;
 	irp->Callback = rdpdr_server_drive_delete_directory_callback2;
@@ -2753,7 +2929,7 @@ static UINT rdpdr_server_drive_query_directory_callback2(RdpdrServerContext* con
 {
 	UINT error = 0;
 	UINT32 length = 0;
-	FILE_DIRECTORY_INFORMATION fdi = { 0 };
+	FILE_DIRECTORY_INFORMATION fdi = WINPR_C_ARRAY_INIT;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
@@ -2791,7 +2967,7 @@ static UINT rdpdr_server_drive_query_directory_callback2(RdpdrServerContext* con
 	{
 		/* Invoke the query directory completion routine. */
 		context->OnDriveQueryDirectoryComplete(context, irp->CallbackData, ioStatus,
-		                                       length > 0 ? &fdi : NULL);
+		                                       length > 0 ? &fdi : nullptr);
 		/* Setup the IRP. */
 		irp->CompletionId = context->priv->NextCompletionId++;
 		irp->Callback = rdpdr_server_drive_query_directory_callback2;
@@ -2805,12 +2981,12 @@ static UINT rdpdr_server_drive_query_directory_callback2(RdpdrServerContext* con
 
 		/* Send a request to query the directory. */
 		return rdpdr_server_send_device_query_directory_request(context, irp->DeviceId, irp->FileId,
-		                                                        irp->CompletionId, NULL);
+		                                                        irp->CompletionId, nullptr);
 	}
 	else
 	{
 		/* Invoke the query directory completion routine. */
-		context->OnDriveQueryDirectoryComplete(context, irp->CallbackData, ioStatus, NULL);
+		context->OnDriveQueryDirectoryComplete(context, irp->CallbackData, ioStatus, nullptr);
 		/* Destroy the IRP. */
 		rdpdr_server_irp_free(irp);
 	}
@@ -2827,7 +3003,6 @@ static UINT rdpdr_server_drive_query_directory_callback1(RdpdrServerContext* con
                                                          RDPDR_IRP* irp, UINT32 deviceId,
                                                          UINT32 completionId, UINT32 ioStatus)
 {
-	UINT32 fileId = 0;
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
 	WINPR_ASSERT(irp);
@@ -2839,7 +3014,7 @@ static UINT rdpdr_server_drive_query_directory_callback1(RdpdrServerContext* con
 	if (ioStatus != STATUS_SUCCESS)
 	{
 		/* Invoke the query directory completion routine. */
-		context->OnDriveQueryDirectoryComplete(context, irp->CallbackData, ioStatus, NULL);
+		context->OnDriveQueryDirectoryComplete(context, irp->CallbackData, ioStatus, nullptr);
 		/* Destroy the IRP. */
 		rdpdr_server_irp_free(irp);
 		return CHANNEL_RC_OK;
@@ -2848,13 +3023,13 @@ static UINT rdpdr_server_drive_query_directory_callback1(RdpdrServerContext* con
 	if (!Stream_CheckAndLogRequiredLengthWLog(context->priv->log, s, 4))
 		return ERROR_INVALID_DATA;
 
-	Stream_Read_UINT32(s, fileId);
+	const uint32_t fileId = Stream_Get_UINT32(s);
 	/* Setup the IRP. */
 	irp->CompletionId = context->priv->NextCompletionId++;
 	irp->Callback = rdpdr_server_drive_query_directory_callback2;
 	irp->DeviceId = deviceId;
 	irp->FileId = fileId;
-	winpr_str_append("\\*.*", irp->PathName, ARRAYSIZE(irp->PathName), NULL);
+	winpr_str_append("\\*.*", irp->PathName, ARRAYSIZE(irp->PathName), nullptr);
 
 	if (!rdpdr_server_enqueue_irp(context, irp))
 	{
@@ -2920,8 +3095,6 @@ static UINT rdpdr_server_drive_open_file_callback(RdpdrServerContext* context, w
                                                   RDPDR_IRP* irp, UINT32 deviceId,
                                                   UINT32 completionId, UINT32 ioStatus)
 {
-	UINT32 fileId = 0;
-	UINT8 information = 0;
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
 	WINPR_ASSERT(irp);
@@ -2933,8 +3106,11 @@ static UINT rdpdr_server_drive_open_file_callback(RdpdrServerContext* context, w
 	if (!Stream_CheckAndLogRequiredLengthWLog(context->priv->log, s, 5))
 		return ERROR_INVALID_DATA;
 
-	Stream_Read_UINT32(s, fileId);     /* FileId (4 bytes) */
-	Stream_Read_UINT8(s, information); /* Information (1 byte) */
+	const uint32_t fileId = Stream_Get_UINT32(s);    /* FileId (4 bytes) */
+	const uint8_t information = Stream_Get_UINT8(s); /* Information (1 byte) */
+	WLog_Print(context->priv->log, WLOG_DEBUG, "fileId [0x%08" PRIx32 "], information %s", fileId,
+	           fileInformation2str(information));
+
 	/* Invoke the open file completion routine. */
 	context->OnDriveOpenFileComplete(context, irp->CallbackData, ioStatus, deviceId, fileId);
 	/* Destroy the IRP. */
@@ -2996,7 +3172,7 @@ static UINT rdpdr_server_drive_read_file_callback(RdpdrServerContext* context, w
                                                   UINT32 completionId, UINT32 ioStatus)
 {
 	UINT32 length = 0;
-	char* buffer = NULL;
+	char* buffer = nullptr;
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
 	WINPR_ASSERT(irp);
@@ -3253,8 +3429,6 @@ static UINT rdpdr_server_drive_delete_file_callback1(RdpdrServerContext* context
                                                      RDPDR_IRP* irp, UINT32 deviceId,
                                                      UINT32 completionId, UINT32 ioStatus)
 {
-	UINT32 fileId = 0;
-	UINT8 information = 0;
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
 	WINPR_ASSERT(irp);
@@ -3275,8 +3449,11 @@ static UINT rdpdr_server_drive_delete_file_callback1(RdpdrServerContext* context
 	if (!Stream_CheckAndLogRequiredLengthWLog(context->priv->log, s, 5))
 		return ERROR_INVALID_DATA;
 
-	Stream_Read_UINT32(s, fileId);     /* FileId (4 bytes) */
-	Stream_Read_UINT8(s, information); /* Information (1 byte) */
+	const uint32_t fileId = Stream_Get_UINT32(s);    /* FileId (4 bytes) */
+	const uint8_t information = Stream_Get_UINT8(s); /* Information (1 byte) */
+
+	WLog_Print(context->priv->log, WLOG_DEBUG, "fileId [0x%08" PRIx32 "], information %s", fileId,
+	           fileInformation2str(information));
 	/* Setup the IRP. */
 	irp->CompletionId = context->priv->NextCompletionId++;
 	irp->Callback = rdpdr_server_drive_delete_file_callback2;
@@ -3412,8 +3589,6 @@ static UINT rdpdr_server_drive_rename_file_callback1(RdpdrServerContext* context
                                                      RDPDR_IRP* irp, UINT32 deviceId,
                                                      UINT32 completionId, UINT32 ioStatus)
 {
-	UINT32 fileId = 0;
-	UINT8 information = 0;
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
 	WINPR_ASSERT(irp);
@@ -3434,8 +3609,11 @@ static UINT rdpdr_server_drive_rename_file_callback1(RdpdrServerContext* context
 	if (!Stream_CheckAndLogRequiredLengthWLog(context->priv->log, s, 5))
 		return ERROR_INVALID_DATA;
 
-	Stream_Read_UINT32(s, fileId);     /* FileId (4 bytes) */
-	Stream_Read_UINT8(s, information); /* Information (1 byte) */
+	const uint32_t fileId = Stream_Get_UINT32(s);    /* FileId (4 bytes) */
+	const uint8_t information = Stream_Get_UINT8(s); /* Information (1 byte) */
+	WLog_Print(context->priv->log, WLOG_DEBUG, "fileId [0x%08" PRIx32 "], information %s", fileId,
+	           fileInformation2str(information));
+
 	/* Setup the IRP. */
 	irp->CompletionId = context->priv->NextCompletionId++;
 	irp->Callback = rdpdr_server_drive_rename_file_callback2;
@@ -3463,10 +3641,9 @@ static UINT rdpdr_server_drive_rename_file(RdpdrServerContext* context, void* ca
                                            UINT32 deviceId, const char* oldPath,
                                            const char* newPath)
 {
-	RDPDR_IRP* irp = NULL;
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(context->priv);
-	irp = rdpdr_server_irp_new();
+	RDPDR_IRP* irp = rdpdr_server_irp_new();
 
 	if (!irp)
 	{
@@ -3530,19 +3707,27 @@ static RdpdrServerPrivate* rdpdr_server_private_new(void)
 	if (!priv->devicelist)
 		goto fail;
 
-	HashTable_SetHashFunction(priv->devicelist, rdpdr_deviceid_hash);
-	wObject* obj = HashTable_ValueObject(priv->devicelist);
-	WINPR_ASSERT(obj);
-	obj->fnObjectFree = rdpdr_device_free_h;
-	obj->fnObjectNew = rdpdr_device_clone;
+	if (!HashTable_SetHashFunction(priv->devicelist, rdpdr_deviceid_hash))
+		goto fail;
 
-	obj = HashTable_KeyObject(priv->devicelist);
-	obj->fnObjectEquals = rdpdr_device_equal;
+	{
+		wObject* obj = HashTable_ValueObject(priv->devicelist);
+		WINPR_ASSERT(obj);
+		obj->fnObjectFree = rdpdr_device_free_h;
+		obj->fnObjectNew = rdpdr_device_clone;
+	}
+
+	{
+		wObject* obj = HashTable_KeyObject(priv->devicelist);
+		obj->fnObjectEquals = rdpdr_device_equal;
+		obj->fnObjectFree = rdpdr_device_key_free;
+		obj->fnObjectNew = rdpdr_device_key_clone;
+	}
 
 	return priv;
 fail:
 	rdpdr_server_private_free(priv);
-	return NULL;
+	return nullptr;
 }
 
 RdpdrServerContext* rdpdr_server_context_new(HANDLE vcm)
@@ -3577,7 +3762,7 @@ fail:
 	WINPR_PRAGMA_DIAG_IGNORED_MISMATCHED_DEALLOC
 	rdpdr_server_context_free(context);
 	WINPR_PRAGMA_DIAG_POP
-	return NULL;
+	return nullptr;
 }
 
 void rdpdr_server_context_free(RdpdrServerContext* context)

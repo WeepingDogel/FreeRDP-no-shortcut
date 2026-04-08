@@ -52,6 +52,8 @@
 #define TAG PROXY_TAG("client")
 
 static void channel_data_free(void* obj);
+
+WINPR_ATTR_NODISCARD
 static BOOL proxy_server_reactivate(rdpContext* ps, const rdpContext* pc)
 {
 	WINPR_ASSERT(ps);
@@ -65,16 +67,13 @@ static BOOL proxy_server_reactivate(rdpContext* ps, const rdpContext* pc)
 	 * which causes the reactivation.
 	 */
 	WINPR_ASSERT(ps->update);
-	if (!ps->update->DesktopResize(ps))
-		return FALSE;
-
-	return TRUE;
+	return (ps->update->DesktopResize(ps));
 }
 
 static void pf_client_on_error_info(void* ctx, const ErrorInfoEventArgs* e)
 {
 	pClientContext* pc = (pClientContext*)ctx;
-	pServerContext* ps = NULL;
+	pServerContext* ps = nullptr;
 
 	WINPR_ASSERT(pc);
 	WINPR_ASSERT(pc->pdata);
@@ -90,14 +89,18 @@ static void pf_client_on_error_info(void* ctx, const ErrorInfoEventArgs* e)
 
 	/* forward error back to client */
 	freerdp_set_error_info(ps->context.rdp, e->code);
-	freerdp_send_error_info(ps->context.rdp);
+	if (!freerdp_send_error_info(ps->context.rdp))
+	{
+		PROXY_LOG_WARN(TAG, pc, "[fail] reply ErrorInfo PDU. code=0x%08" PRIu32 ", message: %s",
+		               e->code, freerdp_get_error_info_string(e->code));
+	}
 }
 
-static void pf_client_on_activated(void* ctx, const ActivatedEventArgs* e)
+static void pf_client_on_activated(void* ctx, WINPR_ATTR_UNUSED const ActivatedEventArgs* e)
 {
 	pClientContext* pc = (pClientContext*)ctx;
-	pServerContext* ps = NULL;
-	freerdp_peer* peer = NULL;
+	pServerContext* ps = nullptr;
+	freerdp_peer* peer = nullptr;
 
 	WINPR_ASSERT(pc);
 	WINPR_ASSERT(pc->pdata);
@@ -108,27 +111,15 @@ static void pf_client_on_activated(void* ctx, const ActivatedEventArgs* e)
 	peer = ps->context.peer;
 	WINPR_ASSERT(peer);
 	WINPR_ASSERT(peer->context);
-
-	PROXY_LOG_INFO(TAG, pc, "client activated, registering server input callbacks");
-
-	/* Register server input/update callbacks only after proxy client is fully activated */
-	pf_server_register_input_callbacks(peer->context->input);
-	pf_server_register_update_callbacks(peer->context->update);
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_client_load_rdpsnd(pClientContext* pc)
 {
 	rdpContext* context = (rdpContext*)pc;
-	pServerContext* ps = NULL;
-	const proxyConfig* config = NULL;
 
 	WINPR_ASSERT(pc);
 	WINPR_ASSERT(pc->pdata);
-	ps = pc->pdata->ps;
-	WINPR_ASSERT(ps);
-	config = pc->pdata->config;
-	WINPR_ASSERT(config);
-
 	/*
 	 * if AudioOutput is enabled in proxy and client connected with rdpsnd, use proxy as rdpsnd
 	 * backend. Otherwise, use sys:fake.
@@ -144,12 +135,13 @@ static BOOL pf_client_load_rdpsnd(pClientContext* pc)
 	return TRUE;
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_client_use_peer_load_balance_info(pClientContext* pc)
 {
-	pServerContext* ps = NULL;
-	rdpSettings* settings = NULL;
+	pServerContext* ps = nullptr;
+	rdpSettings* settings = nullptr;
 	DWORD lb_info_len = 0;
-	const char* lb_info = NULL;
+	const char* lb_info = nullptr;
 
 	WINPR_ASSERT(pc);
 	WINPR_ASSERT(pc->pdata);
@@ -166,6 +158,7 @@ static BOOL pf_client_use_peer_load_balance_info(pClientContext* pc)
 	                                        lb_info_len);
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL str_is_empty(const char* str)
 {
 	if (!str)
@@ -175,6 +168,7 @@ static BOOL str_is_empty(const char* str)
 	return FALSE;
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_client_use_proxy_smartcard_auth(const rdpSettings* settings)
 {
 	BOOL enable = freerdp_settings_get_bool(settings, FreeRDP_SmartcardLogon);
@@ -193,42 +187,13 @@ static BOOL pf_client_use_proxy_smartcard_auth(const rdpSettings* settings)
 	return TRUE;
 }
 
-static BOOL freerdp_client_load_static_channel_addin(rdpChannels* channels, rdpSettings* settings,
-                                                     const char* name, void* data)
-{
-	PVIRTUALCHANNELENTRY entry = NULL;
-	PVIRTUALCHANNELENTRY lentry = freerdp_load_channel_addin_entry(
-	    name, NULL, NULL, FREERDP_ADDIN_CHANNEL_STATIC | FREERDP_ADDIN_CHANNEL_ENTRYEX);
-	PVIRTUALCHANNELENTRYEX entryEx = WINPR_FUNC_PTR_CAST(lentry, PVIRTUALCHANNELENTRYEX);
-	if (!entryEx)
-		entry = freerdp_load_channel_addin_entry(name, NULL, NULL, FREERDP_ADDIN_CHANNEL_STATIC);
-
-	if (entryEx)
-	{
-		if (freerdp_channels_client_load_ex(channels, settings, entryEx, data) == 0)
-		{
-			WLog_INFO(TAG, "loading channelEx %s", name);
-			return TRUE;
-		}
-	}
-	else if (entry)
-	{
-		if (freerdp_channels_client_load(channels, settings, entry, data) == 0)
-		{
-			WLog_INFO(TAG, "loading channel %s", name);
-			return TRUE;
-		}
-	}
-
-	return FALSE;
-}
-
+WINPR_ATTR_NODISCARD
 static BOOL pf_client_pre_connect(freerdp* instance)
 {
-	pClientContext* pc = NULL;
-	pServerContext* ps = NULL;
-	const proxyConfig* config = NULL;
-	rdpSettings* settings = NULL;
+	pClientContext* pc = nullptr;
+	pServerContext* ps = nullptr;
+	const proxyConfig* config = nullptr;
+	rdpSettings* settings = nullptr;
 
 	WINPR_ASSERT(instance);
 	pc = (pClientContext*)instance->context;
@@ -318,8 +283,10 @@ static BOOL pf_client_pre_connect(freerdp* instance)
 	if (!freerdp_settings_set_bool(settings, FreeRDP_AutoReconnectionEnabled, TRUE))
 		return FALSE;
 
-	PubSub_SubscribeErrorInfo(instance->context->pubSub, pf_client_on_error_info);
-	PubSub_SubscribeActivated(instance->context->pubSub, pf_client_on_activated);
+	if (PubSub_SubscribeErrorInfo(instance->context->pubSub, pf_client_on_error_info) < 0)
+		return FALSE;
+	if (PubSub_SubscribeActivated(instance->context->pubSub, pf_client_on_activated) < 0)
+		return FALSE;
 	if (!pf_client_use_peer_load_balance_info(pc))
 		return FALSE;
 
@@ -334,7 +301,8 @@ typedef struct
 	UINT32 backId;
 } UpdateBackIdArgs;
 
-static BOOL updateBackIdFn(const void* key, void* value, void* arg)
+WINPR_ATTR_NODISCARD
+static BOOL updateBackIdFn(WINPR_ATTR_UNUSED const void* key, void* value, void* arg)
 {
 	pServerStaticChannelContext* current = (pServerStaticChannelContext*)value;
 	UpdateBackIdArgs* updateArgs = (UpdateBackIdArgs*)arg;
@@ -350,6 +318,7 @@ static BOOL updateBackIdFn(const void* key, void* value, void* arg)
 	return FALSE;
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_client_update_back_id(pServerContext* ps, const char* name, UINT32 backId)
 {
 	UpdateBackIdArgs res = { ps, name, backId };
@@ -357,12 +326,13 @@ static BOOL pf_client_update_back_id(pServerContext* ps, const char* name, UINT3
 	return HashTable_Foreach(ps->channelsByFrontId, updateBackIdFn, &res) == FALSE;
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_client_load_channels(freerdp* instance)
 {
-	pClientContext* pc = NULL;
-	pServerContext* ps = NULL;
-	const proxyConfig* config = NULL;
-	rdpSettings* settings = NULL;
+	pClientContext* pc = nullptr;
+	pServerContext* ps = nullptr;
+	const proxyConfig* config = nullptr;
+	rdpSettings* settings = nullptr;
 
 	WINPR_ASSERT(instance);
 	pc = (pClientContext*)instance->context;
@@ -420,7 +390,7 @@ static BOOL pf_client_load_channels(freerdp* instance)
 			for (; x < size;)
 			{
 				CHANNEL_DEF* cur = &channels[x];
-				proxyChannelDataEventInfo dev = { 0 };
+				proxyChannelDataEventInfo dev = WINPR_C_ARRAY_INIT;
 
 				dev.channel_name = cur->name;
 				dev.flags = cur->options;
@@ -452,14 +422,15 @@ static BOOL pf_client_load_channels(freerdp* instance)
 	return pf_modules_run_hook(pc->pdata->module, HOOK_TYPE_CLIENT_LOAD_CHANNELS, pc->pdata, pc);
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_client_receive_channel_data_hook(freerdp* instance, UINT16 channelId,
                                                 const BYTE* xdata, size_t xsize, UINT32 flags,
                                                 size_t totalSize)
 {
-	pClientContext* pc = NULL;
-	pServerContext* ps = NULL;
-	proxyData* pdata = NULL;
-	pServerStaticChannelContext* channel = NULL;
+	pClientContext* pc = nullptr;
+	pServerContext* ps = nullptr;
+	proxyData* pdata = nullptr;
+	pServerStaticChannelContext* channel = nullptr;
 	UINT64 channelId64 = channelId;
 
 	WINPR_ASSERT(instance);
@@ -500,10 +471,11 @@ static BOOL pf_client_receive_channel_data_hook(freerdp* instance, UINT16 channe
 	}
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_client_on_server_heartbeat(freerdp* instance, BYTE period, BYTE count1, BYTE count2)
 {
-	pClientContext* pc = NULL;
-	pServerContext* ps = NULL;
+	pClientContext* pc = nullptr;
+	pServerContext* ps = nullptr;
 
 	WINPR_ASSERT(instance);
 	pc = (pClientContext*)instance->context;
@@ -515,6 +487,7 @@ static BOOL pf_client_on_server_heartbeat(freerdp* instance, BYTE period, BYTE c
 	return freerdp_heartbeat_send_heartbeat_pdu(ps->context.peer, period, count1, count2);
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_client_send_channel_data(pClientContext* pc, const proxyChannelDataEventInfo* ev)
 {
 	WINPR_ASSERT(pc);
@@ -523,6 +496,7 @@ static BOOL pf_client_send_channel_data(pClientContext* pc, const proxyChannelDa
 	return Queue_Enqueue(pc->cached_server_channel_data, ev);
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL sendQueuedChannelData(pClientContext* pc)
 {
 	BOOL rc = TRUE;
@@ -531,7 +505,7 @@ static BOOL sendQueuedChannelData(pClientContext* pc)
 
 	if (pc->connected)
 	{
-		proxyChannelDataEventInfo* ev = NULL;
+		proxyChannelDataEventInfo* ev = nullptr;
 
 		Queue_Lock(pc->cached_server_channel_data);
 		while (rc && (ev = Queue_Dequeue(pc->cached_server_channel_data)))
@@ -568,29 +542,19 @@ static BOOL sendQueuedChannelData(pClientContext* pc)
  * If required, register pointer callbacks to change the local mouse cursor
  * when hovering over the RDP window
  */
+WINPR_ATTR_NODISCARD
 static BOOL pf_client_post_connect(freerdp* instance)
 {
-	rdpContext* context = NULL;
-	rdpSettings* settings = NULL;
-	rdpUpdate* update = NULL;
-	rdpContext* ps = NULL;
-	pClientContext* pc = NULL;
-	const proxyConfig* config = NULL;
-
 	WINPR_ASSERT(instance);
-	context = instance->context;
+	rdpContext* context = instance->context;
 	WINPR_ASSERT(context);
-	settings = context->settings;
-	WINPR_ASSERT(settings);
-	update = context->update;
+	rdpUpdate* update = context->update;
 	WINPR_ASSERT(update);
-	pc = (pClientContext*)context;
+	pClientContext* pc = (pClientContext*)context;
 	WINPR_ASSERT(pc);
 	WINPR_ASSERT(pc->pdata);
-	ps = (rdpContext*)pc->pdata->ps;
+	rdpContext* ps = (rdpContext*)pc->pdata->ps;
 	WINPR_ASSERT(ps);
-	config = pc->pdata->config;
-	WINPR_ASSERT(config);
 
 	if (!pf_modules_run_hook(pc->pdata->module, HOOK_TYPE_CLIENT_POST_CONNECT, pc->pdata, pc))
 		return FALSE;
@@ -598,7 +562,7 @@ static BOOL pf_client_post_connect(freerdp* instance)
 	if (!gdi_init(instance, PIXEL_FORMAT_BGRA32))
 		return FALSE;
 
-	WINPR_ASSERT(freerdp_settings_get_bool(settings, FreeRDP_SoftwareGdi));
+	WINPR_ASSERT(freerdp_settings_get_bool(context->settings, FreeRDP_SoftwareGdi));
 
 	pf_client_register_update_callbacks(update);
 
@@ -611,7 +575,8 @@ static BOOL pf_client_post_connect(freerdp* instance)
 	pc->connected = TRUE;
 
 	/* Send cached channel data */
-	sendQueuedChannelData(pc);
+	if (!sendQueuedChannelData(pc))
+		return FALSE;
 
 	/*
 	 * after the connection fully established and settings were negotiated with target server,
@@ -626,8 +591,8 @@ static BOOL pf_client_post_connect(freerdp* instance)
  */
 static void pf_client_post_disconnect(freerdp* instance)
 {
-	pClientContext* pc = NULL;
-	proxyData* pdata = NULL;
+	pClientContext* pc = nullptr;
+	proxyData* pdata = nullptr;
 
 	if (!instance)
 		return;
@@ -647,7 +612,7 @@ static void pf_client_post_disconnect(freerdp* instance)
 	pf_channel_rdpdr_client_free(pc);
 
 	pc->connected = FALSE;
-	pf_modules_run_hook(pc->pdata->module, HOOK_TYPE_CLIENT_POST_DISCONNECT, pc->pdata, pc);
+	(void)pf_modules_run_hook(pc->pdata->module, HOOK_TYPE_CLIENT_POST_DISCONNECT, pc->pdata, pc);
 
 	PubSub_UnsubscribeErrorInfo(instance->context->pubSub, pf_client_on_error_info);
 	gdi_free(instance);
@@ -657,21 +622,17 @@ static void pf_client_post_disconnect(freerdp* instance)
 		proxy_data_abort_connect(pdata);
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_client_redirect(freerdp* instance)
 {
-	pClientContext* pc = NULL;
-	proxyData* pdata = NULL;
-
 	if (!instance)
 		return FALSE;
 
 	if (!instance->context)
 		return FALSE;
 
-	pc = (pClientContext*)instance->context;
+	pClientContext* pc = (pClientContext*)instance->context;
 	WINPR_ASSERT(pc);
-	pdata = pc->pdata;
-	WINPR_ASSERT(pdata);
 
 #if defined(WITH_PROXY_EMULATE_SMARTCARD)
 	pf_channel_smartcard_client_reset(pc);
@@ -687,10 +648,11 @@ static BOOL pf_client_redirect(freerdp* instance)
  * returns TRUE if in case of connection failure, the client should try again without NLA.
  * Otherwise, returns FALSE.
  */
+WINPR_ATTR_NODISCARD
 static BOOL pf_client_should_retry_without_nla(pClientContext* pc)
 {
-	rdpSettings* settings = NULL;
-	const proxyConfig* config = NULL;
+	rdpSettings* settings = nullptr;
+	const proxyConfig* config = nullptr;
 
 	WINPR_ASSERT(pc);
 	WINPR_ASSERT(pc->pdata);
@@ -706,6 +668,7 @@ static BOOL pf_client_should_retry_without_nla(pClientContext* pc)
 	return config->ClientTlsSecurity || config->ClientRdpSecurity;
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_client_set_security_settings(pClientContext* pc)
 {
 	WINPR_ASSERT(pc);
@@ -729,19 +692,20 @@ static BOOL pf_client_set_security_settings(pClientContext* pc)
 			return FALSE;
 
 		/* Reset username/domain, we will get that info later from the sc cert */
-		if (!freerdp_settings_set_string(settings, FreeRDP_Username, NULL))
+		if (!freerdp_settings_set_string(settings, FreeRDP_Username, nullptr))
 			return FALSE;
-		if (!freerdp_settings_set_string(settings, FreeRDP_Domain, NULL))
+		if (!freerdp_settings_set_string(settings, FreeRDP_Domain, nullptr))
 			return FALSE;
 	}
 
 	return TRUE;
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_client_connect_without_nla(pClientContext* pc)
 {
-	freerdp* instance = NULL;
-	rdpSettings* settings = NULL;
+	freerdp* instance = nullptr;
+	rdpSettings* settings = nullptr;
 
 	WINPR_ASSERT(pc);
 	instance = pc->context.instance;
@@ -766,10 +730,11 @@ static BOOL pf_client_connect_without_nla(pClientContext* pc)
 	return freerdp_connect(instance);
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_client_connect(freerdp* instance)
 {
-	pClientContext* pc = NULL;
-	rdpSettings* settings = NULL;
+	pClientContext* pc = nullptr;
+	rdpSettings* settings = nullptr;
 	BOOL rc = FALSE;
 	BOOL retry = FALSE;
 
@@ -779,16 +744,15 @@ static BOOL pf_client_connect(freerdp* instance)
 	settings = instance->context->settings;
 	WINPR_ASSERT(settings);
 
-	PROXY_LOG_INFO(TAG, pc, "connecting using client info: Username: %s, Domain: %s",
-	               freerdp_settings_get_string(settings, FreeRDP_Username),
-	               freerdp_settings_get_string(settings, FreeRDP_Domain));
-
 	if (!pf_client_set_security_settings(pc))
 		return FALSE;
 
 	if (pf_client_should_retry_without_nla(pc))
 		retry = pc->allow_next_conn_failure = TRUE;
 
+	PROXY_LOG_INFO(TAG, pc, "connecting using client info: Username: %s, Domain: %s",
+	               freerdp_settings_get_string(settings, FreeRDP_Username),
+	               freerdp_settings_get_string(settings, FreeRDP_Domain));
 	PROXY_LOG_INFO(TAG, pc, "connecting using security settings: rdp=%d, tls=%d, nla=%d",
 	               freerdp_settings_get_bool(settings, FreeRDP_RdpSecurity),
 	               freerdp_settings_get_bool(settings, FreeRDP_TlsSecurity),
@@ -821,13 +785,14 @@ out:
  * Connects RDP, loops while running and handles event and dispatch, cleans up
  * after the connection ends.
  */
+WINPR_ATTR_NODISCARD
 static DWORD WINAPI pf_client_thread_proc(pClientContext* pc)
 {
-	freerdp* instance = NULL;
-	proxyData* pdata = NULL;
+	freerdp* instance = nullptr;
+	proxyData* pdata = nullptr;
 	DWORD nCount = 0;
 	DWORD status = 0;
-	HANDLE handles[MAXIMUM_WAIT_OBJECTS] = { 0 };
+	HANDLE handles[MAXIMUM_WAIT_OBJECTS] = WINPR_C_ARRAY_INIT;
 
 	WINPR_ASSERT(pc);
 
@@ -894,17 +859,19 @@ static DWORD WINAPI pf_client_thread_proc(pClientContext* pc)
 
 			break;
 		}
-		sendQueuedChannelData(pc);
+		if (!sendQueuedChannelData(pc))
+			break;
 	}
 
 	freerdp_disconnect(instance);
 
 end:
-	pf_modules_run_hook(pdata->module, HOOK_TYPE_CLIENT_UNINIT_CONNECT, pdata, pc);
+	(void)pf_modules_run_hook(pdata->module, HOOK_TYPE_CLIENT_UNINIT_CONNECT, pdata, pc);
 
 	return 0;
 }
 
+WINPR_ATTR_NODISCARD
 static int pf_logon_error_info(freerdp* instance, UINT32 data, UINT32 type)
 {
 	const char* str_data = freerdp_get_logon_error_info_data(data);
@@ -925,7 +892,7 @@ static void pf_client_context_free(freerdp* instance, rdpContext* context)
 	if (!pc)
 		return;
 
-	pc->sendChannelData = NULL;
+	pc->sendChannelData = nullptr;
 	Queue_Free(pc->cached_server_channel_data);
 	Stream_Free(pc->remote_pem, TRUE);
 	free(pc->remote_hostname);
@@ -933,10 +900,11 @@ static void pf_client_context_free(freerdp* instance, rdpContext* context)
 	HashTable_Free(pc->interceptContextMap);
 }
 
+WINPR_ATTR_NODISCARD
 static int pf_client_verify_X509_certificate(freerdp* instance, const BYTE* data, size_t length,
                                              const char* hostname, UINT16 port, DWORD flags)
 {
-	pClientContext* pc = NULL;
+	pClientContext* pc = nullptr;
 
 	WINPR_ASSERT(instance);
 	WINPR_ASSERT(data);
@@ -948,10 +916,10 @@ static int pf_client_verify_X509_certificate(freerdp* instance, const BYTE* data
 
 	if (!Stream_EnsureCapacity(pc->remote_pem, length))
 		return 0;
-	Stream_SetPosition(pc->remote_pem, 0);
+	Stream_ResetPosition(pc->remote_pem);
 
 	free(pc->remote_hostname);
-	pc->remote_hostname = NULL;
+	pc->remote_hostname = nullptr;
 
 	if (length > 0)
 		Stream_Write(pc->remote_pem, data, length);
@@ -965,6 +933,59 @@ static int pf_client_verify_X509_certificate(freerdp* instance, const BYTE* data
 	if (!pf_modules_run_hook(pc->pdata->module, HOOK_TYPE_CLIENT_VERIFY_X509, pc->pdata, pc))
 		return 0;
 	return 1;
+}
+
+WINPR_ATTR_NODISCARD
+static BOOL pf_client_choose_smartcard(WINPR_ATTR_UNUSED freerdp* instance,
+                                       WINPR_ATTR_UNUSED SmartcardCertInfo** cert_list,
+                                       WINPR_ATTR_UNUSED DWORD count, DWORD* choice,
+                                       WINPR_ATTR_UNUSED BOOL gateway)
+{
+	if (count < 1)
+		return FALSE;
+	*choice = 0;
+	return TRUE;
+}
+
+WINPR_ATTR_NODISCARD
+static BOOL pf_client_authenticate_ex(WINPR_ATTR_UNUSED freerdp* instance,
+                                      WINPR_ATTR_UNUSED char** username,
+                                      WINPR_ATTR_UNUSED char** password,
+                                      WINPR_ATTR_UNUSED char** domain, rdp_auth_reason reason)
+{
+	WINPR_ASSERT(instance);
+	WINPR_ASSERT(username);
+	WINPR_ASSERT(password);
+	WINPR_ASSERT(domain);
+
+	/* Here just return success, if the remote does require some non empty credentials
+	 * then it will fail, otherwise a login prompt will be shown. */
+	switch (reason)
+	{
+		case AUTH_RDSTLS:
+		case AUTH_NLA:
+		case AUTH_TLS:
+		case AUTH_RDP:
+		case AUTH_SMARTCARD_PIN: /* in this case password is pin code */
+		case GW_AUTH_HTTP:
+		case GW_AUTH_RDG:
+		case GW_AUTH_RPC:
+			return TRUE;
+		default:
+			return FALSE;
+	}
+}
+
+WINPR_ATTR_NODISCARD
+static BOOL pf_client_present_gateway_message(WINPR_ATTR_UNUSED freerdp* instance,
+                                              WINPR_ATTR_UNUSED UINT32 type,
+                                              WINPR_ATTR_UNUSED BOOL isDisplayMandatory,
+                                              WINPR_ATTR_UNUSED BOOL isConsentMandatory,
+                                              WINPR_ATTR_UNUSED size_t length,
+                                              WINPR_ATTR_UNUSED const WCHAR* message)
+{
+	WLog_WARN(TAG, "TODO: Implement gateway message forwarding");
+	return TRUE;
 }
 
 void channel_data_free(void* obj)
@@ -986,6 +1007,8 @@ void channel_data_free(void* obj)
 	}
 }
 
+WINPR_ATTR_MALLOC(channel_data_free, 1)
+WINPR_ATTR_NODISCARD
 static void* channel_data_copy(const void* obj)
 {
 	union
@@ -994,7 +1017,7 @@ static void* channel_data_copy(const void* obj)
 		void* pv;
 	} cnv;
 	const proxyChannelDataEventInfo* src = obj;
-	proxyChannelDataEventInfo* dst = NULL;
+	proxyChannelDataEventInfo* dst = nullptr;
 
 	WINPR_ASSERT(src);
 
@@ -1019,12 +1042,13 @@ static void* channel_data_copy(const void* obj)
 
 fail:
 	channel_data_free(dst);
-	return NULL;
+	return nullptr;
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_client_client_new(freerdp* instance, rdpContext* context)
 {
-	wObject* obj = NULL;
+	wObject* obj = nullptr;
 	pClientContext* pc = (pClientContext*)context;
 
 	if (!instance || !context)
@@ -1036,9 +1060,16 @@ static BOOL pf_client_client_new(freerdp* instance, rdpContext* context)
 	instance->PostDisconnect = pf_client_post_disconnect;
 	instance->Redirect = pf_client_redirect;
 	instance->LogonErrorInfo = pf_logon_error_info;
+	instance->GetAccessToken = nullptr;
+	instance->RetryDialog = nullptr;
+	instance->VerifyCertificateEx = nullptr;
+	instance->VerifyChangedCertificateEx = nullptr;
 	instance->VerifyX509Certificate = pf_client_verify_X509_certificate;
+	instance->AuthenticateEx = pf_client_authenticate_ex;
+	instance->ChooseSmartcard = pf_client_choose_smartcard;
+	instance->PresentGatewayMessage = pf_client_present_gateway_message;
 
-	pc->remote_pem = Stream_New(NULL, 4096);
+	pc->remote_pem = Stream_New(nullptr, 4096);
 	if (!pc->remote_pem)
 		return FALSE;
 
@@ -1065,10 +1096,11 @@ static BOOL pf_client_client_new(freerdp* instance, rdpContext* context)
 	return TRUE;
 }
 
+WINPR_ATTR_NODISCARD
 static int pf_client_client_stop(rdpContext* context)
 {
 	pClientContext* pc = (pClientContext*)context;
-	proxyData* pdata = NULL;
+	proxyData* pdata = nullptr;
 
 	WINPR_ASSERT(pc);
 	pdata = pc->pdata;

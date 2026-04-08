@@ -42,6 +42,8 @@ extern "C"
 	WINPR_API char** winpr_backtrace_symbols(void* buffer, size_t* used);
 
 	WINPR_API void winpr_backtrace_symbols_fd(void* buffer, int fd);
+
+	WINPR_ATTR_NODISCARD
 	WINPR_API char* winpr_strerror(INT32 dw, char* dmsg, size_t size);
 
 #ifdef __cplusplus

@@ -76,6 +76,7 @@ static const size_t bool_list_indices[] = {
 	FreeRDP_GatewayUseSameCredentials,
 	FreeRDP_GfxAVC444,
 	FreeRDP_GfxAVC444v2,
+	FreeRDP_GfxCodecAV1,
 	FreeRDP_GfxH264,
 	FreeRDP_GfxPlanar,
 	FreeRDP_GfxProgressive,
@@ -148,6 +149,7 @@ static const size_t bool_list_indices[] = {
 	FreeRDP_RemoteFxImageCodec,
 	FreeRDP_RemoteFxOnly,
 	FreeRDP_RestrictedAdminModeRequired,
+	FreeRDP_RestrictedAdminModeSupported,
 	FreeRDP_SaltedChecksum,
 	FreeRDP_SendPreconnectionPdu,
 	FreeRDP_ServerLicenseRequired,
@@ -265,6 +267,7 @@ static const size_t uint32_list_indices[] = {
 	FreeRDP_GatewayPort,
 	FreeRDP_GatewayUsageMethod,
 	FreeRDP_GfxCapsFilter,
+	FreeRDP_GfxCodecAV1Profile,
 	FreeRDP_GlyphSupportLevel,
 	FreeRDP_JpegCodecId,
 	FreeRDP_JpegQuality,
@@ -281,8 +284,6 @@ static const size_t uint32_list_indices[] = {
 	FreeRDP_MonitorCount,
 	FreeRDP_MonitorDefArraySize,
 	FreeRDP_MonitorFlags,
-	FreeRDP_MonitorLocalShiftX,
-	FreeRDP_MonitorLocalShiftY,
 	FreeRDP_MultifragMaxRequestSize,
 	FreeRDP_MultitransportFlags,
 	FreeRDP_NSCodecColorLossLevel,
@@ -348,12 +349,15 @@ static const size_t uint32_list_indices[] = {
 
 #define have_int32_list_indices
 static const size_t int32_list_indices[] = {
+	FreeRDP_MonitorLocalShiftX,
+	FreeRDP_MonitorLocalShiftY,
 	FreeRDP_XPan,
 	FreeRDP_YPan,
 };
 
 #define have_uint64_list_indices
 static const size_t uint64_list_indices[] = {
+	FreeRDP_MonitorOverrideFlags,
 	FreeRDP_ParentWindowId,
 };
 
@@ -389,17 +393,23 @@ static const size_t string_list_indices[] = {
 	FreeRDP_GatewayAcceptedCert,
 	FreeRDP_GatewayAccessToken,
 	FreeRDP_GatewayAvdAadtenantid,
+	FreeRDP_GatewayAvdAccessAadFormat,
+	FreeRDP_GatewayAvdAccessTokenFormat,
 	FreeRDP_GatewayAvdActivityhint,
 	FreeRDP_GatewayAvdArmpath,
 	FreeRDP_GatewayAvdClientID,
 	FreeRDP_GatewayAvdDiagnosticserviceurl,
 	FreeRDP_GatewayAvdGeo,
 	FreeRDP_GatewayAvdHubdiscoverygeourl,
+	FreeRDP_GatewayAvdScope,
 	FreeRDP_GatewayAvdWvdEndpointPool,
 	FreeRDP_GatewayAzureActiveDirectory,
 	FreeRDP_GatewayDomain,
 	FreeRDP_GatewayHostname,
 	FreeRDP_GatewayHttpExtAuthBearer,
+	FreeRDP_GatewayHttpMsUserAgent,
+	FreeRDP_GatewayHttpReferer,
+	FreeRDP_GatewayHttpUserAgent,
 	FreeRDP_GatewayPassword,
 	FreeRDP_GatewayUrl,
 	FreeRDP_GatewayUsername,

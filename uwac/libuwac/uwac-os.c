@@ -59,7 +59,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/epoll.h>
+#include <sys/stat.h>
 
+#include <winpr/wtypes.h>
 #include <uwac/config.h>
 
 #include "uwac-os.h"
@@ -119,9 +121,9 @@ int uwac_os_dupfd_cloexec(int fd, long minfd)
 static ssize_t recvmsg_cloexec_fallback(int sockfd, struct msghdr* msg, int flags)
 {
 	ssize_t len = 0;
-	struct cmsghdr* cmsg = NULL;
-	unsigned char* data = NULL;
-	int* end = NULL;
+	struct cmsghdr* cmsg = nullptr;
+	unsigned char* data = nullptr;
+	int* end = nullptr;
 	len = recvmsg(sockfd, msg, flags);
 
 	if (len == -1)
@@ -132,7 +134,7 @@ static ssize_t recvmsg_cloexec_fallback(int sockfd, struct msghdr* msg, int flag
 
 	cmsg = CMSG_FIRSTHDR(msg);
 
-	for (; cmsg != NULL; cmsg = CMSG_NXTHDR(msg, cmsg))
+	for (; cmsg != nullptr; cmsg = CMSG_NXTHDR(msg, cmsg))
 	{
 		if (cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS)
 			continue;
@@ -178,6 +180,14 @@ int uwac_os_epoll_create_cloexec(void)
 	return set_cloexec_or_close(fd);
 }
 
+static int secure_mkstemp(char* tmpname)
+{
+	const mode_t mask = umask(S_IRWXU);
+	int fd = mkstemp(tmpname);
+	(void)umask(mask);
+	return fd;
+}
+
 static int create_tmpfile_cloexec(char* tmpname)
 {
 	int fd = 0;
@@ -190,7 +200,7 @@ static int create_tmpfile_cloexec(char* tmpname)
 		unlink(tmpname);
 
 #else
-	fd = mkstemp(tmpname);
+	fd = secure_mkstemp(tmpname);
 
 	if (fd >= 0)
 	{
@@ -227,11 +237,11 @@ int uwac_create_anonymous_file(off_t size)
 {
 	static const char template[] = "/weston-shared-XXXXXX";
 	size_t length = 0;
-	char* name = NULL;
-	const char* path = NULL;
+	char* name = nullptr;
 	int fd = 0;
 	int ret = 0;
-	path = getenv("XDG_RUNTIME_DIR");
+	// NOLINTNEXTLINE(concurrency-mt-unsafe)
+	const char* path = getenv("XDG_RUNTIME_DIR");
 
 	if (!path)
 	{

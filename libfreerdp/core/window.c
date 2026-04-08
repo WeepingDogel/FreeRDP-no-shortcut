@@ -36,7 +36,7 @@ static void update_free_window_icon_info(ICON_INFO* iconInfo);
 BOOL rail_read_unicode_string(wStream* s, RAIL_UNICODE_STRING* unicode_string)
 {
 	UINT16 new_len = 0;
-	BYTE* new_str = NULL;
+	BYTE* new_str = nullptr;
 
 	if (!Stream_CheckAndLogRequiredLength(TAG, s, 2))
 		return FALSE;
@@ -49,7 +49,7 @@ BOOL rail_read_unicode_string(wStream* s, RAIL_UNICODE_STRING* unicode_string)
 	if (!new_len)
 	{
 		free(unicode_string->string);
-		unicode_string->string = NULL;
+		unicode_string->string = nullptr;
 		unicode_string->length = 0;
 		return TRUE;
 	}
@@ -59,7 +59,7 @@ BOOL rail_read_unicode_string(wStream* s, RAIL_UNICODE_STRING* unicode_string)
 	if (!new_str)
 	{
 		free(unicode_string->string);
-		unicode_string->string = NULL;
+		unicode_string->string = nullptr;
 		return FALSE;
 	}
 
@@ -71,10 +71,10 @@ BOOL rail_read_unicode_string(wStream* s, RAIL_UNICODE_STRING* unicode_string)
 
 BOOL utf8_string_to_rail_string(const char* string, RAIL_UNICODE_STRING* unicode_string)
 {
-	WCHAR* buffer = NULL;
+	WCHAR* buffer = nullptr;
 	size_t len = 0;
 	free(unicode_string->string);
-	unicode_string->string = NULL;
+	unicode_string->string = nullptr;
 	unicode_string->length = 0;
 
 	if (!string || strlen(string) < 1)
@@ -105,7 +105,7 @@ static char* rail_string_to_utf8_string(const RAIL_UNICODE_STRING* unicode_strin
 /* See [MS-RDPERP] 2.2.1.2.3 Icon Info (TS_ICON_INFO) */
 static BOOL update_read_icon_info(wStream* s, ICON_INFO* iconInfo)
 {
-	BYTE* newBitMask = NULL;
+	BYTE* newBitMask = nullptr;
 
 	if (!Stream_CheckAndLogRequiredLength(TAG, s, 8))
 		return FALSE;
@@ -154,7 +154,7 @@ static BOOL update_read_icon_info(wStream* s, ICON_INFO* iconInfo)
 		if (!newBitMask)
 		{
 			free(iconInfo->bitsMask);
-			iconInfo->bitsMask = NULL;
+			iconInfo->bitsMask = nullptr;
 			return FALSE;
 		}
 
@@ -166,20 +166,20 @@ static BOOL update_read_icon_info(wStream* s, ICON_INFO* iconInfo)
 	else
 	{
 		free(iconInfo->bitsMask);
-		iconInfo->bitsMask = NULL;
+		iconInfo->bitsMask = nullptr;
 		iconInfo->cbBitsMask = 0;
 	}
 
 	/* colorTable */
 	if (iconInfo->cbColorTable > 0)
 	{
-		BYTE* new_tab = NULL;
+		BYTE* new_tab = nullptr;
 		new_tab = (BYTE*)realloc(iconInfo->colorTable, iconInfo->cbColorTable);
 
 		if (!new_tab)
 		{
 			free(iconInfo->colorTable);
-			iconInfo->colorTable = NULL;
+			iconInfo->colorTable = nullptr;
 			return FALSE;
 		}
 
@@ -188,7 +188,7 @@ static BOOL update_read_icon_info(wStream* s, ICON_INFO* iconInfo)
 	else
 	{
 		free(iconInfo->colorTable);
-		iconInfo->colorTable = NULL;
+		iconInfo->colorTable = nullptr;
 	}
 
 	if (iconInfo->colorTable)
@@ -206,7 +206,7 @@ static BOOL update_read_icon_info(wStream* s, ICON_INFO* iconInfo)
 		if (!newBitMask)
 		{
 			free(iconInfo->bitsColor);
-			iconInfo->bitsColor = NULL;
+			iconInfo->bitsColor = nullptr;
 			return FALSE;
 		}
 
@@ -218,7 +218,7 @@ static BOOL update_read_icon_info(wStream* s, ICON_INFO* iconInfo)
 	else
 	{
 		free(iconInfo->bitsColor);
-		iconInfo->bitsColor = NULL;
+		iconInfo->bitsColor = nullptr;
 		iconInfo->cbBitsColor = 0;
 	}
 	return TRUE;
@@ -249,7 +249,7 @@ static BOOL update_read_window_state_order(wStream* s, WINDOW_ORDER_INFO* orderI
                                            WINDOW_STATE_ORDER* windowState)
 {
 	size_t size = 0;
-	RECTANGLE_16* newRect = NULL;
+	RECTANGLE_16* newRect = nullptr;
 
 	if (orderInfo->fieldFlags & WINDOW_ORDER_FIELD_OWNER)
 	{
@@ -376,7 +376,7 @@ static BOOL update_read_window_state_order(wStream* s, WINDOW_ORDER_INFO* orderI
 			if (!newRect)
 			{
 				free(windowState->windowRects);
-				windowState->windowRects = NULL;
+				windowState->windowRects = nullptr;
 				return FALSE;
 			}
 
@@ -420,7 +420,7 @@ static BOOL update_read_window_state_order(wStream* s, WINDOW_ORDER_INFO* orderI
 			if (!newRect)
 			{
 				free(windowState->visibilityRects);
-				windowState->visibilityRects = NULL;
+				windowState->visibilityRects = nullptr;
 				return FALSE;
 			}
 
@@ -508,7 +508,8 @@ static BOOL update_read_window_cached_icon_order(wStream* s, WINDOW_ORDER_INFO* 
 	    s, &window_cached_icon->cachedIcon); /* cachedIcon (CACHED_ICON_INFO) */
 }
 
-static void update_read_window_delete_order(wStream* s, WINDOW_ORDER_INFO* orderInfo)
+static void update_read_window_delete_order(WINPR_ATTR_UNUSED wStream* s,
+                                            WINPR_ATTR_UNUSED WINDOW_ORDER_INFO* orderInfo)
 {
 	/* window deletion event */
 }
@@ -517,15 +518,15 @@ static BOOL window_order_supported(const rdpSettings* settings, UINT32 fieldFlag
 {
 	const UINT32 mask = (WINDOW_ORDER_FIELD_CLIENT_AREA_SIZE | WINDOW_ORDER_FIELD_RP_CONTENT |
 	                     WINDOW_ORDER_FIELD_ROOT_PARENT);
-	BOOL dresult = 0;
 
 	if (!settings)
 		return FALSE;
 
 	/* See [MS-RDPERP] 2.2.1.1.2 Window List Capability Set */
-	dresult = settings->AllowUnanouncedOrdersFromServer;
+	const BOOL dresult =
+	    freerdp_settings_get_bool(settings, FreeRDP_AllowUnanouncedOrdersFromServer);
 
-	switch (settings->RemoteWndSupportLevel)
+	switch (freerdp_settings_get_uint32(settings, FreeRDP_RemoteWndSupportLevel))
 	{
 		case WINDOW_LEVEL_SUPPORTED_EX:
 			return TRUE;
@@ -659,7 +660,7 @@ static void dump_window_style_ex(char* buffer, size_t bufferSize, UINT32 extende
 static void dump_window_state_order(wLog* log, const char* msg, const WINDOW_ORDER_INFO* order,
                                     const WINDOW_STATE_ORDER* state)
 {
-	char buffer[3000] = { 0 };
+	char buffer[3000] = WINPR_C_ARRAY_INIT;
 	const size_t bufferSize = sizeof(buffer) - 1;
 
 	(void)_snprintf(buffer, bufferSize, "%s windowId=%" PRIu32 "", msg, order->windowId);
@@ -674,7 +675,7 @@ static void dump_window_state_order(wLog* log, const char* msg, const WINDOW_ORD
 
 	if (order->fieldFlags & WINDOW_ORDER_FIELD_SHOW)
 	{
-		const char* showStr = NULL;
+		const char* showStr = nullptr;
 		switch (state->showState)
 		{
 			case 0:
@@ -779,7 +780,7 @@ static void dump_window_state_order(wLog* log, const char* msg, const WINDOW_ORD
 		DUMP_APPEND(buffer, bufferSize, " appBarState=0x%" PRIx8 "", state->AppBarState);
 	if (order->fieldFlags & WINDOW_ORDER_FIELD_APPBAR_EDGE)
 	{
-		const char* appBarEdgeStr = NULL;
+		const char* appBarEdgeStr = nullptr;
 		switch (state->AppBarEdge)
 		{
 			case 0:
@@ -801,7 +802,7 @@ static void dump_window_state_order(wLog* log, const char* msg, const WINDOW_ORD
 		DUMP_APPEND(buffer, bufferSize, " appBarEdge=%s", appBarEdgeStr);
 	}
 
-	WLog_Print(log, WLOG_DEBUG, buffer);
+	WLog_Print(log, WLOG_DEBUG, "%s", buffer);
 }
 
 static BOOL update_recv_window_info_order(rdpUpdate* update, wStream* s,
@@ -825,7 +826,7 @@ static BOOL update_recv_window_info_order(rdpUpdate* update, wStream* s,
 
 	if (orderInfo->fieldFlags & WINDOW_ORDER_ICON)
 	{
-		WINDOW_ICON_ORDER window_icon = { 0 };
+		WINDOW_ICON_ORDER window_icon = WINPR_C_ARRAY_INIT;
 		result = update_read_window_icon_order(s, orderInfo, &window_icon);
 
 		if (result)
@@ -840,7 +841,7 @@ static BOOL update_recv_window_info_order(rdpUpdate* update, wStream* s,
 	}
 	else if (orderInfo->fieldFlags & WINDOW_ORDER_CACHED_ICON)
 	{
-		WINDOW_CACHED_ICON_ORDER window_cached_icon = { 0 };
+		WINDOW_CACHED_ICON_ORDER window_cached_icon = WINPR_C_ARRAY_INIT;
 		result = update_read_window_cached_icon_order(s, orderInfo, &window_cached_icon);
 
 		if (result)
@@ -858,7 +859,7 @@ static BOOL update_recv_window_info_order(rdpUpdate* update, wStream* s,
 	}
 	else
 	{
-		WINDOW_STATE_ORDER windowState = { 0 };
+		WINDOW_STATE_ORDER windowState = WINPR_C_ARRAY_INIT;
 		result = update_read_window_state_order(s, orderInfo, &windowState);
 
 		if (result)
@@ -939,7 +940,9 @@ static BOOL update_read_notification_icon_state_order(wStream* s, WINDOW_ORDER_I
 	return TRUE;
 }
 
-static void update_read_notification_icon_delete_order(wStream* s, WINDOW_ORDER_INFO* orderInfo)
+static void
+update_read_notification_icon_delete_order(WINPR_ATTR_UNUSED wStream* s,
+                                           WINPR_ATTR_UNUSED WINDOW_ORDER_INFO* orderInfo)
 {
 	/* notification icon deletion event */
 }
@@ -971,7 +974,7 @@ static BOOL update_recv_notification_icon_info_order(rdpUpdate* update, wStream*
 	}
 	else
 	{
-		NOTIFY_ICON_STATE_ORDER notify_icon_state = { 0 };
+		NOTIFY_ICON_STATE_ORDER notify_icon_state = WINPR_C_ARRAY_INIT;
 		result = update_read_notification_icon_state_order(s, orderInfo, &notify_icon_state);
 
 		if (!result)
@@ -994,7 +997,8 @@ static BOOL update_recv_notification_icon_info_order(rdpUpdate* update, wStream*
 	return result;
 }
 
-static BOOL update_read_desktop_actively_monitored_order(wStream* s, WINDOW_ORDER_INFO* orderInfo,
+static BOOL update_read_desktop_actively_monitored_order(wStream* s,
+                                                         const WINDOW_ORDER_INFO* orderInfo,
                                                          MONITORED_DESKTOP_ORDER* monitored_desktop)
 {
 	if (orderInfo->fieldFlags & WINDOW_ORDER_FIELD_DESKTOP_ACTIVE_WND)
@@ -1013,7 +1017,10 @@ static BOOL update_read_desktop_actively_monitored_order(wStream* s, WINDOW_ORDE
 		Stream_Read_UINT8(s, monitored_desktop->numWindowIds); /* numWindowIds (1 byte) */
 
 		if (!Stream_CheckAndLogRequiredLengthOfSize(TAG, s, monitored_desktop->numWindowIds, 4ull))
+		{
+			monitored_desktop->numWindowIds = 0;
 			return FALSE;
+		}
 
 		if (monitored_desktop->numWindowIds > 0)
 		{
@@ -1023,7 +1030,8 @@ static BOOL update_read_desktop_actively_monitored_order(wStream* s, WINDOW_ORDE
 			if (!newid)
 			{
 				free(monitored_desktop->windowIds);
-				monitored_desktop->windowIds = NULL;
+				monitored_desktop->windowIds = nullptr;
+				monitored_desktop->numWindowIds = 0;
 				return FALSE;
 			}
 
@@ -1035,12 +1043,18 @@ static BOOL update_read_desktop_actively_monitored_order(wStream* s, WINDOW_ORDE
 				Stream_Read_UINT32(s, monitored_desktop->windowIds[i]);
 			}
 		}
+		else
+		{
+			free(monitored_desktop->windowIds);
+			monitored_desktop->windowIds = nullptr;
+		}
 	}
 
 	return TRUE;
 }
 
-static void update_read_desktop_non_monitored_order(wStream* s, WINDOW_ORDER_INFO* orderInfo)
+static void update_read_desktop_non_monitored_order(WINPR_ATTR_UNUSED wStream* s,
+                                                    WINPR_ATTR_UNUSED WINDOW_ORDER_INFO* orderInfo)
 {
 	/* non-monitored desktop notification event */
 }
@@ -1048,7 +1062,7 @@ static void update_read_desktop_non_monitored_order(wStream* s, WINDOW_ORDER_INF
 static void dump_monitored_desktop(wLog* log, const char* msg, const WINDOW_ORDER_INFO* orderInfo,
                                    const MONITORED_DESKTOP_ORDER* monitored)
 {
-	char buffer[1000] = { 0 };
+	char buffer[1000] = WINPR_C_ARRAY_INIT;
 	const size_t bufferSize = sizeof(buffer) - 1;
 
 	DUMP_APPEND(buffer, bufferSize, "%s", msg);
@@ -1061,11 +1075,12 @@ static void dump_monitored_desktop(wLog* log, const char* msg, const WINDOW_ORDE
 		DUMP_APPEND(buffer, bufferSize, " windows=(");
 		for (UINT32 i = 0; i < monitored->numWindowIds; i++)
 		{
+			WINPR_ASSERT(monitored->windowIds);
 			DUMP_APPEND(buffer, bufferSize, "0x%" PRIx32 ",", monitored->windowIds[i]);
 		}
 		DUMP_APPEND(buffer, bufferSize, ")");
 	}
-	WLog_Print(log, WLOG_DEBUG, buffer);
+	WLog_Print(log, WLOG_DEBUG, "%s", buffer);
 }
 
 static BOOL update_recv_desktop_info_order(rdpUpdate* update, wStream* s,
@@ -1090,7 +1105,7 @@ static BOOL update_recv_desktop_info_order(rdpUpdate* update, wStream* s,
 	}
 	else
 	{
-		MONITORED_DESKTOP_ORDER monitored_desktop = { 0 };
+		MONITORED_DESKTOP_ORDER monitored_desktop = WINPR_C_ARRAY_INIT;
 		result = update_read_desktop_actively_monitored_order(s, orderInfo, &monitored_desktop);
 
 		if (result)
@@ -1112,11 +1127,11 @@ void update_free_window_icon_info(ICON_INFO* iconInfo)
 		return;
 
 	free(iconInfo->bitsColor);
-	iconInfo->bitsColor = NULL;
+	iconInfo->bitsColor = nullptr;
 	free(iconInfo->bitsMask);
-	iconInfo->bitsMask = NULL;
+	iconInfo->bitsMask = nullptr;
 	free(iconInfo->colorTable);
-	iconInfo->colorTable = NULL;
+	iconInfo->colorTable = nullptr;
 }
 
 BOOL update_recv_altsec_window_order(rdpUpdate* update, wStream* s)
@@ -1124,7 +1139,7 @@ BOOL update_recv_altsec_window_order(rdpUpdate* update, wStream* s)
 	BOOL rc = TRUE;
 	size_t remaining = 0;
 	UINT16 orderSize = 0;
-	WINDOW_ORDER_INFO orderInfo = { 0 };
+	WINDOW_ORDER_INFO orderInfo = WINPR_C_ARRAY_INIT;
 	rdp_update_internal* up = update_cast(update);
 
 	remaining = Stream_GetRemainingLength(s);

@@ -116,11 +116,11 @@ static BOOL nsc_encode_argb_to_aycocg(NSC_CONTEXT* WINPR_RESTRICT context,
                                       const BYTE* WINPR_RESTRICT data, UINT32 scanline)
 {
 	size_t y = 0;
-	const BYTE* src = NULL;
-	BYTE* yplane = NULL;
-	BYTE* coplane = NULL;
-	BYTE* cgplane = NULL;
-	BYTE* aplane = NULL;
+	const BYTE* src = nullptr;
+	BYTE* yplane = nullptr;
+	BYTE* coplane = nullptr;
+	BYTE* cgplane = nullptr;
+	BYTE* aplane = nullptr;
 	INT16 r_val = 0;
 	INT16 g_val = 0;
 	INT16 b_val = 0;
@@ -416,36 +416,8 @@ static void nsc_rle_compress_data(NSC_CONTEXT* WINPR_RESTRICT context)
 	}
 }
 
-static UINT32 nsc_compute_byte_count(NSC_CONTEXT* WINPR_RESTRICT context,
-                                     UINT32* WINPR_RESTRICT ByteCount, UINT32 width, UINT32 height)
-{
-	UINT32 tempWidth = 0;
-	UINT32 tempHeight = 0;
-	UINT32 maxPlaneSize = 0;
-	tempWidth = ROUND_UP_TO(width, 8);
-	tempHeight = ROUND_UP_TO(height, 2);
-	maxPlaneSize = tempWidth * tempHeight + 16;
-
-	if (context->ChromaSubsamplingLevel)
-	{
-		ByteCount[0] = tempWidth * height;
-		ByteCount[1] = tempWidth * tempHeight / 4;
-		ByteCount[2] = tempWidth * tempHeight / 4;
-		ByteCount[3] = width * height;
-	}
-	else
-	{
-		ByteCount[0] = width * height;
-		ByteCount[1] = width * height;
-		ByteCount[2] = width * height;
-		ByteCount[3] = width * height;
-	}
-
-	return maxPlaneSize;
-}
-
-BOOL nsc_write_message(NSC_CONTEXT* WINPR_RESTRICT context, wStream* WINPR_RESTRICT s,
-                       const NSC_MESSAGE* WINPR_RESTRICT message)
+BOOL nsc_write_message(WINPR_ATTR_UNUSED NSC_CONTEXT* WINPR_RESTRICT context,
+                       wStream* WINPR_RESTRICT s, const NSC_MESSAGE* WINPR_RESTRICT message)
 {
 	UINT32 totalPlaneByteCount = 0;
 	totalPlaneByteCount = message->LumaPlaneByteCount + message->OrangeChromaPlaneByteCount +
@@ -486,10 +458,13 @@ BOOL nsc_compose_message(NSC_CONTEXT* WINPR_RESTRICT context, wStream* WINPR_RES
                          UINT32 scanline)
 {
 	BOOL rc = 0;
-	NSC_MESSAGE message = { 0 };
+	NSC_MESSAGE message = WINPR_C_ARRAY_INIT;
 
 	if (!context || !s || !data)
 		return FALSE;
+
+	if (scanline == 0)
+		scanline = width * FreeRDPGetBytesPerPixel(context->format);
 
 	context->width = WINPR_ASSERTING_INT_CAST(UINT16, width);
 	context->height = WINPR_ASSERTING_INT_CAST(UINT16, height);
@@ -523,6 +498,7 @@ BOOL nsc_compose_message(NSC_CONTEXT* WINPR_RESTRICT context, wStream* WINPR_RES
 	return nsc_write_message(context, s, &message);
 }
 
+#if !defined(WITHOUT_FREERDP_3x_DEPRECATED)
 BOOL nsc_decompose_message(NSC_CONTEXT* WINPR_RESTRICT context, wStream* WINPR_RESTRICT s,
                            BYTE* WINPR_RESTRICT bmpdata, UINT32 x, UINT32 y, UINT32 width,
                            UINT32 height, UINT32 rowstride, UINT32 format, UINT32 flip)
@@ -539,3 +515,4 @@ BOOL nsc_decompose_message(NSC_CONTEXT* WINPR_RESTRICT context, wStream* WINPR_R
 	Stream_Seek(s, size);
 	return TRUE;
 }
+#endif

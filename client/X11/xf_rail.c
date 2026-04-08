@@ -37,22 +37,51 @@
 #include <freerdp/log.h>
 #define TAG CLIENT_TAG("x11")
 
-static const char* error_code_names[] = { "RAIL_EXEC_S_OK",
-	                                      "RAIL_EXEC_E_HOOK_NOT_LOADED",
-	                                      "RAIL_EXEC_E_DECODE_FAILED",
-	                                      "RAIL_EXEC_E_NOT_IN_ALLOWLIST",
-	                                      "RAIL_EXEC_E_FILE_NOT_FOUND",
-	                                      "RAIL_EXEC_E_FAIL",
-	                                      "RAIL_EXEC_E_SESSION_LOCKED" };
+static const char* error_code2str(UINT32 code)
+{
+#define EVCASE(x) \
+	case x:       \
+		return #x
+	switch (code)
+	{
+		EVCASE(RAIL_EXEC_S_OK);
+		EVCASE(RAIL_EXEC_E_HOOK_NOT_LOADED);
+		EVCASE(RAIL_EXEC_E_DECODE_FAILED);
+		EVCASE(RAIL_EXEC_E_NOT_IN_ALLOWLIST);
+		EVCASE(RAIL_EXEC_E_FILE_NOT_FOUND);
+		EVCASE(RAIL_EXEC_E_FAIL);
+		EVCASE(RAIL_EXEC_E_SESSION_LOCKED);
+		default:
+			return "RAIL_EXEC_E_UNKNOWN";
+	}
+#undef EVCASE
+}
 
-#ifdef WITH_DEBUG_RAIL
-static const char* movetype_names[] = {
-	"(invalid)",        "RAIL_WMSZ_LEFT",       "RAIL_WMSZ_RIGHT",
-	"RAIL_WMSZ_TOP",    "RAIL_WMSZ_TOPLEFT",    "RAIL_WMSZ_TOPRIGHT",
-	"RAIL_WMSZ_BOTTOM", "RAIL_WMSZ_BOTTOMLEFT", "RAIL_WMSZ_BOTTOMRIGHT",
-	"RAIL_WMSZ_MOVE",   "RAIL_WMSZ_KEYMOVE",    "RAIL_WMSZ_KEYSIZE"
-};
-#endif
+static const char* movetype2str(UINT32 code)
+{
+#define EVCASE(x) \
+	case x:       \
+		return #x
+
+	switch (code)
+	{
+
+		EVCASE(RAIL_WMSZ_LEFT);
+		EVCASE(RAIL_WMSZ_RIGHT);
+		EVCASE(RAIL_WMSZ_TOP);
+		EVCASE(RAIL_WMSZ_TOPLEFT);
+		EVCASE(RAIL_WMSZ_TOPRIGHT);
+		EVCASE(RAIL_WMSZ_BOTTOM);
+		EVCASE(RAIL_WMSZ_BOTTOMLEFT);
+		EVCASE(RAIL_WMSZ_BOTTOMRIGHT);
+		EVCASE(RAIL_WMSZ_MOVE);
+		EVCASE(RAIL_WMSZ_KEYMOVE);
+		EVCASE(RAIL_WMSZ_KEYSIZE);
+		default:
+			return "RAIL_WMSZ_INVALID";
+	}
+#undef EVCASE
+}
 
 struct xf_rail_icon
 {
@@ -75,43 +104,70 @@ typedef struct
 	const RECTANGLE_16* rect;
 } rail_paint_fn_arg_t;
 
-void xf_rail_enable_remoteapp_mode(xfContext* xfc)
+BOOL xf_rail_enable_remoteapp_mode(xfContext* xfc)
 {
+	WINPR_ASSERT(xfc);
 	if (!xfc->remote_app)
 	{
+		rdpGdi* gdi = xfc->common.context.gdi;
+		WINPR_ASSERT(gdi);
+
+		const BOOL old = gdi->suppressOutput;
+		gdi->suppressOutput = TRUE;
 		xfc->remote_app = TRUE;
 		xfc->drawable = xf_CreateDummyWindow(xfc);
 		xf_DestroyDesktopWindow(xfc, xfc->window);
-		xfc->window = NULL;
+		xfc->window = nullptr;
+
+		gdi->suppressOutput = old;
 	}
+	return TRUE;
 }
 
-void xf_rail_disable_remoteapp_mode(xfContext* xfc)
+BOOL xf_rail_disable_remoteapp_mode(xfContext* xfc)
 {
+	WINPR_ASSERT(xfc);
 	if (xfc->remote_app)
 	{
+		rdpGdi* gdi = xfc->common.context.gdi;
+		WINPR_ASSERT(gdi);
+
+		const BOOL old = gdi->suppressOutput;
+		gdi->suppressOutput = TRUE;
+
 		xfc->remote_app = FALSE;
 		xf_DestroyDummyWindow(xfc, xfc->drawable);
+		xf_destroy_window(xfc);
 		xf_create_window(xfc);
 		xf_create_image(xfc);
+
+		gdi->suppressOutput = old;
 	}
+	return TRUE;
 }
 
-void xf_rail_send_activate(xfContext* xfc, Window xwindow, BOOL enabled)
+BOOL xf_rail_send_activate(xfContext* xfc, Window xwindow, BOOL enabled)
 {
-	RAIL_ACTIVATE_ORDER activate = { 0 };
+	RAIL_ACTIVATE_ORDER activate = WINPR_C_ARRAY_INIT;
 	xfAppWindow* appWindow = xf_AppWindowFromX11Window(xfc, xwindow);
 
 	if (!appWindow)
-		return;
+	{
+		WLog_Print(xfc->log, WLOG_DEBUG, "xf_rail_send_activate: ignoring unknown window 0x%08lx",
+		           xwindow);
+		return TRUE;
+	}
 
 	if (enabled)
 		xf_SetWindowStyle(xfc, appWindow, appWindow->dwStyle, appWindow->dwExStyle);
 
 	WINPR_ASSERT(appWindow->windowId <= UINT32_MAX);
 	activate.windowId = (UINT32)appWindow->windowId;
+	xf_rail_return_window(appWindow, FALSE);
+
 	activate.enabled = enabled;
-	xfc->rail->ClientActivate(xfc->rail, &activate);
+	const UINT rc = xfc->rail->ClientActivate(xfc->rail, &activate);
+	return rc == CHANNEL_RC_OK;
 }
 
 BOOL xf_rail_send_client_system_command(xfContext* xfc, UINT64 windowId, UINT16 command)
@@ -133,12 +189,14 @@ BOOL xf_rail_send_client_system_command(xfContext* xfc, UINT64 windowId, UINT16 
  * send an update to the RDP server informing it of the new window position
  * and size.
  */
-void xf_rail_adjust_position(xfContext* xfc, xfAppWindow* appWindow)
+BOOL xf_rail_adjust_position(xfContext* xfc, xfAppWindow* appWindow)
 {
-	RAIL_WINDOW_MOVE_ORDER windowMove = { 0 };
+	RAIL_WINDOW_MOVE_ORDER windowMove = WINPR_C_ARRAY_INIT;
 
+	WINPR_ASSERT(xfc);
+	WINPR_ASSERT(appWindow);
 	if (!appWindow->is_mapped || appWindow->local_move.state != LMS_NOT_ACTIVE)
-		return;
+		return FALSE;
 
 	/* If current window position disagrees with RDP window position, send update to RDP server */
 	if (appWindow->x != appWindow->windowOffsetX || appWindow->y != appWindow->windowOffsetY ||
@@ -160,11 +218,13 @@ void xf_rail_adjust_position(xfContext* xfc, xfAppWindow* appWindow)
 		windowMove.right = WINPR_ASSERTING_INT_CAST(INT16, appWindow->x + appWindow->width + right);
 		windowMove.bottom =
 		    WINPR_ASSERTING_INT_CAST(INT16, appWindow->y + appWindow->height + bottom);
-		xfc->rail->ClientWindowMove(xfc->rail, &windowMove);
+		const UINT rc = xfc->rail->ClientWindowMove(xfc->rail, &windowMove);
+		return rc == CHANNEL_RC_OK;
 	}
+	return TRUE;
 }
 
-void xf_rail_end_local_move(xfContext* xfc, xfAppWindow* appWindow)
+BOOL xf_rail_end_local_move(xfContext* xfc, xfAppWindow* appWindow)
 {
 	int x = 0;
 	int y = 0;
@@ -173,17 +233,14 @@ void xf_rail_end_local_move(xfContext* xfc, xfAppWindow* appWindow)
 	unsigned int mask = 0;
 	Window root_window = 0;
 	Window child_window = 0;
-	rdpInput* input = NULL;
 
 	WINPR_ASSERT(xfc);
+	WINPR_ASSERT(appWindow);
 
-	input = xfc->common.context.input;
-	WINPR_ASSERT(input);
-
-	if ((appWindow->local_move.direction == _NET_WM_MOVERESIZE_MOVE_KEYBOARD) ||
-	    (appWindow->local_move.direction == _NET_WM_MOVERESIZE_SIZE_KEYBOARD))
+	if ((appWindow->local_move.direction == NET_WM_MOVERESIZE_MOVE_KEYBOARD) ||
+	    (appWindow->local_move.direction == NET_WM_MOVERESIZE_SIZE_KEYBOARD))
 	{
-		RAIL_WINDOW_MOVE_ORDER windowMove = { 0 };
+		RAIL_WINDOW_MOVE_ORDER windowMove = WINPR_C_ARRAY_INIT;
 
 		/*
 		 * For keyboard moves send and explicit update to RDP server
@@ -206,7 +263,9 @@ void xf_rail_end_local_move(xfContext* xfc, xfAppWindow* appWindow)
 		windowMove.right = WINPR_ASSERTING_INT_CAST(INT16, appWindow->x + w); /* In the update to
 		           RDP the position is one past the window */
 		windowMove.bottom = WINPR_ASSERTING_INT_CAST(INT16, appWindow->y + h);
-		xfc->rail->ClientWindowMove(xfc->rail, &windowMove);
+		const UINT rc = xfc->rail->ClientWindowMove(xfc->rail, &windowMove);
+		if (rc != CHANNEL_RC_OK)
+			return FALSE;
 	}
 
 	/*
@@ -216,10 +275,11 @@ void xf_rail_end_local_move(xfContext* xfc, xfAppWindow* appWindow)
 	              &child_y, &mask);
 
 	/* only send the mouse coordinates if not a keyboard move or size */
-	if ((appWindow->local_move.direction != _NET_WM_MOVERESIZE_MOVE_KEYBOARD) &&
-	    (appWindow->local_move.direction != _NET_WM_MOVERESIZE_SIZE_KEYBOARD))
+	if ((appWindow->local_move.direction != NET_WM_MOVERESIZE_MOVE_KEYBOARD) &&
+	    (appWindow->local_move.direction != NET_WM_MOVERESIZE_SIZE_KEYBOARD))
 	{
-		freerdp_client_send_button_event(&xfc->common, FALSE, PTR_FLAGS_BUTTON1, x, y);
+		if (!freerdp_client_send_button_event(&xfc->common, FALSE, PTR_FLAGS_BUTTON1, x, y))
+			return FALSE;
 	}
 
 	/*
@@ -232,11 +292,12 @@ void xf_rail_end_local_move(xfContext* xfc, xfAppWindow* appWindow)
 	appWindow->windowWidth = WINPR_ASSERTING_INT_CAST(uint32_t, appWindow->width);
 	appWindow->windowHeight = WINPR_ASSERTING_INT_CAST(uint32_t, appWindow->height);
 	appWindow->local_move.state = LMS_TERMINATING;
+	return TRUE;
 }
 
 BOOL xf_rail_paint_surface(xfContext* xfc, UINT64 windowId, const RECTANGLE_16* rect)
 {
-	xfAppWindow* appWindow = xf_rail_get_window(xfc, windowId);
+	xfAppWindow* appWindow = xf_rail_get_window(xfc, windowId, FALSE);
 
 	WINPR_ASSERT(rect);
 
@@ -250,10 +311,12 @@ BOOL xf_rail_paint_surface(xfContext* xfc, UINT64 windowId, const RECTANGLE_16* 
 		.bottom = WINPR_ASSERTING_INT_CAST(UINT16, MAX(appWindow->y + appWindow->height, 0))
 	};
 
-	REGION16 windowInvalidRegion = { 0 };
+	REGION16 windowInvalidRegion = WINPR_C_ARRAY_INIT;
 	region16_init(&windowInvalidRegion);
-	region16_union_rect(&windowInvalidRegion, &windowInvalidRegion, &windowRect);
-	region16_intersect_rect(&windowInvalidRegion, &windowInvalidRegion, rect);
+	if (!region16_union_rect(&windowInvalidRegion, &windowInvalidRegion, &windowRect))
+		return FALSE;
+	if (!region16_intersect_rect(&windowInvalidRegion, &windowInvalidRegion, rect))
+		return FALSE;
 
 	if (!region16_is_empty(&windowInvalidRegion))
 	{
@@ -270,10 +333,11 @@ BOOL xf_rail_paint_surface(xfContext* xfc, UINT64 windowId, const RECTANGLE_16* 
 		                    updateRect.right - updateRect.left, updateRect.bottom - updateRect.top);
 	}
 	region16_uninit(&windowInvalidRegion);
+	xf_rail_return_window(appWindow, FALSE);
 	return TRUE;
 }
 
-static BOOL rail_paint_fn(const void* pvkey, void* value, void* pvarg)
+static BOOL rail_paint_fn(const void* pvkey, WINPR_ATTR_UNUSED void* value, void* pvarg)
 {
 	rail_paint_fn_arg_t* arg = pvarg;
 	WINPR_ASSERT(pvkey);
@@ -307,13 +371,13 @@ static void window_state_log_style_int(wLog* log, const WINDOW_STATE_ORDER* wind
 	WINPR_ASSERT(windowState);
 	if (WLog_IsLevelActive(log, log_level))
 	{
-		char buffer1[128] = { 0 };
-		char buffer2[128] = { 0 };
+		char buffer1[128] = WINPR_C_ARRAY_INIT;
+		char buffer2[128] = WINPR_C_ARRAY_INIT;
 
 		window_styles_to_string(windowState->style, buffer1, sizeof(buffer1));
 		window_styles_ex_to_string(windowState->extendedStyle, buffer2, sizeof(buffer2));
-		WLog_PrintMessage(log, WLOG_MESSAGE_TEXT, log_level, line, file, fkt,
-		                  "windowStyle={%s, %s}", buffer1, buffer2);
+		WLog_PrintTextMessage(log, log_level, line, file, fkt, "windowStyle={%s, %s}", buffer1,
+		                      buffer2);
 	}
 }
 
@@ -322,23 +386,26 @@ static void window_state_log_style_int(wLog* log, const WINDOW_STATE_ORDER* wind
 static BOOL xf_rail_window_common(rdpContext* context, const WINDOW_ORDER_INFO* orderInfo,
                                   const WINDOW_STATE_ORDER* windowState)
 {
-	xfAppWindow* appWindow = NULL;
+	BOOL rc = FALSE;
 	xfContext* xfc = (xfContext*)context;
+
+	WINPR_ASSERT(xfc);
+	WINPR_ASSERT(orderInfo);
+	WINPR_ASSERT(windowState);
+
 	UINT32 fieldFlags = orderInfo->fieldFlags;
 	BOOL position_or_size_updated = FALSE;
-	appWindow = xf_rail_get_window(xfc, orderInfo->windowId);
+	xfAppWindow* appWindow = xf_rail_get_window(xfc, orderInfo->windowId, FALSE);
 
 	if (fieldFlags & WINDOW_ORDER_STATE_NEW)
 	{
 		if (!appWindow)
-			appWindow =
-			    xf_rail_add_window(xfc, orderInfo->windowId,
-			                       WINPR_ASSERTING_INT_CAST(uint32_t, windowState->windowOffsetX),
-			                       WINPR_ASSERTING_INT_CAST(uint32_t, windowState->windowOffsetY),
-			                       windowState->windowWidth, windowState->windowHeight, 0xFFFFFFFF);
+			appWindow = xf_rail_add_window(xfc, orderInfo->windowId, windowState->windowOffsetX,
+			                               windowState->windowOffsetY, windowState->windowWidth,
+			                               windowState->windowHeight, 0xFFFFFFFF);
 
 		if (!appWindow)
-			return FALSE;
+			goto fail;
 
 		appWindow->dwStyle = windowState->style;
 		appWindow->dwExStyle = windowState->extendedStyle;
@@ -352,7 +419,7 @@ static BOOL xf_rail_window_common(rdpContext* context, const WINDOW_ORDER_INFO* 
 				WCHAR* wc;
 				BYTE* b;
 			} cnv;
-			char* title = NULL;
+			char* title = nullptr;
 
 			cnv.b = windowState->titleInfo.string;
 			if (windowState->titleInfo.length == 0)
@@ -364,7 +431,7 @@ static BOOL xf_rail_window_common(rdpContext* context, const WINDOW_ORDER_INFO* 
 				}
 			}
 			else if (!(title = ConvertWCharNToUtf8Alloc(
-			               cnv.wc, windowState->titleInfo.length / sizeof(WCHAR), NULL)))
+			               cnv.wc, windowState->titleInfo.length / sizeof(WCHAR), nullptr)))
 			{
 				WLog_ERR(TAG, "failed to convert window title");
 				/* error handled below */
@@ -379,10 +446,7 @@ static BOOL xf_rail_window_common(rdpContext* context, const WINDOW_ORDER_INFO* 
 		}
 
 		if (!appWindow->title)
-		{
-			free(appWindow);
-			return FALSE;
-		}
+			goto fail;
 
 		xf_AppWindowInit(xfc, appWindow);
 	}
@@ -447,7 +511,7 @@ static BOOL xf_rail_window_common(rdpContext* context, const WINDOW_ORDER_INFO* 
 
 	if (fieldFlags & WINDOW_ORDER_FIELD_TITLE)
 	{
-		char* title = NULL;
+		char* title = nullptr;
 		union
 		{
 			WCHAR* wc;
@@ -460,14 +524,14 @@ static BOOL xf_rail_window_common(rdpContext* context, const WINDOW_ORDER_INFO* 
 			if (!(title = _strdup("")))
 			{
 				WLog_ERR(TAG, "failed to duplicate empty window title string");
-				return FALSE;
+				goto fail;
 			}
 		}
 		else if (!(title = ConvertWCharNToUtf8Alloc(
-		               cnv.wc, windowState->titleInfo.length / sizeof(WCHAR), NULL)))
+		               cnv.wc, windowState->titleInfo.length / sizeof(WCHAR), nullptr)))
 		{
 			WLog_ERR(TAG, "failed to convert window title");
-			return FALSE;
+			goto fail;
 		}
 
 		free(appWindow->title);
@@ -497,7 +561,7 @@ static BOOL xf_rail_window_common(rdpContext* context, const WINDOW_ORDER_INFO* 
 		if (appWindow->windowRects)
 		{
 			free(appWindow->windowRects);
-			appWindow->windowRects = NULL;
+			appWindow->windowRects = nullptr;
 		}
 
 		appWindow->numWindowRects = windowState->numWindowRects;
@@ -508,7 +572,7 @@ static BOOL xf_rail_window_common(rdpContext* context, const WINDOW_ORDER_INFO* 
 			    (RECTANGLE_16*)calloc(appWindow->numWindowRects, sizeof(RECTANGLE_16));
 
 			if (!appWindow->windowRects)
-				return FALSE;
+				goto fail;
 
 			CopyMemory(appWindow->windowRects, windowState->windowRects,
 			           appWindow->numWindowRects * sizeof(RECTANGLE_16));
@@ -526,7 +590,7 @@ static BOOL xf_rail_window_common(rdpContext* context, const WINDOW_ORDER_INFO* 
 		if (appWindow->visibilityRects)
 		{
 			free(appWindow->visibilityRects);
-			appWindow->visibilityRects = NULL;
+			appWindow->visibilityRects = nullptr;
 		}
 
 		appWindow->numVisibilityRects = windowState->numVisibilityRects;
@@ -537,7 +601,7 @@ static BOOL xf_rail_window_common(rdpContext* context, const WINDOW_ORDER_INFO* 
 			    (RECTANGLE_16*)calloc(appWindow->numVisibilityRects, sizeof(RECTANGLE_16));
 
 			if (!appWindow->visibilityRects)
-				return FALSE;
+				goto fail;
 
 			CopyMemory(appWindow->visibilityRects, windowState->visibilityRects,
 			           appWindow->numVisibilityRects * sizeof(RECTANGLE_16));
@@ -603,8 +667,8 @@ static BOOL xf_rail_window_common(rdpContext* context, const WINDOW_ORDER_INFO* 
 
 		if (appWindow->rail_state == WINDOW_SHOW_MAXIMIZED)
 		{
-			xf_SendClientEvent(xfc, appWindow->handle, xfc->_NET_WM_STATE, 4, _NET_WM_STATE_ADD,
-			                   xfc->_NET_WM_STATE_MAXIMIZED_VERT, xfc->_NET_WM_STATE_MAXIMIZED_HORZ,
+			xf_SendClientEvent(xfc, appWindow->handle, xfc->NET_WM_STATE, 4, NET_WM_STATE_ADD,
+			                   xfc->NET_WM_STATE_MAXIMIZED_VERT, xfc->NET_WM_STATE_MAXIMIZED_HORZ,
 			                   0, 0);
 		}
 	}
@@ -617,22 +681,25 @@ static BOOL xf_rail_window_common(rdpContext* context, const WINDOW_ORDER_INFO* 
 	{
 	    xf_SetWindowRects(xfc, appWindow, appWindow->windowRects, appWindow->numWindowRects);
 	}*/
-	return TRUE;
+	rc = TRUE;
+fail:
+	xf_rail_return_window(appWindow, FALSE);
+	return rc;
 }
 
 static BOOL xf_rail_window_delete(rdpContext* context, const WINDOW_ORDER_INFO* orderInfo)
 {
 	xfContext* xfc = (xfContext*)context;
+	WINPR_ASSERT(xfc);
 	return xf_rail_del_window(xfc, orderInfo->windowId);
 }
 
 static xfRailIconCache* RailIconCache_New(rdpSettings* settings)
 {
-	xfRailIconCache* cache = NULL;
-	cache = calloc(1, sizeof(xfRailIconCache));
+	xfRailIconCache* cache = calloc(1, sizeof(xfRailIconCache));
 
 	if (!cache)
-		return NULL;
+		return nullptr;
 
 	cache->numCaches = freerdp_settings_get_uint32(settings, FreeRDP_RemoteAppNumIconCaches);
 	cache->numCacheEntries =
@@ -644,7 +711,7 @@ static xfRailIconCache* RailIconCache_New(rdpSettings* settings)
 		WLog_ERR(TAG, "failed to allocate icon cache %" PRIu32 " x %" PRIu32 " entries",
 		         cache->numCaches, cache->numCacheEntries);
 		free(cache);
-		return NULL;
+		return nullptr;
 	}
 
 	return cache;
@@ -652,21 +719,23 @@ static xfRailIconCache* RailIconCache_New(rdpSettings* settings)
 
 static void RailIconCache_Free(xfRailIconCache* cache)
 {
-	if (cache)
-	{
-		for (UINT32 i = 0; i < cache->numCaches * cache->numCacheEntries; i++)
-		{
-			free(cache->entries[i].data);
-		}
+	if (!cache)
+		return;
 
-		free(cache->scratch.data);
-		free(cache->entries);
-		free(cache);
+	for (UINT32 i = 0; i < cache->numCaches * cache->numCacheEntries; i++)
+	{
+		xfRailIcon* cur = &cache->entries[i];
+		free(cur->data);
 	}
+
+	free(cache->scratch.data);
+	free(cache->entries);
+	free(cache);
 }
 
 static xfRailIcon* RailIconCache_Lookup(xfRailIconCache* cache, UINT8 cacheId, UINT16 cacheEntry)
 {
+	WINPR_ASSERT(cache);
 	/*
 	 * MS-RDPERP 2.2.1.2.3 Icon Info (TS_ICON_INFO)
 	 *
@@ -680,10 +749,10 @@ static xfRailIcon* RailIconCache_Lookup(xfRailIconCache* cache, UINT8 cacheId, U
 		return &cache->scratch;
 
 	if (cacheId >= cache->numCaches)
-		return NULL;
+		return nullptr;
 
 	if (cacheEntry >= cache->numCacheEntries)
-		return NULL;
+		return nullptr;
 
 	return &cache->entries[cache->numCacheEntries * cacheId + cacheEntry];
 }
@@ -700,10 +769,12 @@ static xfRailIcon* RailIconCache_Lookup(xfRailIconCache* cache, UINT8 cacheId, U
  */
 static BOOL convert_rail_icon(const ICON_INFO* iconInfo, xfRailIcon* railIcon)
 {
-	BYTE* argbPixels = NULL;
-	BYTE* nextPixel = NULL;
-	long* pixels = NULL;
-	argbPixels = calloc(1ull * iconInfo->width * iconInfo->height, 4);
+	WINPR_ASSERT(iconInfo);
+	WINPR_ASSERT(railIcon);
+
+	BYTE* nextPixel = nullptr;
+	long* pixels = nullptr;
+	BYTE* argbPixels = calloc(1ull * iconInfo->width * iconInfo->height, 4);
 
 	if (!argbPixels)
 		goto error;
@@ -717,23 +788,25 @@ static BOOL convert_rail_icon(const ICON_INFO* iconInfo, xfRailIcon* railIcon)
 	        WINPR_ASSERTING_INT_CAST(UINT16, iconInfo->cbColorTable), iconInfo->bpp))
 		goto error;
 
-	const UINT32 nelements = 2 + iconInfo->width * iconInfo->height;
-	pixels = realloc(railIcon->data, nelements * sizeof(long));
-
-	if (!pixels)
-		goto error;
-
-	railIcon->data = pixels;
-
-	railIcon->length = WINPR_ASSERTING_INT_CAST(int, nelements);
-	pixels[0] = iconInfo->width;
-	pixels[1] = iconInfo->height;
-	nextPixel = argbPixels;
-
-	for (UINT32 i = 2; i < nelements; i++)
 	{
-		pixels[i] = FreeRDPReadColor(nextPixel, PIXEL_FORMAT_BGRA32);
-		nextPixel += 4;
+		const UINT32 nelements = 2 + iconInfo->width * iconInfo->height;
+		pixels = realloc(railIcon->data, nelements * sizeof(long));
+
+		if (!pixels)
+			goto error;
+
+		railIcon->data = pixels;
+
+		railIcon->length = WINPR_ASSERTING_INT_CAST(int, nelements);
+		pixels[0] = iconInfo->width;
+		pixels[1] = iconInfo->height;
+		nextPixel = argbPixels;
+
+		for (UINT32 i = 2; i < nelements; i++)
+		{
+			pixels[i] = FreeRDPReadColor(nextPixel, PIXEL_FORMAT_BGRA32);
+			nextPixel += 4;
+		}
 	}
 
 	free(argbPixels);
@@ -748,18 +821,19 @@ static void xf_rail_set_window_icon(xfContext* xfc, xfAppWindow* railWindow, xfR
 {
 	WINPR_ASSERT(xfc);
 
-	LogTagAndXChangeProperty(TAG, xfc->display, railWindow->handle, xfc->_NET_WM_ICON, XA_CARDINAL,
-	                         32, replace ? PropModeReplace : PropModeAppend,
+	LogDynAndXChangeProperty(xfc->log, xfc->display, railWindow->handle, xfc->NET_WM_ICON,
+	                         XA_CARDINAL, 32, replace ? PropModeReplace : PropModeAppend,
 	                         (unsigned char*)icon->data, icon->length);
-	XFlush(xfc->display);
+	LogDynAndXFlush(xfc->log, xfc->display);
 }
 
 static BOOL xf_rail_window_icon(rdpContext* context, const WINDOW_ORDER_INFO* orderInfo,
                                 const WINDOW_ICON_ORDER* windowIcon)
 {
+	BOOL rc = FALSE;
 	xfContext* xfc = (xfContext*)context;
 	BOOL replaceIcon = 0;
-	xfAppWindow* railWindow = xf_rail_get_window(xfc, orderInfo->windowId);
+	xfAppWindow* railWindow = xf_rail_get_window(xfc, orderInfo->windowId, FALSE);
 
 	if (!railWindow)
 		return TRUE;
@@ -772,53 +846,64 @@ static BOOL xf_rail_window_icon(rdpContext* context, const WINDOW_ORDER_INFO* or
 
 	if (!icon)
 	{
-		WLog_WARN(TAG, "failed to get icon from cache %02X:%04X", windowIcon->iconInfo->cacheId,
-		          windowIcon->iconInfo->cacheEntry);
-		return FALSE;
+		WLog_Print(xfc->log, WLOG_WARN, "failed to get icon from cache %02X:%04X",
+		           windowIcon->iconInfo->cacheId, windowIcon->iconInfo->cacheEntry);
 	}
-
-	if (!convert_rail_icon(windowIcon->iconInfo, icon))
+	else if (!convert_rail_icon(windowIcon->iconInfo, icon))
 	{
-		WLog_WARN(TAG, "failed to convert icon for window %08X", orderInfo->windowId);
-		return FALSE;
+		WLog_Print(xfc->log, WLOG_WARN, "failed to convert icon for window %08X",
+		           orderInfo->windowId);
 	}
-
-	replaceIcon = !!(orderInfo->fieldFlags & WINDOW_ORDER_STATE_NEW);
-	xf_rail_set_window_icon(xfc, railWindow, icon, replaceIcon);
-	return TRUE;
+	else
+	{
+		replaceIcon = !!(orderInfo->fieldFlags & WINDOW_ORDER_STATE_NEW);
+		xf_rail_set_window_icon(xfc, railWindow, icon, replaceIcon);
+		rc = TRUE;
+	}
+	xf_rail_return_window(railWindow, FALSE);
+	return rc;
 }
 
 static BOOL xf_rail_window_cached_icon(rdpContext* context, const WINDOW_ORDER_INFO* orderInfo,
                                        const WINDOW_CACHED_ICON_ORDER* windowCachedIcon)
 {
+	BOOL rc = FALSE;
 	xfContext* xfc = (xfContext*)context;
-	xfAppWindow* railWindow = NULL;
-	xfRailIcon* icon = NULL;
+	WINPR_ASSERT(orderInfo);
+
 	BOOL replaceIcon = 0;
-	railWindow = xf_rail_get_window(xfc, orderInfo->windowId);
+	xfAppWindow* railWindow = xf_rail_get_window(xfc, orderInfo->windowId, FALSE);
 
 	if (!railWindow)
 		return TRUE;
 
-	icon = RailIconCache_Lookup(
+	WINPR_ASSERT(windowCachedIcon);
+
+	xfRailIcon* icon = RailIconCache_Lookup(
 	    xfc->railIconCache, WINPR_ASSERTING_INT_CAST(UINT8, windowCachedIcon->cachedIcon.cacheId),
 	    WINPR_ASSERTING_INT_CAST(UINT16, windowCachedIcon->cachedIcon.cacheEntry));
 
 	if (!icon)
 	{
-		WLog_WARN(TAG, "failed to get icon from cache %02X:%04X",
-		          windowCachedIcon->cachedIcon.cacheId, windowCachedIcon->cachedIcon.cacheEntry);
-		return FALSE;
+		WLog_Print(xfc->log, WLOG_WARN, "failed to get icon from cache %02X:%04X",
+		           windowCachedIcon->cachedIcon.cacheId, windowCachedIcon->cachedIcon.cacheEntry);
 	}
-
-	replaceIcon = !!(orderInfo->fieldFlags & WINDOW_ORDER_STATE_NEW);
-	xf_rail_set_window_icon(xfc, railWindow, icon, replaceIcon);
-	return TRUE;
+	else
+	{
+		replaceIcon = !!(orderInfo->fieldFlags & WINDOW_ORDER_STATE_NEW);
+		xf_rail_set_window_icon(xfc, railWindow, icon, replaceIcon);
+		rc = TRUE;
+	}
+	xf_rail_return_window(railWindow, FALSE);
+	return rc;
 }
 
-static BOOL xf_rail_notify_icon_common(rdpContext* context, const WINDOW_ORDER_INFO* orderInfo,
-                                       const NOTIFY_ICON_STATE_ORDER* notifyIconState)
+static BOOL
+xf_rail_notify_icon_common(WINPR_ATTR_UNUSED rdpContext* context,
+                           const WINDOW_ORDER_INFO* orderInfo,
+                           WINPR_ATTR_UNUSED const NOTIFY_ICON_STATE_ORDER* notifyIconState)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	if (orderInfo->fieldFlags & WINDOW_ORDER_FIELD_NOTIFY_VERSION)
 	{
 	}
@@ -858,27 +943,107 @@ static BOOL xf_rail_notify_icon_update(rdpContext* context, const WINDOW_ORDER_I
 	return xf_rail_notify_icon_common(context, orderInfo, notifyIconState);
 }
 
-static BOOL xf_rail_notify_icon_delete(rdpContext* context, const WINDOW_ORDER_INFO* orderInfo)
+static BOOL xf_rail_notify_icon_delete(WINPR_ATTR_UNUSED rdpContext* context,
+                                       WINPR_ATTR_UNUSED const WINDOW_ORDER_INFO* orderInfo)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return TRUE;
 }
 
-static BOOL xf_rail_monitored_desktop(rdpContext* context, const WINDOW_ORDER_INFO* orderInfo,
-                                      const MONITORED_DESKTOP_ORDER* monitoredDesktop)
+static BOOL
+xf_rail_monitored_desktop(WINPR_ATTR_UNUSED rdpContext* context,
+                          WINPR_ATTR_UNUSED const WINDOW_ORDER_INFO* orderInfo,
+                          WINPR_ATTR_UNUSED const MONITORED_DESKTOP_ORDER* monitoredDesktop)
 {
+	const UINT32 mask = WINDOW_ORDER_TYPE_DESKTOP | WINDOW_ORDER_FIELD_DESKTOP_HOOKED |
+	                    WINDOW_ORDER_FIELD_DESKTOP_ARC_BEGAN |
+	                    WINDOW_ORDER_FIELD_DESKTOP_ARC_COMPLETED |
+	                    WINDOW_ORDER_FIELD_DESKTOP_ACTIVE_WND | WINDOW_ORDER_FIELD_DESKTOP_ZORDER;
+	xfContext* xfc = (xfContext*)context;
+
+	if (!context || !orderInfo || !monitoredDesktop)
+		return FALSE;
+
+	if ((orderInfo->fieldFlags & WINDOW_ORDER_TYPE_DESKTOP) == 0)
+	{
+		WLog_Print(xfc->log, WLOG_WARN, "WINDOW_ORDER_TYPE_DESKTOP flag missing!");
+		return FALSE;
+	}
+
+	if ((orderInfo->fieldFlags & WINDOW_ORDER_FIELD_DESKTOP_ARC_BEGAN) &&
+	    (orderInfo->fieldFlags & WINDOW_ORDER_FIELD_DESKTOP_HOOKED))
+	{
+		// discard all windows/notify icons
+		WLog_Print(xfc->log, WLOG_WARN,
+		           "TODO: implement WINDOW_ORDER_FIELD_DESKTOP_ARC_BEGAN && "
+		           "WINDOW_ORDER_FIELD_DESKTOP_HOOKED");
+	}
+	else if (orderInfo->fieldFlags & WINDOW_ORDER_FIELD_DESKTOP_HOOKED)
+	{
+		WLog_Print(xfc->log, WLOG_WARN, "TODO: implement WINDOW_ORDER_FIELD_DESKTOP_HOOKED");
+	}
+	if (orderInfo->fieldFlags & WINDOW_ORDER_FIELD_DESKTOP_ARC_COMPLETED)
+	{
+		WLog_DBG(TAG, "WINDOW_ORDER_FIELD_DESKTOP_ARC_COMPLETED -> switch to RAILS mode");
+		if (!xf_rail_enable_remoteapp_mode(xfc))
+			return FALSE;
+
+		const char* app =
+		    freerdp_settings_get_string(context->settings, FreeRDP_RemoteApplicationProgram);
+		if ((app != nullptr) && (strnlen(app, 1) > 0))
+		{
+			if (client_rail_server_start_cmd(xfc->rail) != CHANNEL_RC_OK)
+				return FALSE;
+		}
+	}
+	if (orderInfo->fieldFlags & WINDOW_ORDER_FIELD_DESKTOP_ACTIVE_WND)
+	{
+		WLog_Print(xfc->log, WLOG_WARN, "TODO: implement WINDOW_ORDER_FIELD_DESKTOP_ACTIVE_WND");
+	}
+	if (orderInfo->fieldFlags & WINDOW_ORDER_FIELD_DESKTOP_ZORDER)
+	{
+		WLog_Print(xfc->log, WLOG_WARN, "TODO: implement WINDOW_ORDER_FIELD_DESKTOP_ZORDER");
+	}
+	if (orderInfo->fieldFlags & ~mask)
+	{
+		WLog_Print(xfc->log, WLOG_WARN, "unknown flags 0x%08" PRIx32 "!", orderInfo->fieldFlags);
+	}
 	return TRUE;
 }
 
-static BOOL xf_rail_non_monitored_desktop(rdpContext* context, const WINDOW_ORDER_INFO* orderInfo)
+static BOOL xf_rail_non_monitored_desktop(rdpContext* context,
+                                          WINPR_ATTR_UNUSED const WINDOW_ORDER_INFO* orderInfo)
 {
 	xfContext* xfc = (xfContext*)context;
-	xf_rail_disable_remoteapp_mode(xfc);
-	return TRUE;
+	const UINT32 mask = WINDOW_ORDER_TYPE_DESKTOP | WINDOW_ORDER_FIELD_DESKTOP_NONE;
+
+	if (!context || !orderInfo)
+		return FALSE;
+
+	if ((orderInfo->fieldFlags & WINDOW_ORDER_TYPE_DESKTOP) == 0)
+	{
+		WLog_Print(xfc->log, WLOG_WARN, "TODO: implement WINDOW_ORDER_TYPE_DESKTOP");
+		return FALSE;
+	}
+	if (orderInfo->fieldFlags & WINDOW_ORDER_FIELD_DESKTOP_NONE)
+	{
+		WLog_Print(xfc->log, WLOG_WARN, "TODO: implement WINDOW_ORDER_FIELD_DESKTOP_NONE");
+	}
+	if (orderInfo->fieldFlags & ~mask)
+	{
+		WLog_Print(xfc->log, WLOG_WARN, "unknown flags 0x%08" PRIx32 "!", orderInfo->fieldFlags);
+	}
+
+	return xf_rail_disable_remoteapp_mode(xfc);
 }
 
 static void xf_rail_register_update_callbacks(rdpUpdate* update)
 {
+	WINPR_ASSERT(update);
+
 	rdpWindowUpdate* window = update->window;
+	WINPR_ASSERT(window);
+
 	window->WindowCreate = xf_rail_window_common;
 	window->WindowUpdate = xf_rail_window_common;
 	window->WindowDelete = xf_rail_window_delete;
@@ -901,24 +1066,19 @@ static void xf_rail_register_update_callbacks(rdpUpdate* update)
 static UINT xf_rail_server_execute_result(RailClientContext* context,
                                           const RAIL_EXEC_RESULT_ORDER* execResult)
 {
-	xfContext* xfc = NULL;
-
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(execResult);
 
-	xfc = (xfContext*)context->custom;
+	xfContext* xfc = (xfContext*)context->custom;
 	WINPR_ASSERT(xfc);
 
 	if (execResult->execResult != RAIL_EXEC_S_OK)
 	{
-		WLog_ERR(TAG, "RAIL exec error: execResult=%s NtError=0x%X\n",
-		         error_code_names[execResult->execResult], execResult->rawResult);
+		WLog_ERR(TAG, "RAIL exec error: execResult=%s [0x%08" PRIx32 "] NtError=0x%X\n",
+		         error_code2str(execResult->execResult), execResult->execResult,
+		         execResult->rawResult);
 		freerdp_abort_connect_context(&xfc->common.context);
 	}
-	else
-	{
-		xf_rail_enable_remoteapp_mode(xfc);
-	}
 
 	return CHANNEL_RC_OK;
 }
@@ -928,33 +1088,12 @@ static UINT xf_rail_server_execute_result(RailClientContext* context,
  *
  * @return 0 on success, otherwise a Win32 error code
  */
-static UINT xf_rail_server_system_param(RailClientContext* context,
-                                        const RAIL_SYSPARAM_ORDER* sysparam)
+static UINT xf_rail_server_system_param(WINPR_ATTR_UNUSED RailClientContext* context,
+                                        WINPR_ATTR_UNUSED const RAIL_SYSPARAM_ORDER* sysparam)
 {
 	// TODO: Actually apply param
+	WLog_ERR("TODO", "TODO: implement");
 	return CHANNEL_RC_OK;
-}
-
-/**
- * Function description
- *
- * @return 0 on success, otherwise a Win32 error code
- */
-static UINT xf_rail_server_handshake(RailClientContext* context,
-                                     const RAIL_HANDSHAKE_ORDER* handshake)
-{
-	return client_rail_server_start_cmd(context);
-}
-
-/**
- * Function description
- *
- * @return 0 on success, otherwise a Win32 error code
- */
-static UINT xf_rail_server_handshake_ex(RailClientContext* context,
-                                        const RAIL_HANDSHAKE_EX_ORDER* handshakeEx)
-{
-	return client_rail_server_start_cmd(context);
 }
 
 /**
@@ -969,81 +1108,86 @@ static UINT xf_rail_server_local_move_size(RailClientContext* context,
 	int y = 0;
 	int direction = 0;
 	Window child_window = 0;
+	WINPR_ASSERT(context);
+	WINPR_ASSERT(localMoveSize);
+
 	xfContext* xfc = (xfContext*)context->custom;
-	xfAppWindow* appWindow = xf_rail_get_window(xfc, localMoveSize->windowId);
+	xfAppWindow* appWindow = xf_rail_get_window(xfc, localMoveSize->windowId, FALSE);
 
 	if (!appWindow)
 		return ERROR_INTERNAL_ERROR;
 
+	WLog_Print(xfc->log, WLOG_TRACE, "%s [0x%08" PRIx32 "]",
+	           movetype2str(localMoveSize->moveSizeType), localMoveSize->moveSizeType);
 	switch (localMoveSize->moveSizeType)
 	{
 		case RAIL_WMSZ_LEFT:
-			direction = _NET_WM_MOVERESIZE_SIZE_LEFT;
+			direction = NET_WM_MOVERESIZE_SIZE_LEFT;
 			x = localMoveSize->posX;
 			y = localMoveSize->posY;
 			break;
 
 		case RAIL_WMSZ_RIGHT:
-			direction = _NET_WM_MOVERESIZE_SIZE_RIGHT;
+			direction = NET_WM_MOVERESIZE_SIZE_RIGHT;
 			x = localMoveSize->posX;
 			y = localMoveSize->posY;
 			break;
 
 		case RAIL_WMSZ_TOP:
-			direction = _NET_WM_MOVERESIZE_SIZE_TOP;
+			direction = NET_WM_MOVERESIZE_SIZE_TOP;
 			x = localMoveSize->posX;
 			y = localMoveSize->posY;
 			break;
 
 		case RAIL_WMSZ_TOPLEFT:
-			direction = _NET_WM_MOVERESIZE_SIZE_TOPLEFT;
+			direction = NET_WM_MOVERESIZE_SIZE_TOPLEFT;
 			x = localMoveSize->posX;
 			y = localMoveSize->posY;
 			break;
 
 		case RAIL_WMSZ_TOPRIGHT:
-			direction = _NET_WM_MOVERESIZE_SIZE_TOPRIGHT;
+			direction = NET_WM_MOVERESIZE_SIZE_TOPRIGHT;
 			x = localMoveSize->posX;
 			y = localMoveSize->posY;
 			break;
 
 		case RAIL_WMSZ_BOTTOM:
-			direction = _NET_WM_MOVERESIZE_SIZE_BOTTOM;
+			direction = NET_WM_MOVERESIZE_SIZE_BOTTOM;
 			x = localMoveSize->posX;
 			y = localMoveSize->posY;
 			break;
 
 		case RAIL_WMSZ_BOTTOMLEFT:
-			direction = _NET_WM_MOVERESIZE_SIZE_BOTTOMLEFT;
+			direction = NET_WM_MOVERESIZE_SIZE_BOTTOMLEFT;
 			x = localMoveSize->posX;
 			y = localMoveSize->posY;
 			break;
 
 		case RAIL_WMSZ_BOTTOMRIGHT:
-			direction = _NET_WM_MOVERESIZE_SIZE_BOTTOMRIGHT;
+			direction = NET_WM_MOVERESIZE_SIZE_BOTTOMRIGHT;
 			x = localMoveSize->posX;
 			y = localMoveSize->posY;
 			break;
 
 		case RAIL_WMSZ_MOVE:
-			direction = _NET_WM_MOVERESIZE_MOVE;
+			direction = NET_WM_MOVERESIZE_MOVE;
 			XTranslateCoordinates(xfc->display, appWindow->handle, RootWindowOfScreen(xfc->screen),
 			                      localMoveSize->posX, localMoveSize->posY, &x, &y, &child_window);
 			break;
 
 		case RAIL_WMSZ_KEYMOVE:
-			direction = _NET_WM_MOVERESIZE_MOVE_KEYBOARD;
+			direction = NET_WM_MOVERESIZE_MOVE_KEYBOARD;
 			x = localMoveSize->posX;
 			y = localMoveSize->posY;
 			/* FIXME: local keyboard moves not working */
-			return CHANNEL_RC_OK;
+			break;
 
 		case RAIL_WMSZ_KEYSIZE:
-			direction = _NET_WM_MOVERESIZE_SIZE_KEYBOARD;
+			direction = NET_WM_MOVERESIZE_SIZE_KEYBOARD;
 			x = localMoveSize->posX;
 			y = localMoveSize->posY;
 			/* FIXME: local keyboard moves not working */
-			return CHANNEL_RC_OK;
+			break;
 		default:
 			break;
 	}
@@ -1053,6 +1197,7 @@ static UINT xf_rail_server_local_move_size(RailClientContext* context,
 	else
 		xf_EndLocalMoveSize(xfc, appWindow);
 
+	xf_rail_return_window(appWindow, FALSE);
 	return CHANNEL_RC_OK;
 }
 
@@ -1064,8 +1209,11 @@ static UINT xf_rail_server_local_move_size(RailClientContext* context,
 static UINT xf_rail_server_min_max_info(RailClientContext* context,
                                         const RAIL_MINMAXINFO_ORDER* minMaxInfo)
 {
+	WINPR_ASSERT(context);
+	WINPR_ASSERT(minMaxInfo);
+
 	xfContext* xfc = (xfContext*)context->custom;
-	xfAppWindow* appWindow = xf_rail_get_window(xfc, minMaxInfo->windowId);
+	xfAppWindow* appWindow = xf_rail_get_window(xfc, minMaxInfo->windowId, FALSE);
 
 	if (appWindow)
 	{
@@ -1074,6 +1222,7 @@ static UINT xf_rail_server_min_max_info(RailClientContext* context,
 		                       minMaxInfo->minTrackHeight, minMaxInfo->maxTrackWidth,
 		                       minMaxInfo->maxTrackHeight);
 	}
+	xf_rail_return_window(appWindow, FALSE);
 
 	return CHANNEL_RC_OK;
 }
@@ -1083,9 +1232,11 @@ static UINT xf_rail_server_min_max_info(RailClientContext* context,
  *
  * @return 0 on success, otherwise a Win32 error code
  */
-static UINT xf_rail_server_language_bar_info(RailClientContext* context,
-                                             const RAIL_LANGBAR_INFO_ORDER* langBarInfo)
+static UINT
+xf_rail_server_language_bar_info(WINPR_ATTR_UNUSED RailClientContext* context,
+                                 WINPR_ATTR_UNUSED const RAIL_LANGBAR_INFO_ORDER* langBarInfo)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return CHANNEL_RC_OK;
 }
 
@@ -1094,9 +1245,11 @@ static UINT xf_rail_server_language_bar_info(RailClientContext* context,
  *
  * @return 0 on success, otherwise a Win32 error code
  */
-static UINT xf_rail_server_get_appid_response(RailClientContext* context,
-                                              const RAIL_GET_APPID_RESP_ORDER* getAppIdResp)
+static UINT
+xf_rail_server_get_appid_response(WINPR_ATTR_UNUSED RailClientContext* context,
+                                  WINPR_ATTR_UNUSED const RAIL_GET_APPID_RESP_ORDER* getAppIdResp)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return CHANNEL_RC_OK;
 }
 
@@ -1139,8 +1292,6 @@ int xf_rail_init(xfContext* xfc, RailClientContext* rail)
 	rail->custom = (void*)xfc;
 	rail->ServerExecuteResult = xf_rail_server_execute_result;
 	rail->ServerSystemParam = xf_rail_server_system_param;
-	rail->ServerHandshake = xf_rail_server_handshake;
-	rail->ServerHandshakeEx = xf_rail_server_handshake_ex;
 	rail->ServerLocalMoveSize = xf_rail_server_local_move_size;
 	rail->ServerMinMaxInfo = xf_rail_server_min_max_info;
 	rail->ServerLanguageBarInfo = xf_rail_server_language_bar_info;
@@ -1178,54 +1329,55 @@ int xf_rail_uninit(xfContext* xfc, RailClientContext* rail)
 
 	if (xfc->rail)
 	{
-		xfc->rail->custom = NULL;
-		xfc->rail = NULL;
+		xfc->rail->custom = nullptr;
+		xfc->rail = nullptr;
 	}
 
 	if (xfc->railWindows)
 	{
 		HashTable_Free(xfc->railWindows);
-		xfc->railWindows = NULL;
+		xfc->railWindows = nullptr;
 	}
 
 	if (xfc->railIconCache)
 	{
 		RailIconCache_Free(xfc->railIconCache);
-		xfc->railIconCache = NULL;
+		xfc->railIconCache = nullptr;
 	}
 
 	return 1;
 }
 
-xfAppWindow* xf_rail_add_window(xfContext* xfc, UINT64 id, UINT32 x, UINT32 y, UINT32 width,
+xfAppWindow* xf_rail_add_window(xfContext* xfc, UINT64 id, INT32 x, INT32 y, UINT32 width,
                                 UINT32 height, UINT32 surfaceId)
 {
-	xfAppWindow* appWindow = NULL;
-
 	if (!xfc)
-		return NULL;
+		return nullptr;
 
-	appWindow = (xfAppWindow*)calloc(1, sizeof(xfAppWindow));
+	xfAppWindow* appWindow = (xfAppWindow*)calloc(1, sizeof(xfAppWindow));
 
 	if (!appWindow)
-		return NULL;
+		return nullptr;
 
 	appWindow->xfc = xfc;
 	appWindow->windowId = id;
 	appWindow->surfaceId = surfaceId;
-	appWindow->x = WINPR_ASSERTING_INT_CAST(int, x);
-	appWindow->y = WINPR_ASSERTING_INT_CAST(int, y);
+	appWindow->x = x;
+	appWindow->y = y;
 	appWindow->width = WINPR_ASSERTING_INT_CAST(int, width);
 	appWindow->height = WINPR_ASSERTING_INT_CAST(int, height);
 
+	xf_AppWindowsLock(xfc);
 	if (!xf_AppWindowCreate(xfc, appWindow))
 		goto fail;
+
 	if (!HashTable_Insert(xfc->railWindows, &appWindow->windowId, (void*)appWindow))
 		goto fail;
 	return appWindow;
 fail:
 	rail_window_free(appWindow);
-	return NULL;
+	xf_AppWindowsUnlock(xfc);
+	return nullptr;
 }
 
 BOOL xf_rail_del_window(xfContext* xfc, UINT64 id)
@@ -1236,16 +1388,20 @@ BOOL xf_rail_del_window(xfContext* xfc, UINT64 id)
 	if (!xfc->railWindows)
 		return FALSE;
 
-	return HashTable_Remove(xfc->railWindows, &id);
+	xf_lock_x11(xfc);
+	const BOOL res = HashTable_Remove(xfc->railWindows, &id);
+	xf_unlock_x11(xfc);
+	return res;
 }
 
-xfAppWindow* xf_rail_get_window(xfContext* xfc, UINT64 id)
+void xf_rail_return_windowFrom(xfAppWindow* window, BOOL alreadyLocked, const char* file,
+                               const char* fkt, size_t line)
 {
-	if (!xfc)
-		return NULL;
+	if (!window)
+		return;
 
-	if (!xfc->railWindows)
-		return FALSE;
+	if (alreadyLocked)
+		return;
 
-	return HashTable_GetItemValue(xfc->railWindows, &id);
+	xfAppWindowsUnlockFrom(window->xfc, file, fkt, line);
 }

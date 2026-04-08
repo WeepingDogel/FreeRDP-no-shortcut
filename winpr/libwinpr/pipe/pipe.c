@@ -68,7 +68,7 @@
  * descriptor gets closed and the entry is removed from the list.
  */
 
-static wArrayList* g_NamedPipeServerSockets = NULL;
+static wArrayList* g_NamedPipeServerSockets = nullptr;
 
 typedef struct
 {
@@ -113,7 +113,7 @@ static BOOL PipeRead(PVOID Object, LPVOID lpBuffer, DWORD nNumberOfBytesToRead,
                      LPDWORD lpNumberOfBytesRead, LPOVERLAPPED lpOverlapped)
 {
 	SSIZE_T io_status = 0;
-	WINPR_PIPE* pipe = NULL;
+	WINPR_PIPE* pipe = nullptr;
 	BOOL status = TRUE;
 
 	if (lpOverlapped)
@@ -154,7 +154,7 @@ static BOOL PipeWrite(PVOID Object, LPCVOID lpBuffer, DWORD nNumberOfBytesToWrit
                       LPDWORD lpNumberOfBytesWritten, LPOVERLAPPED lpOverlapped)
 {
 	SSIZE_T io_status = 0;
-	WINPR_PIPE* pipe = NULL;
+	WINPR_PIPE* pipe = nullptr;
 
 	if (lpOverlapped)
 	{
@@ -180,25 +180,25 @@ static BOOL PipeWrite(PVOID Object, LPCVOID lpBuffer, DWORD nNumberOfBytesToWrit
 static HANDLE_OPS ops = { PipeIsHandled,
 	                      PipeCloseHandle,
 	                      PipeGetFd,
-	                      NULL, /* CleanupHandle */
+	                      nullptr, /* CleanupHandle */
 	                      PipeRead,
-	                      NULL, /* FileReadEx */
-	                      NULL, /* FileReadScatter */
+	                      nullptr, /* FileReadEx */
+	                      nullptr, /* FileReadScatter */
 	                      PipeWrite,
-	                      NULL, /* FileWriteEx */
-	                      NULL, /* FileWriteGather */
-	                      NULL, /* FileGetFileSize */
-	                      NULL, /*  FlushFileBuffers */
-	                      NULL, /* FileSetEndOfFile */
-	                      NULL, /* FileSetFilePointer */
-	                      NULL, /* SetFilePointerEx */
-	                      NULL, /* FileLockFile */
-	                      NULL, /* FileLockFileEx */
-	                      NULL, /* FileUnlockFile */
-	                      NULL, /* FileUnlockFileEx */
-	                      NULL  /* SetFileTime */
+	                      nullptr, /* FileWriteEx */
+	                      nullptr, /* FileWriteGather */
+	                      nullptr, /* FileGetFileSize */
+	                      nullptr, /*  FlushFileBuffers */
+	                      nullptr, /* FileSetEndOfFile */
+	                      nullptr, /* FileSetFilePointer */
+	                      nullptr, /* SetFilePointerEx */
+	                      nullptr, /* FileLockFile */
+	                      nullptr, /* FileLockFileEx */
+	                      nullptr, /* FileUnlockFile */
+	                      nullptr, /* FileUnlockFileEx */
+	                      nullptr  /* SetFileTime */
 	                      ,
-	                      NULL };
+	                      nullptr };
 
 static BOOL NamedPipeIsHandled(HANDLE handle)
 {
@@ -251,17 +251,9 @@ BOOL NamedPipeRead(PVOID Object, LPVOID lpBuffer, DWORD nNumberOfBytesToRead,
                    LPDWORD lpNumberOfBytesRead, LPOVERLAPPED lpOverlapped)
 {
 	SSIZE_T io_status = 0;
-	WINPR_NAMED_PIPE* pipe = NULL;
 	BOOL status = TRUE;
 
-	if (lpOverlapped)
-	{
-		WLog_ERR(TAG, "WinPR does not support the lpOverlapped parameter");
-		SetLastError(ERROR_NOT_SUPPORTED);
-		return FALSE;
-	}
-
-	pipe = (WINPR_NAMED_PIPE*)Object;
+	WINPR_NAMED_PIPE* pipe = (WINPR_NAMED_PIPE*)Object;
 
 	if (!(pipe->dwFlagsAndAttributes & FILE_FLAG_OVERLAPPED))
 	{
@@ -301,7 +293,11 @@ BOOL NamedPipeRead(PVOID Object, LPVOID lpBuffer, DWORD nNumberOfBytesToRead,
 	{
 		/* Overlapped I/O */
 		if (!lpOverlapped)
+		{
+			WLog_ERR(TAG, "requires lpOverlapped != nullptr as FILE_FLAG_OVERLAPPED is set");
+			SetLastError(ERROR_NOT_SUPPORTED);
 			return FALSE;
+		}
 
 		if (pipe->clientfd == -1)
 			return FALSE;
@@ -310,7 +306,7 @@ BOOL NamedPipeRead(PVOID Object, LPVOID lpBuffer, DWORD nNumberOfBytesToRead,
 #ifdef WINPR_HAVE_SYS_AIO_H
 		{
 			int aio_status;
-			struct aiocb cb = { 0 };
+			struct aiocb cb = WINPR_C_ARRAY_INIT;
 
 			cb.aio_fildes = pipe->clientfd;
 			cb.aio_buf = lpBuffer;
@@ -344,7 +340,7 @@ BOOL NamedPipeWrite(PVOID Object, LPCVOID lpBuffer, DWORD nNumberOfBytesToWrite,
                     LPDWORD lpNumberOfBytesWritten, LPOVERLAPPED lpOverlapped)
 {
 	SSIZE_T io_status = 0;
-	WINPR_NAMED_PIPE* pipe = NULL;
+	WINPR_NAMED_PIPE* pipe = nullptr;
 	BOOL status = TRUE;
 
 	if (lpOverlapped)
@@ -397,7 +393,7 @@ BOOL NamedPipeWrite(PVOID Object, LPCVOID lpBuffer, DWORD nNumberOfBytesToWrite,
 		pipe->lpOverlapped = lpOverlapped;
 #ifdef WINPR_HAVE_SYS_AIO_H
 		{
-			struct aiocb cb = { 0 };
+			struct aiocb cb = WINPR_C_ARRAY_INIT;
 
 			cb.aio_fildes = pipe->clientfd;
 			cb.aio_buf = (void*)lpBuffer;
@@ -438,24 +434,24 @@ BOOL NamedPipeWrite(PVOID Object, LPCVOID lpBuffer, DWORD nNumberOfBytesToWrite,
 static HANDLE_OPS namedOps = { NamedPipeIsHandled,
 	                           NamedPipeCloseHandle,
 	                           NamedPipeGetFd,
-	                           NULL, /* CleanupHandle */
+	                           nullptr, /* CleanupHandle */
 	                           NamedPipeRead,
-	                           NULL,
-	                           NULL,
+	                           nullptr,
+	                           nullptr,
 	                           NamedPipeWrite,
-	                           NULL,
-	                           NULL,
-	                           NULL,
-	                           NULL,
-	                           NULL,
-	                           NULL,
-	                           NULL,
-	                           NULL,
-	                           NULL,
-	                           NULL,
-	                           NULL,
-	                           NULL,
-	                           NULL };
+	                           nullptr,
+	                           nullptr,
+	                           nullptr,
+	                           nullptr,
+	                           nullptr,
+	                           nullptr,
+	                           nullptr,
+	                           nullptr,
+	                           nullptr,
+	                           nullptr,
+	                           nullptr,
+	                           nullptr,
+	                           nullptr };
 
 static BOOL InitWinPRPipeModule(void)
 {
@@ -463,7 +459,7 @@ static BOOL InitWinPRPipeModule(void)
 		return TRUE;
 
 	g_NamedPipeServerSockets = ArrayList_New(FALSE);
-	return g_NamedPipeServerSockets != NULL;
+	return g_NamedPipeServerSockets != nullptr;
 }
 
 /*
@@ -473,18 +469,20 @@ static BOOL InitWinPRPipeModule(void)
 BOOL CreatePipe(PHANDLE hReadPipe, PHANDLE hWritePipe, LPSECURITY_ATTRIBUTES lpPipeAttributes,
                 DWORD nSize)
 {
-	int pipe_fd[2];
-	WINPR_PIPE* pReadPipe = NULL;
-	WINPR_PIPE* pWritePipe = NULL;
+	int pipe_fd[] = { -1, -1 };
+	WINPR_PIPE* pReadPipe = nullptr;
+	WINPR_PIPE* pWritePipe = nullptr;
 
 	WINPR_UNUSED(lpPipeAttributes);
 	WINPR_UNUSED(nSize);
 
-	pipe_fd[0] = -1;
-	pipe_fd[1] = -1;
-
 	if (pipe(pipe_fd) < 0)
 	{
+		if (pipe_fd[0] >= 0)
+			close(pipe_fd[0]);
+		if (pipe_fd[1] >= 0)
+			close(pipe_fd[1]);
+
 		WLog_ERR(TAG, "failed to create pipe");
 		return FALSE;
 	}
@@ -494,6 +492,10 @@ BOOL CreatePipe(PHANDLE hReadPipe, PHANDLE hWritePipe, LPSECURITY_ATTRIBUTES lpP
 
 	if (!pReadPipe || !pWritePipe)
 	{
+		if (pipe_fd[0] >= 0)
+			close(pipe_fd[0]);
+		if (pipe_fd[1] >= 0)
+			close(pipe_fd[1]);
 		free(pReadPipe);
 		free(pWritePipe);
 		return FALSE;
@@ -516,7 +518,7 @@ BOOL CreatePipe(PHANDLE hReadPipe, PHANDLE hWritePipe, LPSECURITY_ATTRIBUTES lpP
 
 static void winpr_unref_named_pipe(WINPR_NAMED_PIPE* pNamedPipe)
 {
-	NamedPipeServerSocketEntry* baseSocket = NULL;
+	NamedPipeServerSocketEntry* baseSocket = nullptr;
 
 	if (!pNamedPipe)
 		return;
@@ -558,10 +560,10 @@ HANDLE CreateNamedPipeA(LPCSTR lpName, DWORD dwOpenMode, DWORD dwPipeMode, DWORD
                         DWORD nOutBufferSize, DWORD nInBufferSize, DWORD nDefaultTimeOut,
                         LPSECURITY_ATTRIBUTES lpSecurityAttributes)
 {
-	char* lpPipePath = NULL;
-	WINPR_NAMED_PIPE* pNamedPipe = NULL;
+	char* lpPipePath = nullptr;
+	WINPR_NAMED_PIPE* pNamedPipe = nullptr;
 	int serverfd = -1;
-	NamedPipeServerSocketEntry* baseSocket = NULL;
+	NamedPipeServerSocketEntry* baseSocket = nullptr;
 
 	WINPR_UNUSED(lpSecurityAttributes);
 
@@ -625,14 +627,14 @@ HANDLE CreateNamedPipeA(LPCSTR lpName, DWORD dwOpenMode, DWORD dwPipeMode, DWORD
 	/* If this is the first instance of the named pipe... */
 	if (serverfd == -1)
 	{
-		struct sockaddr_un s = { 0 };
+		struct sockaddr_un s = WINPR_C_ARRAY_INIT;
 		/* Create the UNIX domain socket and start listening. */
 		if (!(lpPipePath = GetNamedPipeUnixDomainSocketBaseFilePathA()))
 			goto out;
 
 		if (!winpr_PathFileExists(lpPipePath))
 		{
-			if (!CreateDirectoryA(lpPipePath, 0))
+			if (!CreateDirectoryA(lpPipePath, nullptr))
 			{
 				free(lpPipePath);
 				goto out;
@@ -648,7 +650,7 @@ HANDLE CreateNamedPipeA(LPCSTR lpName, DWORD dwOpenMode, DWORD dwPipeMode, DWORD
 
 		if ((serverfd = socket(AF_UNIX, SOCK_STREAM, 0)) == -1)
 		{
-			char ebuffer[256] = { 0 };
+			char ebuffer[256] = WINPR_C_ARRAY_INIT;
 			WLog_ERR(TAG, "CreateNamedPipeA: socket error, %s",
 			         winpr_strerror(errno, ebuffer, sizeof(ebuffer)));
 			goto out;
@@ -659,7 +661,7 @@ HANDLE CreateNamedPipeA(LPCSTR lpName, DWORD dwOpenMode, DWORD dwPipeMode, DWORD
 
 		if (bind(serverfd, (struct sockaddr*)&s, sizeof(struct sockaddr_un)) == -1)
 		{
-			char ebuffer[256] = { 0 };
+			char ebuffer[256] = WINPR_C_ARRAY_INIT;
 			WLog_ERR(TAG, "CreateNamedPipeA: bind error, %s",
 			         winpr_strerror(errno, ebuffer, sizeof(ebuffer)));
 			goto out;
@@ -667,7 +669,7 @@ HANDLE CreateNamedPipeA(LPCSTR lpName, DWORD dwOpenMode, DWORD dwPipeMode, DWORD
 
 		if (listen(serverfd, 2) == -1)
 		{
-			char ebuffer[256] = { 0 };
+			char ebuffer[256] = WINPR_C_ARRAY_INIT;
 			WLog_ERR(TAG, "CreateNamedPipeA: listen error, %s",
 			         winpr_strerror(errno, ebuffer, sizeof(ebuffer)));
 			goto out;
@@ -706,13 +708,8 @@ HANDLE CreateNamedPipeA(LPCSTR lpName, DWORD dwOpenMode, DWORD dwPipeMode, DWORD
 
 	if (dwOpenMode & FILE_FLAG_OVERLAPPED)
 	{
-#if 0
-		int flags = fcntl(pNamedPipe->serverfd, F_GETFL);
-
-		if (flags != -1)
-			fcntl(pNamedPipe->serverfd, F_SETFL, flags | O_NONBLOCK);
-
-#endif
+		// TODO: Implement
+		WLog_ERR(TAG, "TODO: implement this");
 	}
 
 	// NOLINTNEXTLINE(clang-analyzer-unix.Malloc): ArrayList_Append takes ownership of baseSocket
@@ -728,20 +725,23 @@ out:
 	return INVALID_HANDLE_VALUE;
 }
 
-HANDLE CreateNamedPipeW(LPCWSTR lpName, DWORD dwOpenMode, DWORD dwPipeMode, DWORD nMaxInstances,
-                        DWORD nOutBufferSize, DWORD nInBufferSize, DWORD nDefaultTimeOut,
-                        LPSECURITY_ATTRIBUTES lpSecurityAttributes)
+HANDLE CreateNamedPipeW(WINPR_ATTR_UNUSED LPCWSTR lpName, WINPR_ATTR_UNUSED DWORD dwOpenMode,
+                        WINPR_ATTR_UNUSED DWORD dwPipeMode, WINPR_ATTR_UNUSED DWORD nMaxInstances,
+                        WINPR_ATTR_UNUSED DWORD nOutBufferSize,
+                        WINPR_ATTR_UNUSED DWORD nInBufferSize,
+                        WINPR_ATTR_UNUSED DWORD nDefaultTimeOut,
+                        WINPR_ATTR_UNUSED LPSECURITY_ATTRIBUTES lpSecurityAttributes)
 {
 	WLog_ERR(TAG, "is not implemented");
 	SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-	return NULL;
+	return nullptr;
 }
 
 BOOL ConnectNamedPipe(HANDLE hNamedPipe, LPOVERLAPPED lpOverlapped)
 {
 	int status = 0;
 	socklen_t length = 0;
-	WINPR_NAMED_PIPE* pNamedPipe = NULL;
+	WINPR_NAMED_PIPE* pNamedPipe = nullptr;
 
 	if (lpOverlapped)
 	{
@@ -757,7 +757,7 @@ BOOL ConnectNamedPipe(HANDLE hNamedPipe, LPOVERLAPPED lpOverlapped)
 
 	if (!(pNamedPipe->dwFlagsAndAttributes & FILE_FLAG_OVERLAPPED))
 	{
-		struct sockaddr_un s = { 0 };
+		struct sockaddr_un s = WINPR_C_ARRAY_INIT;
 		length = sizeof(struct sockaddr_un);
 		status = accept(pNamedPipe->serverfd, (struct sockaddr*)&s, &length);
 
@@ -782,7 +782,7 @@ BOOL ConnectNamedPipe(HANDLE hNamedPipe, LPOVERLAPPED lpOverlapped)
 		/* synchronous behavior */
 		lpOverlapped->Internal = 2;
 		lpOverlapped->InternalHigh = (ULONG_PTR)0;
-		lpOverlapped->DUMMYUNIONNAME.Pointer = (PVOID)NULL;
+		lpOverlapped->DUMMYUNIONNAME.Pointer = (PVOID) nullptr;
 		(void)SetEvent(lpOverlapped->hEvent);
 	}
 
@@ -791,7 +791,7 @@ BOOL ConnectNamedPipe(HANDLE hNamedPipe, LPOVERLAPPED lpOverlapped)
 
 BOOL DisconnectNamedPipe(HANDLE hNamedPipe)
 {
-	WINPR_NAMED_PIPE* pNamedPipe = NULL;
+	WINPR_NAMED_PIPE* pNamedPipe = nullptr;
 	pNamedPipe = (WINPR_NAMED_PIPE*)hNamedPipe;
 
 	if (pNamedPipe->clientfd != -1)
@@ -803,17 +803,21 @@ BOOL DisconnectNamedPipe(HANDLE hNamedPipe)
 	return TRUE;
 }
 
-BOOL PeekNamedPipe(HANDLE hNamedPipe, LPVOID lpBuffer, DWORD nBufferSize, LPDWORD lpBytesRead,
-                   LPDWORD lpTotalBytesAvail, LPDWORD lpBytesLeftThisMessage)
+BOOL PeekNamedPipe(WINPR_ATTR_UNUSED HANDLE hNamedPipe, WINPR_ATTR_UNUSED LPVOID lpBuffer,
+                   WINPR_ATTR_UNUSED DWORD nBufferSize, WINPR_ATTR_UNUSED LPDWORD lpBytesRead,
+                   WINPR_ATTR_UNUSED LPDWORD lpTotalBytesAvail,
+                   WINPR_ATTR_UNUSED LPDWORD lpBytesLeftThisMessage)
 {
 	WLog_ERR(TAG, "Not implemented");
 	SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
 	return FALSE;
 }
 
-BOOL TransactNamedPipe(HANDLE hNamedPipe, LPVOID lpInBuffer, DWORD nInBufferSize,
-                       LPVOID lpOutBuffer, DWORD nOutBufferSize, LPDWORD lpBytesRead,
-                       LPOVERLAPPED lpOverlapped)
+BOOL TransactNamedPipe(WINPR_ATTR_UNUSED HANDLE hNamedPipe, WINPR_ATTR_UNUSED LPVOID lpInBuffer,
+                       WINPR_ATTR_UNUSED DWORD nInBufferSize, WINPR_ATTR_UNUSED LPVOID lpOutBuffer,
+                       WINPR_ATTR_UNUSED DWORD nOutBufferSize,
+                       WINPR_ATTR_UNUSED LPDWORD lpBytesRead,
+                       WINPR_ATTR_UNUSED LPOVERLAPPED lpOverlapped)
 {
 	WLog_ERR(TAG, "Not implemented");
 	SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
@@ -824,7 +828,7 @@ BOOL WaitNamedPipeA(LPCSTR lpNamedPipeName, DWORD nTimeOut)
 {
 	BOOL status = 0;
 	DWORD nWaitTime = 0;
-	char* lpFilePath = NULL;
+	char* lpFilePath = nullptr;
 	DWORD dwSleepInterval = 0;
 
 	if (!lpNamedPipeName)
@@ -858,7 +862,7 @@ BOOL WaitNamedPipeA(LPCSTR lpNamedPipeName, DWORD nTimeOut)
 	return status;
 }
 
-BOOL WaitNamedPipeW(LPCWSTR lpNamedPipeName, DWORD nTimeOut)
+BOOL WaitNamedPipeW(WINPR_ATTR_UNUSED LPCWSTR lpNamedPipeName, WINPR_ATTR_UNUSED DWORD nTimeOut)
 {
 	WLog_ERR(TAG, "Not implemented");
 	SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
@@ -872,7 +876,7 @@ BOOL SetNamedPipeHandleState(HANDLE hNamedPipe, LPDWORD lpMode, LPDWORD lpMaxCol
 {
 	int fd = 0;
 	int flags = 0;
-	WINPR_NAMED_PIPE* pNamedPipe = NULL;
+	WINPR_NAMED_PIPE* pNamedPipe = nullptr;
 	pNamedPipe = (WINPR_NAMED_PIPE*)hNamedPipe;
 
 	if (lpMode)
@@ -908,23 +912,25 @@ BOOL SetNamedPipeHandleState(HANDLE hNamedPipe, LPDWORD lpMode, LPDWORD lpMaxCol
 	return TRUE;
 }
 
-BOOL ImpersonateNamedPipeClient(HANDLE hNamedPipe)
+BOOL ImpersonateNamedPipeClient(WINPR_ATTR_UNUSED HANDLE hNamedPipe)
 {
 	WLog_ERR(TAG, "Not implemented");
 	SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
 	return FALSE;
 }
 
-BOOL GetNamedPipeClientComputerNameA(HANDLE Pipe, LPCSTR ClientComputerName,
-                                     ULONG ClientComputerNameLength)
+BOOL GetNamedPipeClientComputerNameA(WINPR_ATTR_UNUSED HANDLE Pipe,
+                                     WINPR_ATTR_UNUSED LPCSTR ClientComputerName,
+                                     WINPR_ATTR_UNUSED ULONG ClientComputerNameLength)
 {
 	WLog_ERR(TAG, "Not implemented");
 	SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
 	return FALSE;
 }
 
-BOOL GetNamedPipeClientComputerNameW(HANDLE Pipe, LPCWSTR ClientComputerName,
-                                     ULONG ClientComputerNameLength)
+BOOL GetNamedPipeClientComputerNameW(WINPR_ATTR_UNUSED HANDLE Pipe,
+                                     WINPR_ATTR_UNUSED LPCWSTR ClientComputerName,
+                                     WINPR_ATTR_UNUSED ULONG ClientComputerNameLength)
 {
 	WLog_ERR(TAG, "Not implemented");
 	SetLastError(ERROR_CALL_NOT_IMPLEMENTED);

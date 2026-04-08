@@ -78,11 +78,11 @@ struct winpr_rc4_ctx_private_st
 static WINPR_RC4_CTX* winpr_RC4_New_Internal(const BYTE* key, size_t keylen, BOOL override_fips)
 {
 	if (!key || (keylen == 0))
-		return NULL;
+		return nullptr;
 
 	WINPR_RC4_CTX* ctx = (WINPR_RC4_CTX*)calloc(1, sizeof(WINPR_RC4_CTX));
 	if (!ctx)
-		return NULL;
+		return nullptr;
 
 #if defined(WITH_INTERNAL_RC4)
 	WINPR_UNUSED(override_fips);
@@ -90,7 +90,7 @@ static WINPR_RC4_CTX* winpr_RC4_New_Internal(const BYTE* key, size_t keylen, BOO
 	if (!ctx->ictx)
 		goto fail;
 #elif defined(WITH_OPENSSL)
-	const EVP_CIPHER* evp = NULL;
+	const EVP_CIPHER* evp = nullptr;
 
 	if (keylen > INT_MAX)
 		goto fail;
@@ -105,10 +105,10 @@ static WINPR_RC4_CTX* winpr_RC4_New_Internal(const BYTE* key, size_t keylen, BOO
 		goto fail;
 
 	EVP_CIPHER_CTX_reset(ctx->ctx);
-	if (EVP_EncryptInit_ex(ctx->ctx, evp, NULL, NULL, NULL) != 1)
+	if (EVP_EncryptInit_ex(ctx->ctx, evp, nullptr, nullptr, nullptr) != 1)
 		goto fail;
 
-		/* EVP_CIPH_FLAG_NON_FIPS_ALLOW does not exist before openssl 1.0.1 */
+	/* EVP_CIPH_FLAG_NON_FIPS_ALLOW does not exist before openssl 1.0.1 */
 #if !(OPENSSL_VERSION_NUMBER < 0x10001000L)
 
 	if (override_fips == TRUE)
@@ -116,7 +116,7 @@ static WINPR_RC4_CTX* winpr_RC4_New_Internal(const BYTE* key, size_t keylen, BOO
 
 #endif
 	EVP_CIPHER_CTX_set_key_length(ctx->ctx, (int)keylen);
-	if (EVP_EncryptInit_ex(ctx->ctx, NULL, NULL, key, NULL) != 1)
+	if (EVP_EncryptInit_ex(ctx->ctx, nullptr, nullptr, key, nullptr) != 1)
 		goto fail;
 #endif
 	return ctx;
@@ -127,7 +127,7 @@ fail:
 
 	winpr_RC4_Free(ctx);
 	WINPR_PRAGMA_DIAG_POP
-	return NULL;
+	return nullptr;
 }
 
 WINPR_RC4_CTX* winpr_RC4_New_Allow_FIPS(const void* key, size_t keylen)
@@ -153,9 +153,7 @@ BOOL winpr_RC4_Update(WINPR_RC4_CTX* ctx, size_t length, const void* input, void
 		return FALSE;
 
 	WINPR_ASSERT(ctx);
-	if (EVP_CipherUpdate(ctx->ctx, output, &outputLength, input, (int)length) != 1)
-		return FALSE;
-	return TRUE;
+	return EVP_CipherUpdate(ctx->ctx, output, &outputLength, input, (int)length) == 1;
 #endif
 	return FALSE;
 }
@@ -251,9 +249,9 @@ static int cipher_compare(const void* a, const void* b)
 	return *cipher > map->md ? 1 : -1;
 }
 
-const char* winpr_cipher_type_to_string(WINPR_CIPHER_TYPE cipher)
+const char* winpr_cipher_type_to_string(WINPR_CIPHER_TYPE md)
 {
-	WINPR_CIPHER_TYPE lc = cipher;
+	WINPR_CIPHER_TYPE lc = md;
 	const struct cipher_map* ret = bsearch(&lc, s_cipher_map, ARRAYSIZE(s_cipher_map),
 	                                       sizeof(struct cipher_map), cipher_compare);
 	if (!ret)
@@ -280,7 +278,7 @@ WINPR_CIPHER_TYPE winpr_cipher_type_from_string(const char* name)
 #if defined(WITH_OPENSSL)
 static const EVP_CIPHER* winpr_openssl_get_evp_cipher(WINPR_CIPHER_TYPE cipher)
 {
-	const EVP_CIPHER* evp = NULL;
+	const EVP_CIPHER* evp = nullptr;
 
 	switch (cipher)
 	{
@@ -574,26 +572,28 @@ mbedtls_cipher_type_t winpr_mbedtls_get_cipher_type(int cipher)
 }
 #endif
 
+#if !defined(WITHOUT_FREERDP_3x_DEPRECATED)
 WINPR_CIPHER_CTX* winpr_Cipher_New(WINPR_CIPHER_TYPE cipher, WINPR_CRYPTO_OPERATION op,
                                    const void* key, const void* iv)
 {
 	return winpr_Cipher_NewEx(cipher, op, key, 0, iv, 0);
 }
+#endif
 
-WINPR_API WINPR_CIPHER_CTX* winpr_Cipher_NewEx(WINPR_CIPHER_TYPE cipher, WINPR_CRYPTO_OPERATION op,
-                                               const void* key, size_t keylen, const void* iv,
-                                               size_t ivlen)
+WINPR_API WINPR_ATTR_NODISCARD WINPR_CIPHER_CTX*
+winpr_Cipher_NewEx(WINPR_CIPHER_TYPE cipher, WINPR_CRYPTO_OPERATION op, const void* key,
+                   WINPR_ATTR_UNUSED size_t keylen, const void* iv, WINPR_ATTR_UNUSED size_t ivlen)
 {
 	if (cipher == WINPR_CIPHER_ARC4_128)
 	{
 		WLog_ERR(TAG,
 		         "WINPR_CIPHER_ARC4_128 (RC4) cipher not supported, use winpr_RC4_new instead");
-		return NULL;
+		return nullptr;
 	}
 
 	WINPR_CIPHER_CTX* ctx = calloc(1, sizeof(WINPR_CIPHER_CTX));
 	if (!ctx)
-		return NULL;
+		return nullptr;
 
 	ctx->cipher = cipher;
 	ctx->op = op;
@@ -607,31 +607,11 @@ WINPR_API WINPR_CIPHER_CTX* winpr_Cipher_NewEx(WINPR_CIPHER_TYPE cipher, WINPR_C
 	if (!ctx->ectx)
 		goto fail;
 
-#if 0
-	if (keylen != 0)
 	{
-		WINPR_ASSERT(keylen <= INT32_MAX);
-		const int len = EVP_CIPHER_CTX_key_length(ctx->ectx);
-		if ((len > 0) && (len != keylen))
-		{
-			if (EVP_CIPHER_CTX_set_key_length(ctx->ectx, (int)keylen) != 1)
-				goto fail;
-		}
-	}
-
-	if (ivlen != 0)
-	{
-		WINPR_ASSERT(ivlen <= INT32_MAX);
-		const int len = EVP_CIPHER_CTX_iv_length(ctx->ectx);
-		if ((len > 0) && (ivlen != len))
+		const int operation = (op == WINPR_ENCRYPT) ? 1 : 0;
+		if (EVP_CipherInit_ex(ctx->ectx, evp, nullptr, key, iv, operation) != 1)
 			goto fail;
 	}
-#endif
-
-	const int operation = (op == WINPR_ENCRYPT) ? 1 : 0;
-
-	if (EVP_CipherInit_ex(ctx->ectx, evp, NULL, key, iv, operation) != 1)
-		goto fail;
 
 	EVP_CIPHER_CTX_set_padding(ctx->ectx, 0);
 
@@ -665,7 +645,7 @@ WINPR_API WINPR_CIPHER_CTX* winpr_Cipher_NewEx(WINPR_CIPHER_TYPE cipher, WINPR_C
 
 fail:
 	winpr_Cipher_Free(ctx);
-	return NULL;
+	return nullptr;
 }
 
 BOOL winpr_Cipher_SetPadding(WINPR_CIPHER_CTX* ctx, BOOL enabled)
@@ -775,8 +755,8 @@ int winpr_Cipher_BytesToKey(int cipher, WINPR_MD_TYPE md, const void* salt, cons
 	 * https://www.openssl.org/docs/manmaster/crypto/EVP_BytesToKey.html
 	 */
 #if defined(WITH_OPENSSL)
-	const EVP_MD* evp_md = NULL;
-	const EVP_CIPHER* evp_cipher = NULL;
+	const EVP_MD* evp_md = nullptr;
+	const EVP_CIPHER* evp_cipher = nullptr;
 	evp_md = winpr_openssl_get_evp_md(md);
 	evp_cipher = winpr_openssl_get_evp_cipher(WINPR_ASSERTING_INT_CAST(WINPR_CIPHER_TYPE, cipher));
 	WINPR_ASSERT(datal <= INT_MAX);

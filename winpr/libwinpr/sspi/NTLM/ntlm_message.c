@@ -133,7 +133,7 @@ static void ntlm_print_negotiate_flags(UINT32 flags)
 	{
 		if ((flags >> i) & 1)
 		{
-			const char* str = ntlm_get_negotiate_string(1 << i);
+			const char* str = ntlm_get_negotiate_string(1u << i);
 			WLog_VRB(TAG, "\t%s (%d),", str, (31 - i));
 		}
 	}
@@ -254,7 +254,7 @@ static BOOL ntlm_read_message_header(wStream* s, NTLM_MESSAGE_HEADER* header, UI
 
 	if (strncmp((char*)header->Signature, NTLM_SIGNATURE, 8) != 0)
 	{
-		char Signature[sizeof(header->Signature) * 3 + 1] = { 0 };
+		char Signature[sizeof(header->Signature) * 3 + 1] = WINPR_C_ARRAY_INIT;
 		winpr_BinToHexStringBuffer(header->Signature, sizeof(header->Signature), Signature,
 		                           sizeof(Signature), TRUE);
 
@@ -367,7 +367,8 @@ static BOOL ntlm_read_message_fields_buffer(wStream* s, NTLM_MESSAGE_FIELDS* fie
 			return FALSE;
 		}
 
-		Stream_SetPosition(s, fields->BufferOffset);
+		if (!Stream_SetPosition(s, fields->BufferOffset))
+			return FALSE;
 		Stream_Read(s, fields->Buffer, fields->Len);
 	}
 
@@ -381,7 +382,8 @@ static BOOL ntlm_write_message_fields_buffer(wStream* s, const NTLM_MESSAGE_FIEL
 
 	if (fields->Len > 0)
 	{
-		Stream_SetPosition(s, fields->BufferOffset);
+		if (!Stream_SetPosition(s, fields->BufferOffset))
+			return FALSE;
 		if (!NTLM_CheckAndLogRequiredCapacity(TAG, (s), fields->Len, "NTLM_MESSAGE_FIELDS::Len"))
 			return FALSE;
 
@@ -399,7 +401,7 @@ void ntlm_free_message_fields_buffer(NTLM_MESSAGE_FIELDS* fields)
 			free(fields->Buffer);
 			fields->Len = 0;
 			fields->MaxLen = 0;
-			fields->Buffer = NULL;
+			fields->Buffer = nullptr;
 			fields->BufferOffset = 0;
 		}
 	}
@@ -408,7 +410,7 @@ void ntlm_free_message_fields_buffer(NTLM_MESSAGE_FIELDS* fields)
 static BOOL ntlm_read_negotiate_flags(wStream* s, UINT32* flags, UINT32 required, const char* name)
 {
 	UINT32 NegotiateFlags = 0;
-	char buffer[1024] = { 0 };
+	char buffer[1024] = WINPR_C_ARRAY_INIT;
 	WINPR_ASSERT(s);
 	WINPR_ASSERT(flags);
 	WINPR_ASSERT(name);
@@ -433,7 +435,7 @@ static BOOL ntlm_read_negotiate_flags(wStream* s, UINT32* flags, UINT32 required
 
 static BOOL ntlm_write_negotiate_flags(wStream* s, UINT32 flags, const char* name)
 {
-	char buffer[1024] = { 0 };
+	char buffer[1024] = WINPR_C_ARRAY_INIT;
 	WINPR_ASSERT(s);
 	WINPR_ASSERT(name);
 
@@ -448,7 +450,7 @@ static BOOL ntlm_write_negotiate_flags(wStream* s, UINT32 flags, const char* nam
 }
 
 static BOOL ntlm_read_message_integrity_check(wStream* s, size_t* offset, BYTE* data, size_t size,
-                                              const char* name)
+                                              WINPR_ATTR_UNUSED const char* name)
 {
 	WINPR_ASSERT(s);
 	WINPR_ASSERT(offset);
@@ -466,7 +468,7 @@ static BOOL ntlm_read_message_integrity_check(wStream* s, size_t* offset, BYTE* 
 }
 
 static BOOL ntlm_write_message_integrity_check(wStream* s, size_t offset, const BYTE* data,
-                                               size_t size, const char* name)
+                                               size_t size, WINPR_ATTR_UNUSED const char* name)
 {
 	size_t pos = 0;
 
@@ -480,22 +482,22 @@ static BOOL ntlm_write_message_integrity_check(wStream* s, size_t offset, const 
 	if (!NTLM_CheckAndLogRequiredCapacity(TAG, s, offset, "MessageIntegrityCheck::offset"))
 		return FALSE;
 
-	Stream_SetPosition(s, offset);
+	if (!Stream_SetPosition(s, offset))
+		return FALSE;
 	if (!NTLM_CheckAndLogRequiredCapacity(TAG, s, size, "MessageIntegrityCheck::size"))
 		return FALSE;
 
 	Stream_Write(s, data, size);
-	Stream_SetPosition(s, pos);
-	return TRUE;
+	return Stream_SetPosition(s, pos);
 }
 
 SECURITY_STATUS ntlm_read_NegotiateMessage(NTLM_CONTEXT* context, PSecBuffer buffer)
 {
 	wStream sbuffer;
-	wStream* s = NULL;
+	wStream* s = nullptr;
 	size_t length = 0;
-	const NTLM_NEGOTIATE_MESSAGE empty = { 0 };
-	NTLM_NEGOTIATE_MESSAGE* message = NULL;
+	const NTLM_NEGOTIATE_MESSAGE empty = WINPR_C_ARRAY_INIT;
+	NTLM_NEGOTIATE_MESSAGE* message = nullptr;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(buffer);
@@ -563,13 +565,13 @@ SECURITY_STATUS ntlm_read_NegotiateMessage(NTLM_CONTEXT* context, PSecBuffer buf
 	return SEC_I_CONTINUE_NEEDED;
 }
 
-SECURITY_STATUS ntlm_write_NegotiateMessage(NTLM_CONTEXT* context, const PSecBuffer buffer)
+SECURITY_STATUS ntlm_write_NegotiateMessage(NTLM_CONTEXT* context, SecBuffer* buffer)
 {
 	wStream sbuffer;
-	wStream* s = NULL;
+	wStream* s = nullptr;
 	size_t length = 0;
-	const NTLM_NEGOTIATE_MESSAGE empty = { 0 };
-	NTLM_NEGOTIATE_MESSAGE* message = NULL;
+	const NTLM_NEGOTIATE_MESSAGE empty = WINPR_C_ARRAY_INIT;
+	NTLM_NEGOTIATE_MESSAGE* message = nullptr;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(buffer);
@@ -611,7 +613,10 @@ SECURITY_STATUS ntlm_write_NegotiateMessage(NTLM_CONTEXT* context, const PSecBuf
 		message->NegotiateFlags |= NTLMSSP_NEGOTIATE_VERSION;
 
 	if (message->NegotiateFlags & NTLMSSP_NEGOTIATE_VERSION)
-		ntlm_get_version_info(&(message->Version));
+	{
+		if (!ntlm_get_version_info(&(message->Version)))
+			return SEC_E_INTERNAL_ERROR;
+	}
 
 	context->NegotiateFlags = message->NegotiateFlags;
 	/* Message Header (12 bytes) */
@@ -657,18 +662,19 @@ SECURITY_STATUS ntlm_read_ChallengeMessage(NTLM_CONTEXT* context, PSecBuffer buf
 {
 	SECURITY_STATUS status = SEC_E_INVALID_TOKEN;
 	wStream sbuffer;
-	wStream* s = NULL;
+	wStream* s = nullptr;
 	size_t length = 0;
 	size_t StartOffset = 0;
 	size_t PayloadOffset = 0;
-	NTLM_AV_PAIR* AvTimestamp = NULL;
-	const NTLM_CHALLENGE_MESSAGE empty = { 0 };
-	NTLM_CHALLENGE_MESSAGE* message = NULL;
+	NTLM_AV_PAIR* AvTimestamp = nullptr;
+	const NTLM_CHALLENGE_MESSAGE empty = WINPR_C_ARRAY_INIT;
+	NTLM_CHALLENGE_MESSAGE* message = nullptr;
 
 	if (!context || !buffer)
 		return SEC_E_INTERNAL_ERROR;
 
-	ntlm_generate_client_challenge(context);
+	if (!ntlm_generate_client_challenge(context))
+		return SEC_E_INTERNAL_ERROR;
 	message = &context->CHALLENGE_MESSAGE;
 	WINPR_ASSERT(message);
 
@@ -754,7 +760,7 @@ SECURITY_STATUS ntlm_read_ChallengeMessage(NTLM_CONTEXT* context, PSecBuffer buf
 	if (context->ChallengeMessage.pvBuffer)
 		CopyMemory(context->ChallengeMessage.pvBuffer, Stream_Buffer(s) + StartOffset, length);
 #if defined(WITH_DEBUG_NTLM)
-	ntlm_print_challenge_message(&context->ChallengeMessage, message, NULL);
+	ntlm_print_challenge_message(&context->ChallengeMessage, message, nullptr);
 #endif
 	/* AV_PAIRs */
 
@@ -770,24 +776,33 @@ SECURITY_STATUS ntlm_read_ChallengeMessage(NTLM_CONTEXT* context, PSecBuffer buf
 
 	ntlm_generate_timestamp(context); /* Timestamp */
 
-	const SECURITY_STATUS rc = ntlm_compute_lm_v2_response(context); /* LmChallengeResponse */
-	if (rc != SEC_E_OK)
 	{
-		status = rc;
-		goto fail;
+		const SECURITY_STATUS rc = ntlm_compute_lm_v2_response(context); /* LmChallengeResponse */
+		if (rc != SEC_E_OK)
+		{
+			status = rc;
+			goto fail;
+		}
 	}
 
-	const SECURITY_STATUS rc2 = ntlm_compute_ntlm_v2_response(context); /* NtChallengeResponse */
-	if (rc2 != SEC_E_OK)
 	{
-		status = rc2;
-		goto fail;
+		const SECURITY_STATUS rc2 =
+		    ntlm_compute_ntlm_v2_response(context); /* NtChallengeResponse */
+		if (rc2 != SEC_E_OK)
+		{
+			status = rc2;
+			goto fail;
+		}
 	}
 
-	ntlm_generate_key_exchange_key(context);     /* KeyExchangeKey */
-	ntlm_generate_random_session_key(context);   /* RandomSessionKey */
-	ntlm_generate_exported_session_key(context); /* ExportedSessionKey */
-	ntlm_encrypt_random_session_key(context);    /* EncryptedRandomSessionKey */
+	if (!ntlm_generate_key_exchange_key(context)) /* KeyExchangeKey */
+		goto fail;
+	if (!ntlm_generate_random_session_key(context)) /* RandomSessionKey */
+		goto fail;
+	if (!ntlm_generate_exported_session_key(context)) /* ExportedSessionKey */
+		goto fail;
+	if (!ntlm_encrypt_random_session_key(context)) /* EncryptedRandomSessionKey */
+		goto fail;
 
 	/* Generate signing keys */
 	status = SEC_E_ENCRYPT_FAILURE;
@@ -813,14 +828,14 @@ fail:
 	return status;
 }
 
-SECURITY_STATUS ntlm_write_ChallengeMessage(NTLM_CONTEXT* context, const PSecBuffer buffer)
+SECURITY_STATUS ntlm_write_ChallengeMessage(NTLM_CONTEXT* context, SecBuffer* buffer)
 {
 	wStream sbuffer;
-	wStream* s = NULL;
+	wStream* s = nullptr;
 	size_t length = 0;
 	UINT32 PayloadOffset = 0;
-	const NTLM_CHALLENGE_MESSAGE empty = { 0 };
-	NTLM_CHALLENGE_MESSAGE* message = NULL;
+	const NTLM_CHALLENGE_MESSAGE empty = WINPR_C_ARRAY_INIT;
+	NTLM_CHALLENGE_MESSAGE* message = nullptr;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(buffer);
@@ -835,8 +850,10 @@ SECURITY_STATUS ntlm_write_ChallengeMessage(NTLM_CONTEXT* context, const PSecBuf
 	if (!s)
 		return SEC_E_INTERNAL_ERROR;
 
-	ntlm_get_version_info(&(message->Version)); /* Version */
-	ntlm_generate_server_challenge(context);    /* Server Challenge */
+	if (!ntlm_get_version_info(&(message->Version))) /* Version */
+		return SEC_E_INTERNAL_ERROR;
+	if (!ntlm_generate_server_challenge(context)) /* Server Challenge */
+		return SEC_E_INTERNAL_ERROR;
 	ntlm_generate_timestamp(context);           /* Timestamp */
 
 	if (!ntlm_construct_challenge_target_info(context)) /* TargetInfo */
@@ -928,14 +945,14 @@ SECURITY_STATUS ntlm_read_AuthenticateMessage(NTLM_CONTEXT* context, PSecBuffer 
 {
 	SECURITY_STATUS status = SEC_E_INVALID_TOKEN;
 	wStream sbuffer;
-	wStream* s = NULL;
+	wStream* s = nullptr;
 	size_t length = 0;
 	UINT32 flags = 0;
-	NTLM_AV_PAIR* AvFlags = NULL;
+	NTLM_AV_PAIR* AvFlags = nullptr;
 	size_t PayloadBufferOffset = 0;
-	const NTLM_AUTHENTICATE_MESSAGE empty = { 0 };
-	NTLM_AUTHENTICATE_MESSAGE* message = NULL;
-	SSPI_CREDENTIALS* credentials = NULL;
+	const NTLM_AUTHENTICATE_MESSAGE empty = WINPR_C_ARRAY_INIT;
+	NTLM_AUTHENTICATE_MESSAGE* message = nullptr;
+	SSPI_CREDENTIALS* credentials = nullptr;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(buffer);
@@ -981,8 +998,7 @@ SECURITY_STATUS ntlm_read_AuthenticateMessage(NTLM_CONTEXT* context, PSecBuffer 
 	if (!ntlm_read_negotiate_flags(s, &message->NegotiateFlags, 0, "NTLM_AUTHENTICATE_MESSAGE"))
 		goto fail;
 
-	context->NegotiateKeyExchange =
-	    (message->NegotiateFlags & NTLMSSP_NEGOTIATE_KEY_EXCH) ? TRUE : FALSE;
+	context->NegotiateKeyExchange = (message->NegotiateFlags & NTLMSSP_NEGOTIATE_KEY_EXCH) != 0;
 
 	if ((context->NegotiateKeyExchange && !message->EncryptedRandomSessionKey.Len) ||
 	    (!context->NegotiateKeyExchange && message->EncryptedRandomSessionKey.Len))
@@ -1064,7 +1080,8 @@ SECURITY_STATUS ntlm_read_AuthenticateMessage(NTLM_CONTEXT* context, PSecBuffer 
 
 	CopyMemory(context->AuthenticateMessage.pvBuffer, Stream_Buffer(s), length);
 	buffer->cbBuffer = (ULONG)length;
-	Stream_SetPosition(s, PayloadBufferOffset);
+	if (!Stream_SetPosition(s, PayloadBufferOffset))
+		goto fail;
 
 	if (flags & MSV_AV_FLAGS_MESSAGE_INTEGRITY_CHECK)
 	{
@@ -1078,7 +1095,7 @@ SECURITY_STATUS ntlm_read_AuthenticateMessage(NTLM_CONTEXT* context, PSecBuffer 
 	status = SEC_E_INTERNAL_ERROR;
 
 #if defined(WITH_DEBUG_NTLM)
-	ntlm_print_authenticate_message(&context->AuthenticateMessage, message, flags, NULL);
+	ntlm_print_authenticate_message(&context->AuthenticateMessage, message, flags, nullptr);
 #endif
 
 	if (message->UserName.Len > 0)
@@ -1111,23 +1128,29 @@ SECURITY_STATUS ntlm_read_AuthenticateMessage(NTLM_CONTEXT* context, PSecBuffer 
 			return rc;
 	}
 
-	const SECURITY_STATUS rc = ntlm_compute_ntlm_v2_response(context); /* NtChallengeResponse */
-	if (rc != SEC_E_OK)
-		return rc;
+	{
+		const SECURITY_STATUS rc = ntlm_compute_ntlm_v2_response(context); /* NtChallengeResponse */
+		if (rc != SEC_E_OK)
+			return rc;
+	}
 
 	/* KeyExchangeKey */
-	ntlm_generate_key_exchange_key(context);
+	if (!ntlm_generate_key_exchange_key(context))
+		return SEC_E_INTERNAL_ERROR;
 	/* EncryptedRandomSessionKey */
-	ntlm_decrypt_random_session_key(context);
+	if (!ntlm_decrypt_random_session_key(context))
+		return SEC_E_INTERNAL_ERROR;
 	/* ExportedSessionKey */
-	ntlm_generate_exported_session_key(context);
+	if (!ntlm_generate_exported_session_key(context))
+		return SEC_E_INTERNAL_ERROR;
 
 	if (flags & MSV_AV_FLAGS_MESSAGE_INTEGRITY_CHECK)
 	{
-		BYTE messageIntegrityCheck[16] = { 0 };
+		BYTE messageIntegrityCheck[16] = WINPR_C_ARRAY_INIT;
 
-		ntlm_compute_message_integrity_check(context, messageIntegrityCheck,
-		                                     sizeof(messageIntegrityCheck));
+		if (!ntlm_compute_message_integrity_check(context, messageIntegrityCheck,
+		                                          sizeof(messageIntegrityCheck)))
+			return SEC_E_INTERNAL_ERROR;
 		CopyMemory(
 		    &((PBYTE)context->AuthenticateMessage.pvBuffer)[context->MessageIntegrityCheckOffset],
 		    message->MessageIntegrityCheck, sizeof(message->MessageIntegrityCheck));
@@ -1212,15 +1235,15 @@ fail:
  * @param buffer The buffer to write
  */
 
-SECURITY_STATUS ntlm_write_AuthenticateMessage(NTLM_CONTEXT* context, const PSecBuffer buffer)
+SECURITY_STATUS ntlm_write_AuthenticateMessage(NTLM_CONTEXT* context, SecBuffer* buffer)
 {
 	wStream sbuffer;
-	wStream* s = NULL;
+	wStream* s = nullptr;
 	size_t length = 0;
 	UINT32 PayloadBufferOffset = 0;
-	const NTLM_AUTHENTICATE_MESSAGE empty = { 0 };
-	NTLM_AUTHENTICATE_MESSAGE* message = NULL;
-	SSPI_CREDENTIALS* credentials = NULL;
+	const NTLM_AUTHENTICATE_MESSAGE empty = WINPR_C_ARRAY_INIT;
+	NTLM_AUTHENTICATE_MESSAGE* message = nullptr;
+	SSPI_CREDENTIALS* credentials = nullptr;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(buffer);
@@ -1267,7 +1290,10 @@ SECURITY_STATUS ntlm_write_AuthenticateMessage(NTLM_CONTEXT* context, const PSec
 	message->NegotiateFlags |= NTLMSSP_NEGOTIATE_UNICODE;
 
 	if (message->NegotiateFlags & NTLMSSP_NEGOTIATE_VERSION)
-		ntlm_get_version_info(&(message->Version));
+	{
+		if (!ntlm_get_version_info(&(message->Version)))
+			return SEC_E_INTERNAL_ERROR;
+	}
 
 	if (message->NegotiateFlags & NTLMSSP_NEGOTIATE_WORKSTATION_SUPPLIED)
 	{
@@ -1278,11 +1304,11 @@ SECURITY_STATUS ntlm_write_AuthenticateMessage(NTLM_CONTEXT* context, const PSec
 	if (credentials->identity.DomainLength > 0)
 	{
 		message->NegotiateFlags |= NTLMSSP_NEGOTIATE_DOMAIN_SUPPLIED;
-		message->DomainName.Len = (UINT16)credentials->identity.DomainLength * 2;
+		message->DomainName.Len = (UINT16)credentials->identity.DomainLength * sizeof(WCHAR);
 		message->DomainName.Buffer = (BYTE*)credentials->identity.Domain;
 	}
 
-	message->UserName.Len = (UINT16)credentials->identity.UserLength * 2;
+	message->UserName.Len = (UINT16)credentials->identity.UserLength * sizeof(WCHAR);
 	message->UserName.Buffer = (BYTE*)credentials->identity.User;
 	message->LmChallengeResponse.Len = (UINT16)context->LmChallengeResponse.cbBuffer;
 	message->LmChallengeResponse.Buffer = (BYTE*)context->LmChallengeResponse.pvBuffer;
@@ -1343,7 +1369,7 @@ SECURITY_STATUS ntlm_write_AuthenticateMessage(NTLM_CONTEXT* context, const PSec
 
 	if (context->UseMIC)
 	{
-		const BYTE data[WINPR_MD5_DIGEST_LENGTH] = { 0 };
+		const BYTE data[WINPR_MD5_DIGEST_LENGTH] = WINPR_C_ARRAY_INIT;
 
 		context->MessageIntegrityCheckOffset = Stream_GetPosition(s);
 		if (!ntlm_write_message_integrity_check(s, Stream_GetPosition(s), data, sizeof(data),
@@ -1395,8 +1421,9 @@ SECURITY_STATUS ntlm_write_AuthenticateMessage(NTLM_CONTEXT* context, const PSec
 	if (context->UseMIC)
 	{
 		/* Message Integrity Check */
-		ntlm_compute_message_integrity_check(context, message->MessageIntegrityCheck,
-		                                     sizeof(message->MessageIntegrityCheck));
+		if (!ntlm_compute_message_integrity_check(context, message->MessageIntegrityCheck,
+		                                          sizeof(message->MessageIntegrityCheck)))
+			return SEC_E_INTERNAL_ERROR;
 		if (!ntlm_write_message_integrity_check(
 		        s, context->MessageIntegrityCheckOffset, message->MessageIntegrityCheck,
 		        sizeof(message->MessageIntegrityCheck), "NTLM_AUTHENTICATE_MESSAGE"))

@@ -63,7 +63,7 @@ static UINT64 scaleHighPrecision(UINT64 i, UINT32 numer, UINT32 denom)
 
 static UINT64 mac_get_time_ns(void)
 {
-	mach_timebase_info_data_t timebase = { 0 };
+	mach_timebase_info_data_t timebase = WINPR_C_ARRAY_INIT;
 	mach_timebase_info(&timebase);
 	UINT64 t = mach_absolute_time();
 	return scaleHighPrecision(t, timebase.numer, timebase.denom);
@@ -180,19 +180,19 @@ static DWORD GetNumberOfProcessors(void)
 #else
 		mib[1] = HW_AVAILCPU;
 #endif
-		sysctl(mib, 2, &numCPUs, &length, NULL, 0);
+		sysctl(mib, 2, &numCPUs, &length, nullptr, 0);
 
 		if (numCPUs < 1)
 		{
 			mib[1] = HW_NCPU;
-			sysctl(mib, 2, &numCPUs, &length, NULL, 0);
+			sysctl(mib, 2, &numCPUs, &length, nullptr, 0);
 
 			if (numCPUs < 1)
 				numCPUs = 1;
 		}
 	}
 #elif defined(__hpux)
-	numCPUs = (DWORD)mpctl(MPC_GETNUMSPUS, NULL, NULL);
+	numCPUs = (DWORD)mpctl(MPC_GETNUMSPUS, nullptr, nullptr);
 #elif defined(__sgi)
 	numCPUs = (DWORD)sysconf(_SC_NPROC_ONLN);
 #endif
@@ -227,7 +227,7 @@ static DWORD GetSystemPageSize(void)
 
 void GetSystemInfo(LPSYSTEM_INFO lpSystemInfo)
 {
-	const SYSTEM_INFO empty = { 0 };
+	const SYSTEM_INFO empty = WINPR_C_ARRAY_INIT;
 	WINPR_ASSERT(lpSystemInfo);
 
 	*lpSystemInfo = empty;
@@ -246,10 +246,11 @@ void GetSystemTime(LPSYSTEMTIME lpSystemTime)
 {
 	time_t ct = 0;
 	struct tm tres;
-	struct tm* stm = NULL;
+	struct tm* stm = nullptr;
 	WORD wMilliseconds = 0;
-	ct = time(NULL);
-	wMilliseconds = (WORD)(GetTickCount() % 1000);
+	UINT64 now = winpr_GetUnixTimeNS();
+	ct = WINPR_TIME_NS_TO_S(now);
+	wMilliseconds = (WORD)(WINPR_TIME_NS_REM_MS(now));
 	stm = gmtime_r(&ct, &tres);
 	ZeroMemory(lpSystemTime, sizeof(SYSTEMTIME));
 
@@ -266,9 +267,10 @@ void GetSystemTime(LPSYSTEMTIME lpSystemTime)
 	}
 }
 
-BOOL SetSystemTime(CONST SYSTEMTIME* lpSystemTime)
+BOOL SetSystemTime(WINPR_ATTR_UNUSED CONST SYSTEMTIME* lpSystemTime)
 {
 	/* TODO: Implement */
+	WLog_ERR("TODO", "TODO: Implement");
 	return FALSE;
 }
 
@@ -276,10 +278,11 @@ VOID GetLocalTime(LPSYSTEMTIME lpSystemTime)
 {
 	time_t ct = 0;
 	struct tm tres;
-	struct tm* ltm = NULL;
+	struct tm* ltm = nullptr;
 	WORD wMilliseconds = 0;
-	ct = time(NULL);
-	wMilliseconds = (WORD)(GetTickCount() % 1000);
+	UINT64 now = winpr_GetUnixTimeNS();
+	ct = WINPR_TIME_NS_TO_S(now);
+	wMilliseconds = (WORD)(WINPR_TIME_NS_REM_MS(now));
 	ltm = localtime_r(&ct, &tres);
 	ZeroMemory(lpSystemTime, sizeof(SYSTEMTIME));
 
@@ -296,9 +299,10 @@ VOID GetLocalTime(LPSYSTEMTIME lpSystemTime)
 	}
 }
 
-BOOL SetLocalTime(CONST SYSTEMTIME* lpSystemTime)
+BOOL SetLocalTime(WINPR_ATTR_UNUSED CONST SYSTEMTIME* lpSystemTime)
 {
 	/* TODO: Implement */
+	WLog_ERR("TODO", "TODO: Implement");
 	return FALSE;
 }
 
@@ -314,10 +318,12 @@ VOID GetSystemTimeAsFileTime(LPFILETIME lpSystemTimeAsFileTime)
 	*lpSystemTimeAsFileTime = t.ft;
 }
 
-BOOL GetSystemTimeAdjustment(PDWORD lpTimeAdjustment, PDWORD lpTimeIncrement,
-                             PBOOL lpTimeAdjustmentDisabled)
+BOOL GetSystemTimeAdjustment(WINPR_ATTR_UNUSED PDWORD lpTimeAdjustment,
+                             WINPR_ATTR_UNUSED PDWORD lpTimeIncrement,
+                             WINPR_ATTR_UNUSED PBOOL lpTimeAdjustmentDisabled)
 {
 	/* TODO: Implement */
+	WLog_ERR("TODO", "TODO: Implement");
 	return FALSE;
 }
 
@@ -409,7 +415,7 @@ BOOL GetVersionExW(LPOSVERSIONINFOW lpVersionInformation)
 BOOL GetComputerNameW(LPWSTR lpBuffer, LPDWORD lpnSize)
 {
 	BOOL rc = 0;
-	LPSTR buffer = NULL;
+	LPSTR buffer = nullptr;
 	if (!lpnSize || (*lpnSize > INT_MAX))
 		return FALSE;
 
@@ -440,14 +446,18 @@ BOOL GetComputerNameA(LPSTR lpBuffer, LPDWORD lpnSize)
 		return FALSE;
 	}
 
-	char hostname[256 + 1] = { 0 };
+	char hostname[256 + 1] = WINPR_C_ARRAY_INIT;
 	if (gethostname(hostname, ARRAYSIZE(hostname) - 1) == -1)
 		return FALSE;
 
 	size_t length = strnlen(hostname, MAX_COMPUTERNAME_LENGTH);
 	const char* dot = strchr(hostname, '.');
 	if (dot)
-		length = WINPR_ASSERTING_INT_CAST(size_t, (dot - hostname));
+	{
+		const size_t dotlen = WINPR_ASSERTING_INT_CAST(size_t, (dot - hostname));
+		if (dotlen < length)
+			length = dotlen;
+	}
 
 	if ((*lpnSize <= (DWORD)length) || !lpBuffer)
 	{
@@ -465,7 +475,7 @@ BOOL GetComputerNameA(LPSTR lpBuffer, LPDWORD lpnSize)
 BOOL GetComputerNameExA(COMPUTER_NAME_FORMAT NameType, LPSTR lpBuffer, LPDWORD lpnSize)
 {
 	size_t length = 0;
-	char hostname[256] = { 0 };
+	char hostname[256] = WINPR_C_ARRAY_INIT;
 
 	if (!lpnSize)
 	{
@@ -521,7 +531,7 @@ BOOL GetComputerNameExA(COMPUTER_NAME_FORMAT NameType, LPSTR lpBuffer, LPDWORD l
 BOOL GetComputerNameExW(COMPUTER_NAME_FORMAT NameType, LPWSTR lpBuffer, LPDWORD lpnSize)
 {
 	BOOL rc = 0;
-	LPSTR lpABuffer = NULL;
+	LPSTR lpABuffer = nullptr;
 
 	if (!lpnSize)
 	{
@@ -574,7 +584,7 @@ UINT64 winpr_GetTickCount64NS(void)
 {
 	UINT64 ticks = 0;
 #if defined(_POSIX_C_SOURCE) && (_POSIX_C_SOURCE >= 199309L)
-	struct timespec ts = { 0 };
+	struct timespec ts = WINPR_C_ARRAY_INIT;
 
 	if (clock_gettime(CLOCK_MONOTONIC_RAW, &ts) == 0)
 		ticks = (WINPR_ASSERTING_INT_CAST(uint64_t, ts.tv_sec) * 1000000000ull) +
@@ -582,14 +592,14 @@ UINT64 winpr_GetTickCount64NS(void)
 #elif defined(__MACH__) && defined(__APPLE__)
 	ticks = mac_get_time_ns();
 #elif defined(_WIN32)
-	LARGE_INTEGER li = { 0 };
-	LARGE_INTEGER freq = { 0 };
+	LARGE_INTEGER li = WINPR_C_ARRAY_INIT;
+	LARGE_INTEGER freq = WINPR_C_ARRAY_INIT;
 	if (QueryPerformanceFrequency(&freq) && QueryPerformanceCounter(&li))
 		ticks = li.QuadPart * 1000000000ull / freq.QuadPart;
 #else
-	struct timeval tv = { 0 };
+	struct timeval tv = WINPR_C_ARRAY_INIT;
 
-	if (gettimeofday(&tv, NULL) == 0)
+	if (gettimeofday(&tv, nullptr) == 0)
 		ticks = (tv.tv_sec * 1000000000ull) + (tv.tv_usec * 1000ull);
 
 	/* We need to trick here:
@@ -603,7 +613,7 @@ UINT64 winpr_GetTickCount64NS(void)
 	static UINT64 uptime = 0;
 	if (first == 0)
 	{
-		struct sysinfo info = { 0 };
+		struct sysinfo info = WINPR_C_ARRAY_INIT;
 		if (sysinfo(&info) == 0)
 		{
 			first = ticks;
@@ -624,18 +634,18 @@ UINT64 winpr_GetUnixTimeNS(void)
 	{
 		UINT64 u64;
 		FILETIME ft;
-	} t = { 0 };
+	} t = WINPR_C_ARRAY_INIT;
 	GetSystemTimeAsFileTime(&t.ft);
 	return (t.u64 - FILETIME_TO_UNIX_OFFSET_S * 10000000ull) * 100ull;
 #elif defined(_POSIX_C_SOURCE) && (_POSIX_C_SOURCE >= 199309L)
-	struct timespec ts = { 0 };
+	struct timespec ts = WINPR_C_ARRAY_INIT;
 	if (clock_gettime(CLOCK_REALTIME, &ts) != 0)
 		return 0;
 	return WINPR_ASSERTING_INT_CAST(uint64_t, ts.tv_sec) * 1000000000ull +
 	       WINPR_ASSERTING_INT_CAST(uint64_t, ts.tv_nsec);
 #else
-	struct timeval tv = { 0 };
-	if (gettimeofday(&tv, NULL) != 0)
+	struct timeval tv = WINPR_C_ARRAY_INIT;
+	if (gettimeofday(&tv, nullptr) != 0)
 		return 0;
 	return tv.tv_sec * 1000000000ULL + tv.tv_usec * 1000ull;
 #endif
@@ -662,10 +672,10 @@ UINT64 winpr_GetUnixTimeNS(void)
 #define D_BIT_SSE (1 << 25)
 #define D_BIT_SSE2 (1 << 26)
 #define D_BIT_3DN (1 << 30)
-#define C_BIT_SSE3 (1 << 0)
+// #define C_BIT_SSE3 (1 << 0)
 #define C_BIT_PCLMULQDQ (1 << 1)
 #define C81_BIT_LZCNT (1 << 5)
-#define C_BIT_3DNP (1 << 8)
+// #define C_BIT_3DNP (1 << 8)
 #define C_BIT_3DNP (1 << 8)
 #define C_BIT_SSSE3 (1 << 9)
 #define C_BIT_SSE41 (1 << 19)
@@ -782,17 +792,53 @@ BOOL IsProcessorFeaturePresent(DWORD ProcessorFeature)
 	BOOL ret = FALSE;
 #if defined(ANDROID)
 	const uint64_t features = android_getCpuFeatures();
+	const AndroidCpuFamily family = android_getCpuFamily();
+	const BOOL isArm = (family == ANDROID_CPU_FAMILY_ARM) || (family == ANDROID_CPU_FAMILY_ARM64);
+	const BOOL isX86 = (family == ANDROID_CPU_FAMILY_X86) || (family == ANDROID_CPU_FAMILY_X86_64);
 
-	switch (ProcessorFeature)
+	if (isX86)
 	{
-		case PF_ARM_NEON_INSTRUCTIONS_AVAILABLE:
-		case PF_ARM_NEON:
-			return features & ANDROID_CPU_ARM_FEATURE_NEON;
-
-		default:
-			WLog_WARN(TAG, "feature 0x%08" PRIx32 " check not implemented", ProcessorFeature);
-			return FALSE;
+		switch (ProcessorFeature)
+		{
+			case PF_MMX_INSTRUCTIONS_AVAILABLE:
+			case PF_XMMI_INSTRUCTIONS_AVAILABLE:
+			case PF_XMMI64_INSTRUCTIONS_AVAILABLE:
+			case PF_3DNOW_INSTRUCTIONS_AVAILABLE:
+			case PF_SSE3_INSTRUCTIONS_AVAILABLE:
+				return TRUE;
+			case PF_SSSE3_INSTRUCTIONS_AVAILABLE:
+				return features & ANDROID_CPU_X86_FEATURE_SSSE3;
+			case PF_SSE4_1_INSTRUCTIONS_AVAILABLE:
+				return features & ANDROID_CPU_X86_FEATURE_SSE4_1;
+			case PF_SSE4_2_INSTRUCTIONS_AVAILABLE:
+				return features & ANDROID_CPU_X86_FEATURE_SSE4_2;
+			case PF_AVX_INSTRUCTIONS_AVAILABLE:
+				return features & ANDROID_CPU_X86_FEATURE_AVX;
+			case PF_AVX2_INSTRUCTIONS_AVAILABLE:
+				return features & ANDROID_CPU_X86_FEATURE_AVX2;
+			case PF_AVX512F_INSTRUCTIONS_AVAILABLE:
+			default:
+				WLog_WARN(TAG, "feature 0x%08" PRIx32 " check not implemented", ProcessorFeature);
+				return FALSE;
+		}
 	}
+
+	if (isArm)
+	{
+		switch (ProcessorFeature)
+		{
+			case PF_ARM_NEON_INSTRUCTIONS_AVAILABLE:
+			case PF_ARM_NEON:
+				return features & ANDROID_CPU_ARM_FEATURE_NEON;
+
+			default:
+				WLog_WARN(TAG, "feature 0x%08" PRIx32 " check not implemented", ProcessorFeature);
+				return FALSE;
+		}
+	}
+
+	WLog_WARN(TAG, "Unsupported Android CPU family 0x%08" PRIx32, family);
+	return FALSE;
 
 #elif defined(_M_ARM) || defined(_M_ARM64)
 #ifdef __linux__
@@ -861,6 +907,19 @@ BOOL IsProcessorFeaturePresent(DWORD ProcessorFeature)
 				ret = TRUE;
 
 			break;
+		case PF_MMX_INSTRUCTIONS_AVAILABLE:
+		case PF_XMMI_INSTRUCTIONS_AVAILABLE:
+		case PF_XMMI64_INSTRUCTIONS_AVAILABLE:
+		case PF_3DNOW_INSTRUCTIONS_AVAILABLE:
+		case PF_SSE3_INSTRUCTIONS_AVAILABLE:
+		case PF_SSSE3_INSTRUCTIONS_AVAILABLE:
+		case PF_SSE4_1_INSTRUCTIONS_AVAILABLE:
+		case PF_SSE4_2_INSTRUCTIONS_AVAILABLE:
+		case PF_AVX_INSTRUCTIONS_AVAILABLE:
+		case PF_AVX2_INSTRUCTIONS_AVAILABLE:
+		case PF_AVX512F_INSTRUCTIONS_AVAILABLE:
+			ret = FALSE;
+			break;
 		case PF_ARM_V8_INSTRUCTIONS_AVAILABLE:
 		case PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE:
 		case PF_ARM_V8_CRC32_INSTRUCTIONS_AVAILABLE:
@@ -877,6 +936,19 @@ BOOL IsProcessorFeaturePresent(DWORD ProcessorFeature)
 
 	switch (ProcessorFeature)
 	{
+		case PF_MMX_INSTRUCTIONS_AVAILABLE:
+		case PF_XMMI_INSTRUCTIONS_AVAILABLE:
+		case PF_XMMI64_INSTRUCTIONS_AVAILABLE:
+		case PF_3DNOW_INSTRUCTIONS_AVAILABLE:
+		case PF_SSE3_INSTRUCTIONS_AVAILABLE:
+		case PF_SSSE3_INSTRUCTIONS_AVAILABLE:
+		case PF_SSE4_1_INSTRUCTIONS_AVAILABLE:
+		case PF_SSE4_2_INSTRUCTIONS_AVAILABLE:
+		case PF_AVX_INSTRUCTIONS_AVAILABLE:
+		case PF_AVX2_INSTRUCTIONS_AVAILABLE:
+		case PF_AVX512F_INSTRUCTIONS_AVAILABLE:
+			ret = FALSE;
+			break;
 		case PF_ARM_NEON_INSTRUCTIONS_AVAILABLE:
 		case PF_ARM_NEON:
 #ifdef __ARM_NEON
@@ -954,6 +1026,11 @@ BOOL IsProcessorFeaturePresent(DWORD ProcessorFeature)
 		case PF_AVX512F_INSTRUCTIONS_AVAILABLE:
 			ret = __builtin_cpu_supports("avx512f");
 			break;
+		case PF_ARM_NEON_INSTRUCTIONS_AVAILABLE:
+#if defined(__ARM_NEON__)
+			ret = TRUE;
+#endif
+			break;
 		default:
 			WLog_WARN(TAG, "feature 0x%08" PRIx32 " check not implemented", ProcessorFeature);
 			break;
@@ -997,8 +1074,8 @@ BOOL IsProcessorFeaturePresent(DWORD ProcessorFeature)
 DWORD GetTickCountPrecise(void)
 {
 #ifdef _WIN32
-	LARGE_INTEGER freq = { 0 };
-	LARGE_INTEGER current = { 0 };
+	LARGE_INTEGER freq = WINPR_C_ARRAY_INIT;
+	LARGE_INTEGER current = WINPR_C_ARRAY_INIT;
 	QueryPerformanceFrequency(&freq);
 	QueryPerformanceCounter(&current);
 	return (DWORD)(current.QuadPart * 1000LL / freq.QuadPart);

@@ -54,34 +54,44 @@ set(SRCS
     shadow.h
 )
 
-if(NOT FREERDP_UNIFIED_BUILD)
-  find_package(rdtk 0 REQUIRED)
-  include_directories(SYSTEM ${RDTK_INCLUDE_DIR})
-else()
-  if(NOT WITH_RDTK)
-    message(FATAL_ERROR "-DWITH_RDTK=ON is required for unified FreeRDP build with shadow server")
+if(WITH_RDTK)
+  if(NOT FREERDP_UNIFIED_BUILD)
+    find_package(rdtk 0 REQUIRED)
+    include_directories(SYSTEM ${RDTK_INCLUDE_DIR})
+  else()
+    include_directories(${PROJECT_SOURCE_DIR}/rdtk/include)
+    include_directories(${PROJECT_BINARY_DIR}/rdtk/include)
   endif()
-  include_directories(${PROJECT_SOURCE_DIR}/rdtk/include)
-  include_directories(${PROJECT_BINARY_DIR}/rdtk/include)
 endif()
 
 addtargetwithresourcefile(${MODULE_NAME} "FALSE" "${FREERDP_VERSION}" SRCS)
 
-list(
-  APPEND
-  LIBS
-  freerdp
-  freerdp-server
-  winpr
-  winpr-tools
-  rdtk
-)
+if(WITH_RDTK)
+  target_compile_definitions(${MODULE_NAME} PRIVATE WITH_RDTK)
+  list(APPEND LIBS rdtk)
+endif()
+
+list(APPEND LIBS freerdp freerdp-server winpr winpr-tools)
 
 target_include_directories(${MODULE_NAME} INTERFACE $<INSTALL_INTERFACE:include>)
 target_link_libraries(${MODULE_NAME} PRIVATE ${LIBS})
 
-install(TARGETS ${MODULE_NAME} COMPONENT server EXPORT FreeRDP-ShadowTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+installwithrpath(
+  TARGETS
+  ${MODULE_NAME}
+  COMPONENT
+  server
+  EXPORT
+  FreeRDP-ShadowTargets
+  ARCHIVE
+  DESTINATION
+  ${CMAKE_INSTALL_LIBDIR}
+  LIBRARY
+  DESTINATION
+  ${CMAKE_INSTALL_LIBDIR}
+  RUNTIME
+  DESTINATION
+  ${CMAKE_INSTALL_BINDIR}
 )
 
 set_property(TARGET ${MODULE_NAME} PROPERTY FOLDER "Server/shadow")
@@ -92,12 +102,17 @@ set(MODULE_NAME "freerdp-shadow-subsystem")
 
 set(SRCS shadow_subsystem_builtin.c)
 
-if(WIN32)
-  add_subdirectory(Win)
-elseif(NOT APPLE)
-  add_subdirectory(X11)
-elseif(APPLE AND NOT IOS)
-  add_subdirectory(Mac)
+option(WITH_SHADOW_SUBSYSTEM "Build actual shadow platform subsystem implementation" ON)
+if(WITH_SHADOW_SUBSYSTEM)
+  if(WIN32)
+    add_subdirectory(Win)
+  elseif(NOT APPLE)
+    add_subdirectory(X11)
+  elseif(APPLE AND NOT IOS)
+    add_subdirectory(Mac)
+  endif()
+else()
+  add_subdirectory(Sample)
 endif()
 
 addtargetwithresourcefile(${MODULE_NAME} FALSE "${FREERDP_VERSION}" SRCS)
@@ -108,38 +123,52 @@ target_include_directories(${MODULE_NAME} INTERFACE $<INSTALL_INTERFACE:include>
 target_link_libraries(${MODULE_NAME} PRIVATE ${LIBS})
 
 if(NOT BUILD_SHARED_LIBS)
-  install(TARGETS freerdp-shadow-subsystem-impl DESTINATION ${CMAKE_INSTALL_LIBDIR} EXPORT FreeRDP-ShadowTargets)
+  installwithrpath(
+    TARGETS freerdp-shadow-subsystem-impl DESTINATION ${CMAKE_INSTALL_LIBDIR} EXPORT FreeRDP-ShadowTargets
+  )
 endif()
 
-install(TARGETS ${MODULE_NAME} COMPONENT server EXPORT FreeRDP-ShadowTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+installwithrpath(
+  TARGETS
+  ${MODULE_NAME}
+  COMPONENT
+  server
+  EXPORT
+  FreeRDP-ShadowTargets
+  ARCHIVE
+  DESTINATION
+  ${CMAKE_INSTALL_LIBDIR}
+  LIBRARY
+  DESTINATION
+  ${CMAKE_INSTALL_LIBDIR}
+  RUNTIME
+  DESTINATION
+  ${CMAKE_INSTALL_BINDIR}
 )
 
 set_property(TARGET ${MODULE_NAME} PROPERTY FOLDER "Server/shadow")
 
 # command-line executable
 
-set(MODULE_NAME "freerdp-shadow-cli")
-
-set(SRCS shadow.c)
-
-addtargetwithresourcefile(${MODULE_NAME} TRUE "${FREERDP_VERSION}" SRCS)
-
-list(APPEND LIBS freerdp-shadow-subsystem freerdp-shadow freerdp winpr)
-
-target_link_libraries(${MODULE_NAME} PRIVATE ${LIBS})
-
-install(TARGETS ${MODULE_NAME} DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT server)
+option(WITH_SERVER_SHADOW_CLI "Build shadow server cli tool" ON)
+if(WITH_SERVER_SHADOW_CLI)
+  add_subdirectory(cli)
+endif()
 
 set_property(TARGET ${MODULE_NAME} PROPERTY FOLDER "Server/shadow")
+
+# Do not set Requires.Private if not a static build
+if(NOT BUILD_SHARED_LIBS)
+  set(FREERDP_SHADOW_PC_REQUIRES_PRIVATE "freerdp${FREERDP_API_VERSION}")
+  set(FREERDP_SHADOW_PC_LIBRARY_PRIVATE "-ldl -lpthread")
+endif()
+set(FREERDP_SHADOW_PC_REQUIRES freerdp-server${FREERDP_API_VERSION})
 
 include(pkg-config-install-prefix)
 cleaning_configure_file(
   ${CMAKE_CURRENT_SOURCE_DIR}/freerdp-shadow.pc.in
   ${CMAKE_CURRENT_BINARY_DIR}/freerdp-shadow${FREERDP_VERSION_MAJOR}.pc @ONLY
 )
-
-generate_and_install_freerdp_man_from_template(${MODULE_NAME} "1" "${FREERDP_API_VERSION}")
 
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/freerdp-shadow${FREERDP_VERSION_MAJOR}.pc
         DESTINATION ${PKG_CONFIG_PC_INSTALL_DIR}

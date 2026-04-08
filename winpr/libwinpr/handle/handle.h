@@ -113,7 +113,8 @@ typedef struct
 	HANDLE_OPS* ops;
 } WINPR_HANDLE;
 
-static INLINE BOOL WINPR_HANDLE_IS_HANDLED(HANDLE handle, ULONG type, BOOL invalidValue)
+WINPR_ATTR_NODISCARD
+static inline BOOL WINPR_HANDLE_IS_HANDLED(HANDLE handle, ULONG type, BOOL invalidValue)
 {
 	WINPR_HANDLE* pWinprHandle = (WINPR_HANDLE*)handle;
 	BOOL invalid = !pWinprHandle;
@@ -133,7 +134,7 @@ static INLINE BOOL WINPR_HANDLE_IS_HANDLED(HANDLE handle, ULONG type, BOOL inval
 	return TRUE;
 }
 
-static INLINE void WINPR_HANDLE_SET_TYPE_AND_MODE(void* _handle, ULONG _type, ULONG _mode)
+static inline void WINPR_HANDLE_SET_TYPE_AND_MODE(void* _handle, ULONG _type, ULONG _mode)
 {
 	WINPR_HANDLE* hdl = (WINPR_HANDLE*)_handle;
 
@@ -141,15 +142,16 @@ static INLINE void WINPR_HANDLE_SET_TYPE_AND_MODE(void* _handle, ULONG _type, UL
 	hdl->Mode = _mode;
 }
 
-static INLINE BOOL winpr_Handle_GetInfo(HANDLE handle, ULONG* pType, WINPR_HANDLE** pObject)
+WINPR_ATTR_NODISCARD
+static inline BOOL winpr_Handle_GetInfo(HANDLE handle, ULONG* pType, WINPR_HANDLE** pObject)
 {
-	WINPR_HANDLE* wHandle = NULL;
+	WINPR_HANDLE* wHandle = nullptr;
 
-	if (handle == NULL)
+	if (handle == nullptr)
 		return FALSE;
 
-		/* INVALID_HANDLE_VALUE is an invalid value for every handle, but it
-		 * confuses the clang scanbuild analyzer. */
+	/* INVALID_HANDLE_VALUE is an invalid value for every handle, but it
+	 * confuses the clang scanbuild analyzer. */
 #ifndef __clang_analyzer__
 	if (handle == INVALID_HANDLE_VALUE)
 		return FALSE;
@@ -158,14 +160,15 @@ static INLINE BOOL winpr_Handle_GetInfo(HANDLE handle, ULONG* pType, WINPR_HANDL
 	wHandle = (WINPR_HANDLE*)handle;
 
 	*pType = wHandle->Type;
-	*pObject = handle;
+	*pObject = wHandle;
 
 	return TRUE;
 }
 
-static INLINE int winpr_Handle_getFd(HANDLE handle)
+WINPR_ATTR_NODISCARD
+static inline int winpr_Handle_getFd(HANDLE handle)
 {
-	WINPR_HANDLE* hdl = NULL;
+	WINPR_HANDLE* hdl = nullptr;
 	ULONG type = 0;
 
 	if (!winpr_Handle_GetInfo(handle, &type, &hdl))
@@ -177,9 +180,10 @@ static INLINE int winpr_Handle_getFd(HANDLE handle)
 	return hdl->ops->GetFd(handle);
 }
 
-static INLINE DWORD winpr_Handle_cleanup(HANDLE handle)
+WINPR_ATTR_NODISCARD
+static inline DWORD winpr_Handle_cleanup(HANDLE handle)
 {
-	WINPR_HANDLE* hdl = NULL;
+	WINPR_HANDLE* hdl = nullptr;
 	ULONG type = 0;
 
 	if (!winpr_Handle_GetInfo(handle, &type, &hdl))

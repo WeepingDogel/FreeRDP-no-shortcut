@@ -45,6 +45,7 @@
 #include <freerdp/server/proxy/proxy_log.h>
 
 #include "pf_server.h"
+#include "pf_input.h"
 #include "pf_channel.h"
 #include <freerdp/server/proxy/proxy_config.h>
 #include "pf_client.h"
@@ -63,13 +64,14 @@ typedef struct
 	freerdp_peer* client;
 } peer_thread_args;
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_server_parse_target_from_routing_token(rdpContext* context, rdpSettings* settings,
                                                       FreeRDP_Settings_Keys_String targetID,
                                                       FreeRDP_Settings_Keys_UInt32 portID)
 {
 #define TARGET_MAX (100)
 #define ROUTING_TOKEN_PREFIX "Cookie: msts="
-	char* colon = NULL;
+	char* colon = nullptr;
 	size_t len = 0;
 	DWORD routing_token_length = 0;
 	const size_t prefix_len = strnlen(ROUTING_TOKEN_PREFIX, sizeof(ROUTING_TOKEN_PREFIX));
@@ -96,7 +98,7 @@ static BOOL pf_server_parse_target_from_routing_token(rdpContext* context, rdpSe
 	if (colon)
 	{
 		/* port is specified */
-		unsigned long p = strtoul(colon + 1, NULL, 10);
+		unsigned long p = strtoul(colon + 1, nullptr, 10);
 
 		if (p > USHRT_MAX)
 			return FALSE;
@@ -108,11 +110,12 @@ static BOOL pf_server_parse_target_from_routing_token(rdpContext* context, rdpSe
 	return TRUE;
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_server_get_target_info(rdpContext* context, rdpSettings* settings,
                                       const proxyConfig* config)
 {
 	pServerContext* ps = (pServerContext*)context;
-	proxyFetchTargetEventInfo ev = { 0 };
+	proxyFetchTargetEventInfo ev = WINPR_C_ARRAY_INIT;
 
 	WINPR_ASSERT(settings);
 	WINPR_ASSERT(ps);
@@ -176,14 +179,37 @@ static BOOL pf_server_get_target_info(rdpContext* context, rdpSettings* settings
 					return FALSE;
 			}
 
+			if (!freerdp_settings_set_bool(settings, FreeRDP_SmartcardLogon,
+			                               config->TargetSmartcardAuth))
+				return FALSE;
+
+			if (config->TargetSmartcardCert)
+			{
+				if (!freerdp_settings_set_bool(settings, FreeRDP_SmartcardEmulation, TRUE))
+					return FALSE;
+				if (!freerdp_settings_set_string(settings, FreeRDP_SmartcardCertificate,
+				                                 config->TargetSmartcardCert))
+					return FALSE;
+			}
+
+			if (config->TargetSmartcardKey)
+			{
+				if (!freerdp_settings_set_bool(settings, FreeRDP_SmartcardEmulation, TRUE))
+					return FALSE;
+				if (!freerdp_settings_set_string(settings, FreeRDP_SmartcardPrivateKey,
+				                                 config->TargetSmartcardKey))
+					return FALSE;
+			}
+
 			return TRUE;
 		}
 		case PROXY_FETCH_TARGET_USE_CUSTOM_ADDR:
 		{
 			if (!ev.target_address)
 			{
-				PROXY_LOG_ERR(TAG, ps,
-				              "router: using CUSTOM_ADDR fetch method, but target_address == NULL");
+				PROXY_LOG_ERR(
+				    TAG, ps,
+				    "router: using CUSTOM_ADDR fetch method, but target_address == nullptr");
 				return FALSE;
 			}
 
@@ -197,17 +223,18 @@ static BOOL pf_server_get_target_info(rdpContext* context, rdpSettings* settings
 			return freerdp_settings_set_uint32(settings, FreeRDP_ServerPort, ev.target_port);
 		}
 		default:
-			PROXY_LOG_ERR(TAG, ps, "unknown target fetch method: %d", ev.fetch_method);
+			PROXY_LOG_ERR(TAG, ps, "unknown target fetch method: %u", ev.fetch_method);
 			return FALSE;
 	}
 
 	return TRUE;
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_server_setup_channels(freerdp_peer* peer)
 {
 	BOOL rc = FALSE;
-	char** accepted_channels = NULL;
+	char** accepted_channels = nullptr;
 	size_t accepted_channels_count = 0;
 	pServerContext* ps = (pServerContext*)peer->context;
 
@@ -217,7 +244,7 @@ static BOOL pf_server_setup_channels(freerdp_peer* peer)
 
 	for (size_t i = 0; i < accepted_channels_count; i++)
 	{
-		pServerStaticChannelContext* channelContext = NULL;
+		pServerStaticChannelContext* channelContext = nullptr;
 		const char* cname = accepted_channels[i];
 		UINT16 channelId = WTSChannelGetId(peer, cname);
 
@@ -283,13 +310,14 @@ fail:
  * The server may start sending graphics output and receiving keyboard/mouse
  * input after this callback returns.
  */
+WINPR_ATTR_NODISCARD
 static BOOL pf_server_post_connect(freerdp_peer* peer)
 {
-	pServerContext* ps = NULL;
-	pClientContext* pc = NULL;
-	rdpSettings* client_settings = NULL;
-	proxyData* pdata = NULL;
-	rdpSettings* frontSettings = NULL;
+	pServerContext* ps = nullptr;
+	pClientContext* pc = nullptr;
+	rdpSettings* client_settings = nullptr;
+	proxyData* pdata = nullptr;
+	rdpSettings* frontSettings = nullptr;
 
 	WINPR_ASSERT(peer);
 
@@ -311,7 +339,7 @@ static BOOL pf_server_post_connect(freerdp_peer* peer)
 	}
 
 	pc = pf_context_create_client_context(frontSettings);
-	if (pc == NULL)
+	if (pc == nullptr)
 	{
 		PROXY_LOG_ERR(TAG, ps, "failed to create client context!");
 		return FALSE;
@@ -336,7 +364,7 @@ static BOOL pf_server_post_connect(freerdp_peer* peer)
 		return FALSE;
 
 	/* Start a proxy's client in it's own thread */
-	if (!(pdata->client_thread = CreateThread(NULL, 0, pf_client_start, pc, 0, NULL)))
+	if (!(pdata->client_thread = CreateThread(nullptr, 0, pf_client_start, pc, 0, nullptr)))
 	{
 		PROXY_LOG_ERR(TAG, ps, "failed to create client thread");
 		return FALSE;
@@ -345,11 +373,12 @@ static BOOL pf_server_post_connect(freerdp_peer* peer)
 	return TRUE;
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_server_activate(freerdp_peer* peer)
 {
-	pServerContext* ps = NULL;
-	proxyData* pdata = NULL;
-	rdpSettings* settings = NULL;
+	pServerContext* ps = nullptr;
+	proxyData* pdata = nullptr;
+	rdpSettings* settings = nullptr;
 
 	WINPR_ASSERT(peer);
 
@@ -369,12 +398,13 @@ static BOOL pf_server_activate(freerdp_peer* peer)
 	return TRUE;
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_server_logon(freerdp_peer* peer, const SEC_WINNT_AUTH_IDENTITY* identity,
                             BOOL automatic)
 {
-	pServerContext* ps = NULL;
-	proxyData* pdata = NULL;
-	proxyServerPeerLogon info = { 0 };
+	pServerContext* ps = nullptr;
+	proxyData* pdata = nullptr;
+	proxyServerPeerLogon info = WINPR_C_ARRAY_INIT;
 
 	WINPR_ASSERT(peer);
 
@@ -387,40 +417,34 @@ static BOOL pf_server_logon(freerdp_peer* peer, const SEC_WINNT_AUTH_IDENTITY* i
 
 	info.identity = identity;
 	info.automatic = automatic;
-	if (!pf_modules_run_filter(pdata->module, FILTER_TYPE_SERVER_PEER_LOGON, pdata, &info))
-		return FALSE;
-	return TRUE;
+	return (pf_modules_run_filter(pdata->module, FILTER_TYPE_SERVER_PEER_LOGON, pdata, &info));
 }
 
-static BOOL pf_server_adjust_monitor_layout(freerdp_peer* peer)
+WINPR_ATTR_NODISCARD
+static BOOL pf_server_adjust_monitor_layout(WINPR_ATTR_UNUSED freerdp_peer* peer)
 {
 	WINPR_ASSERT(peer);
 	/* proxy as is, there's no need to do anything here */
 	return TRUE;
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_server_receive_channel_data_hook(freerdp_peer* peer, UINT16 channelId,
                                                 const BYTE* data, size_t size, UINT32 flags,
                                                 size_t totalSize)
 {
-	pServerContext* ps = NULL;
-	pClientContext* pc = NULL;
-	proxyData* pdata = NULL;
-	const proxyConfig* config = NULL;
-	const pServerStaticChannelContext* channel = NULL;
 	UINT64 channelId64 = channelId;
 
 	WINPR_ASSERT(peer);
 
-	ps = (pServerContext*)peer->context;
+	pServerContext* ps = (pServerContext*)peer->context;
 	WINPR_ASSERT(ps);
 
-	pdata = ps->pdata;
+	proxyData* pdata = ps->pdata;
 	WINPR_ASSERT(pdata);
 
-	pc = pdata->pc;
-	config = pdata->config;
-	WINPR_ASSERT(config);
+	pClientContext* pc = pdata->pc;
+
 	/*
 	 * client side is not initialized yet, call original callback.
 	 * this is probably a drdynvc message between peer and proxy server,
@@ -429,41 +453,45 @@ static BOOL pf_server_receive_channel_data_hook(freerdp_peer* peer, UINT16 chann
 	if (!pc)
 		goto original_cb;
 
-	channel = HashTable_GetItemValue(ps->channelsByFrontId, &channelId64);
-	if (!channel)
 	{
-		PROXY_LOG_ERR(TAG, ps, "channel id=%" PRIu64 " not registered here, dropping", channelId64);
-		return TRUE;
-	}
-
-	WINPR_ASSERT(channel->onFrontData);
-	switch (channel->onFrontData(pdata, channel, data, size, flags, totalSize))
-	{
-		case PF_CHANNEL_RESULT_PASS:
+		const pServerStaticChannelContext* channel =
+		    HashTable_GetItemValue(ps->channelsByFrontId, &channelId64);
+		if (!channel)
 		{
-			proxyChannelDataEventInfo ev = { 0 };
-
-			ev.channel_id = channelId;
-			ev.channel_name = channel->channel_name;
-			ev.data = data;
-			ev.data_len = size;
-			ev.flags = flags;
-			ev.total_size = totalSize;
-			return IFCALLRESULT(TRUE, pc->sendChannelData, pc, &ev);
-		}
-		case PF_CHANNEL_RESULT_DROP:
+			PROXY_LOG_ERR(TAG, ps, "channel id=%" PRIu64 " not registered here, dropping",
+			              channelId64);
 			return TRUE;
-		case PF_CHANNEL_RESULT_ERROR:
-		default:
-			return FALSE;
-	}
+		}
 
+		WINPR_ASSERT(channel->onFrontData);
+		switch (channel->onFrontData(pdata, channel, data, size, flags, totalSize))
+		{
+			case PF_CHANNEL_RESULT_PASS:
+			{
+				proxyChannelDataEventInfo ev = WINPR_C_ARRAY_INIT;
+
+				ev.channel_id = channelId;
+				ev.channel_name = channel->channel_name;
+				ev.data = data;
+				ev.data_len = size;
+				ev.flags = flags;
+				ev.total_size = totalSize;
+				return IFCALLRESULT(TRUE, pc->sendChannelData, pc, &ev);
+			}
+			case PF_CHANNEL_RESULT_DROP:
+				return TRUE;
+			case PF_CHANNEL_RESULT_ERROR:
+			default:
+				return FALSE;
+		}
+	}
 original_cb:
 	WINPR_ASSERT(pdata->server_receive_channel_data_original);
 	return pdata->server_receive_channel_data_original(peer, channelId, data, size, flags,
 	                                                   totalSize);
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_server_initialize_peer_connection(freerdp_peer* peer)
 {
 	WINPR_ASSERT(peer);
@@ -485,7 +513,7 @@ static BOOL pf_server_initialize_peer_connection(freerdp_peer* peer)
 	pdata->module = server->module;
 	const proxyConfig* config = pdata->config = server->config;
 
-	rdpPrivateKey* key = freerdp_key_new_from_pem(config->PrivateKeyPEM);
+	rdpPrivateKey* key = freerdp_key_new_from_pem_enc(config->PrivateKeyPEM, nullptr);
 	if (!key)
 		return FALSE;
 
@@ -498,6 +526,12 @@ static BOOL pf_server_initialize_peer_connection(freerdp_peer* peer)
 
 	if (!freerdp_settings_set_pointer_len(settings, FreeRDP_RdpServerCertificate, cert, 1))
 		return FALSE;
+
+	if (config->SamFile)
+	{
+		if (!freerdp_settings_set_string(settings, FreeRDP_NtlmSamFile, config->SamFile))
+			return FALSE;
+	}
 
 	/* currently not supporting GDI orders */
 	{
@@ -556,6 +590,12 @@ static BOOL pf_server_initialize_peer_connection(freerdp_peer* peer)
 	                                 0xFFFFFF)) /* FIXME */
 		return FALSE;
 
+	if (!freerdp_settings_set_bool(settings, FreeRDP_RemoteFxCodec, config->RFX))
+		return FALSE;
+
+	if (!freerdp_settings_set_bool(settings, FreeRDP_NSCodec, config->NSC))
+		return FALSE;
+
 	peer->PostConnect = pf_server_post_connect;
 	peer->Activate = pf_server_activate;
 	peer->Logon = pf_server_logon;
@@ -565,9 +605,11 @@ static BOOL pf_server_initialize_peer_connection(freerdp_peer* peer)
 	pdata->server_receive_channel_data_original = peer->ReceiveChannelData;
 	peer->ReceiveChannelData = pf_server_receive_channel_data_hook;
 
-	if (!stream_dump_register_handlers(peer->context, CONNECTION_STATE_NEGO, TRUE))
-		return FALSE;
-	return TRUE;
+	/* Register server input/update callbacks only after proxy client is fully activated */
+	pf_server_register_input_callbacks(peer->context->input);
+	pf_server_register_update_callbacks(peer->context->update);
+
+	return (stream_dump_register_handlers(peer->context, CONNECTION_STATE_NEGO, TRUE));
 }
 
 /**
@@ -575,11 +617,12 @@ static BOOL pf_server_initialize_peer_connection(freerdp_peer* peer)
  *
  * arg is a pointer to a freerdp_peer representing the client.
  */
+WINPR_ATTR_NODISCARD
 static DWORD WINAPI pf_server_handle_peer(LPVOID arg)
 {
-	HANDLE eventHandles[MAXIMUM_WAIT_OBJECTS] = { 0 };
-	pServerContext* ps = NULL;
-	proxyData* pdata = NULL;
+	HANDLE eventHandles[MAXIMUM_WAIT_OBJECTS] = WINPR_C_ARRAY_INIT;
+	pServerContext* ps = nullptr;
+	proxyData* pdata = nullptr;
 	peer_thread_args* args = arg;
 
 	WINPR_ASSERT(args);
@@ -590,7 +633,9 @@ static DWORD WINAPI pf_server_handle_peer(LPVOID arg)
 	proxyServer* server = (proxyServer*)client->ContextExtra;
 	WINPR_ASSERT(server);
 
+	ArrayList_Lock(server->peer_list);
 	size_t count = ArrayList_Count(server->peer_list);
+	ArrayList_Unlock(server->peer_list);
 
 	if (!pf_context_init_server_context(client))
 		goto out_free_peer;
@@ -609,7 +654,8 @@ static DWORD WINAPI pf_server_handle_peer(LPVOID arg)
 		goto out_free_peer;
 
 	WINPR_ASSERT(client->Initialize);
-	client->Initialize(client);
+	if (!client->Initialize(client))
+		goto out_free_peer;
 
 	PROXY_LOG_INFO(TAG, ps, "new connection: proxy address: %s, client address: %s",
 	               pdata->config->Host, client->hostname);
@@ -714,7 +760,7 @@ fail:
 	/* Abort the client. */
 	proxy_data_abort_connect(pdata);
 
-	pf_modules_run_hook(pdata->module, HOOK_TYPE_SERVER_SESSION_END, pdata, client);
+	(void)pf_modules_run_hook(pdata->module, HOOK_TYPE_SERVER_SESSION_END, pdata, client);
 
 	PROXY_LOG_INFO(TAG, ps, "freeing server's channels");
 
@@ -752,10 +798,11 @@ out_free_peer:
 	return 0;
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_server_start_peer(freerdp_peer* client)
 {
-	HANDLE hThread = NULL;
-	proxyServer* server = NULL;
+	HANDLE hThread = nullptr;
+	proxyServer* server = nullptr;
 	peer_thread_args* args = calloc(1, sizeof(peer_thread_args));
 	if (!args)
 		return FALSE;
@@ -766,20 +813,28 @@ static BOOL pf_server_start_peer(freerdp_peer* client)
 	server = (proxyServer*)client->ContextExtra;
 	WINPR_ASSERT(server);
 
-	hThread = CreateThread(NULL, 0, pf_server_handle_peer, args, CREATE_SUSPENDED, NULL);
+	hThread = CreateThread(nullptr, 0, pf_server_handle_peer, args, CREATE_SUSPENDED, nullptr);
 	if (!hThread)
+	{
+		free(args);
 		return FALSE;
+	}
 
 	args->thread = hThread;
-	if (!ArrayList_Append(server->peer_list, hThread))
+	ArrayList_Lock(server->peer_list);
+	const BOOL appended = ArrayList_Append(server->peer_list, hThread);
+	ArrayList_Unlock(server->peer_list);
+	if (!appended)
 	{
 		(void)CloseHandle(hThread);
+		free(args);
 		return FALSE;
 	}
 
 	return ResumeThread(hThread) != (DWORD)-1;
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL pf_server_peer_accepted(freerdp_listener* listener, freerdp_peer* client)
 {
 	WINPR_ASSERT(listener);
@@ -796,8 +851,11 @@ BOOL pf_server_start(proxyServer* server)
 
 	WINPR_ASSERT(server);
 
-	WTSRegisterWtsApiFunctionTable(FreeRDP_InitWtsApi());
-	winpr_InitializeSSL(WINPR_SSL_INIT_DEFAULT);
+	if (!WTSRegisterWtsApiFunctionTable(FreeRDP_InitWtsApi()))
+		goto error;
+
+	if (!winpr_InitializeSSL(WINPR_SSL_INIT_DEFAULT))
+		goto error;
 
 	if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0)
 		goto error;
@@ -836,8 +894,11 @@ BOOL pf_server_start_from_socket(proxyServer* server, int socket)
 
 	WINPR_ASSERT(server);
 
-	WTSRegisterWtsApiFunctionTable(FreeRDP_InitWtsApi());
-	winpr_InitializeSSL(WINPR_SSL_INIT_DEFAULT);
+	if (!WTSRegisterWtsApiFunctionTable(FreeRDP_InitWtsApi()))
+		goto error;
+
+	if (!winpr_InitializeSSL(WINPR_SSL_INIT_DEFAULT))
+		goto error;
 
 	if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0)
 		goto error;
@@ -869,22 +930,22 @@ error:
 	return FALSE;
 }
 
-BOOL pf_server_start_with_peer_socket(proxyServer* server, int peer_fd)
+BOOL pf_server_start_with_peer_socket(proxyServer* server, int socket)
 {
 	struct sockaddr_storage peer_addr;
 	socklen_t len = sizeof(peer_addr);
-	freerdp_peer* client = NULL;
+	freerdp_peer* client = nullptr;
 
 	WINPR_ASSERT(server);
 
 	if (WaitForSingleObject(server->stopEvent, 0) == WAIT_OBJECT_0)
 		goto fail;
 
-	client = freerdp_peer_new(peer_fd);
+	client = freerdp_peer_new(socket);
 	if (!client)
 		goto fail;
 
-	if (getpeername(peer_fd, (struct sockaddr*)&peer_addr, &len) != 0)
+	if (getpeername(socket, (struct sockaddr*)&peer_addr, &len) != 0)
 		goto fail;
 
 	if (!freerdp_peer_set_local_and_hostname(client, &peer_addr))
@@ -903,6 +964,7 @@ fail:
 	return FALSE;
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL are_all_required_modules_loaded(proxyModule* module, const proxyConfig* config)
 {
 	for (size_t i = 0; i < pf_config_required_plugins_count(config); i++)
@@ -927,14 +989,14 @@ static void peer_free(void* obj)
 
 proxyServer* pf_server_new(const proxyConfig* config)
 {
-	wObject* obj = NULL;
-	proxyServer* server = NULL;
+	wObject* obj = nullptr;
+	proxyServer* server = nullptr;
 
 	WINPR_ASSERT(config);
 
 	server = calloc(1, sizeof(proxyServer));
 	if (!server)
-		return NULL;
+		return nullptr;
 
 	if (!pf_config_clone(&server->config, config))
 		goto out;
@@ -947,11 +1009,13 @@ proxyServer* pf_server_new(const proxyConfig* config)
 		goto out;
 	}
 
-	pf_modules_list_loaded_plugins(server->module);
+	if (!pf_modules_list_loaded_plugins(server->module))
+		goto out;
+
 	if (!are_all_required_modules_loaded(server->module, server->config))
 		goto out;
 
-	server->stopEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+	server->stopEvent = CreateEvent(nullptr, TRUE, FALSE, nullptr);
 	if (!server->stopEvent)
 		goto out;
 
@@ -981,16 +1045,16 @@ out:
 	WINPR_PRAGMA_DIAG_IGNORED_MISMATCHED_DEALLOC
 	pf_server_free(server);
 	WINPR_PRAGMA_DIAG_POP
-	return NULL;
+	return nullptr;
 }
 
 BOOL pf_server_run(proxyServer* server)
 {
 	BOOL rc = TRUE;
-	HANDLE eventHandles[MAXIMUM_WAIT_OBJECTS] = { 0 };
+	HANDLE eventHandles[MAXIMUM_WAIT_OBJECTS] = WINPR_C_ARRAY_INIT;
 	DWORD eventCount = 0;
 	DWORD status = 0;
-	freerdp_listener* listener = NULL;
+	freerdp_listener* listener = nullptr;
 
 	WINPR_ASSERT(server);
 

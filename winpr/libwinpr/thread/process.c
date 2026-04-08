@@ -24,6 +24,7 @@
 #include "../handle/nonehandle.h"
 
 #include <winpr/thread.h>
+#include <winpr/wlog.h>
 
 /**
  * CreateProcessA
@@ -98,19 +99,19 @@
 static char* FindApplicationPath(char* application)
 {
 	LPCSTR pathName = "PATH";
-	char* path = NULL;
-	char* save = NULL;
+	char* path = nullptr;
+	char* save = nullptr;
 	DWORD nSize = 0;
-	LPSTR lpSystemPath = NULL;
-	char* filename = NULL;
+	LPSTR lpSystemPath = nullptr;
+	char* filename = nullptr;
 
 	if (!application)
-		return NULL;
+		return nullptr;
 
 	if (application[0] == '/')
 		return _strdup(application);
 
-	nSize = GetEnvironmentVariableA(pathName, NULL, 0);
+	nSize = GetEnvironmentVariableA(pathName, nullptr, 0);
 
 	if (!nSize)
 		return _strdup(application);
@@ -118,15 +119,15 @@ static char* FindApplicationPath(char* application)
 	lpSystemPath = (LPSTR)malloc(nSize);
 
 	if (!lpSystemPath)
-		return NULL;
+		return nullptr;
 
 	if (GetEnvironmentVariableA(pathName, lpSystemPath, nSize) != nSize - 1)
 	{
 		free(lpSystemPath);
-		return NULL;
+		return nullptr;
 	}
 
-	save = NULL;
+	save = nullptr;
 	path = strtok_s(lpSystemPath, ":", &save);
 
 	while (path)
@@ -139,8 +140,8 @@ static char* FindApplicationPath(char* application)
 		}
 
 		free(filename);
-		filename = NULL;
-		path = strtok_s(NULL, ":", &save);
+		filename = nullptr;
+		path = strtok_s(nullptr, ":", &save);
 	}
 
 	free(lpSystemPath);
@@ -150,28 +151,30 @@ static char* FindApplicationPath(char* application)
 static HANDLE CreateProcessHandle(pid_t pid);
 static BOOL ProcessHandleCloseHandle(HANDLE handle);
 
-static BOOL CreateProcessExA(HANDLE hToken, DWORD dwLogonFlags, LPCSTR lpApplicationName,
-                             LPSTR lpCommandLine, LPSECURITY_ATTRIBUTES lpProcessAttributes,
-                             LPSECURITY_ATTRIBUTES lpThreadAttributes, BOOL bInheritHandles,
-                             DWORD dwCreationFlags, LPVOID lpEnvironment, LPCSTR lpCurrentDirectory,
-                             LPSTARTUPINFOA lpStartupInfo,
+static BOOL CreateProcessExA(HANDLE hToken, WINPR_ATTR_UNUSED DWORD dwLogonFlags,
+                             LPCSTR lpApplicationName, WINPR_ATTR_UNUSED LPSTR lpCommandLine,
+                             WINPR_ATTR_UNUSED LPSECURITY_ATTRIBUTES lpProcessAttributes,
+                             WINPR_ATTR_UNUSED LPSECURITY_ATTRIBUTES lpThreadAttributes,
+                             WINPR_ATTR_UNUSED BOOL bInheritHandles,
+                             WINPR_ATTR_UNUSED DWORD dwCreationFlags, LPVOID lpEnvironment,
+                             LPCSTR lpCurrentDirectory, LPSTARTUPINFOA lpStartupInfo,
                              LPPROCESS_INFORMATION lpProcessInformation)
 {
 	pid_t pid = 0;
 	int numArgs = 0;
-	LPSTR* pArgs = NULL;
-	char** envp = NULL;
-	char* filename = NULL;
-	HANDLE thread = NULL;
-	HANDLE process = NULL;
-	WINPR_ACCESS_TOKEN* token = NULL;
-	LPTCH lpszEnvironmentBlock = NULL;
+	LPSTR* pArgs = nullptr;
+	char** envp = nullptr;
+	char* filename = nullptr;
+	HANDLE thread = nullptr;
+	HANDLE process = nullptr;
+	WINPR_ACCESS_TOKEN* token = nullptr;
+	LPTCH lpszEnvironmentBlock = nullptr;
 	BOOL ret = FALSE;
 	sigset_t oldSigMask;
 	sigset_t newSigMask;
 	BOOL restoreSigMask = FALSE;
 	numArgs = 0;
-	lpszEnvironmentBlock = NULL;
+	lpszEnvironmentBlock = nullptr;
 	/* https://docs.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessa
 	 */
 	if (lpCommandLine)
@@ -203,7 +206,7 @@ static BOOL CreateProcessExA(HANDLE hToken, DWORD dwLogonFlags, LPCSTR lpApplica
 
 	filename = FindApplicationPath(pArgs[0]);
 
-	if (NULL == filename)
+	if (nullptr == filename)
 		goto finish;
 
 	/* block all signals so that the child can safely reset the caller's handlers */
@@ -224,19 +227,19 @@ static BOOL CreateProcessExA(HANDLE hToken, DWORD dwLogonFlags, LPCSTR lpApplica
 #ifndef __sun
 		int maxfd = 0;
 #endif
-		sigset_t set = { 0 };
-		struct sigaction act = { 0 };
+		sigset_t set = WINPR_C_ARRAY_INIT;
+		struct sigaction act = WINPR_C_ARRAY_INIT;
 		/* set default signal handlers */
 		act.sa_handler = SIG_DFL;
 		act.sa_flags = 0;
 		sigemptyset(&act.sa_mask);
 
 		for (int sig = 1; sig < NSIG; sig++)
-			sigaction(sig, &act, NULL);
+			sigaction(sig, &act, nullptr);
 
 		/* unblock all signals */
 		sigfillset(&set);
-		pthread_sigmask(SIG_UNBLOCK, &set, NULL);
+		pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
 
 		if (lpStartupInfo)
 		{
@@ -342,7 +345,7 @@ finish:
 
 	/* restore caller's original signal mask */
 	if (restoreSigMask)
-		pthread_sigmask(SIG_SETMASK, &oldSigMask, NULL);
+		pthread_sigmask(SIG_SETMASK, &oldSigMask, nullptr);
 
 	free(filename);
 	free((void*)pArgs);
@@ -372,17 +375,22 @@ BOOL CreateProcessA(LPCSTR lpApplicationName, LPSTR lpCommandLine,
                     DWORD dwCreationFlags, LPVOID lpEnvironment, LPCSTR lpCurrentDirectory,
                     LPSTARTUPINFOA lpStartupInfo, LPPROCESS_INFORMATION lpProcessInformation)
 {
-	return CreateProcessExA(NULL, 0, lpApplicationName, lpCommandLine, lpProcessAttributes,
+	return CreateProcessExA(nullptr, 0, lpApplicationName, lpCommandLine, lpProcessAttributes,
 	                        lpThreadAttributes, bInheritHandles, dwCreationFlags, lpEnvironment,
 	                        lpCurrentDirectory, lpStartupInfo, lpProcessInformation);
 }
 
-BOOL CreateProcessW(LPCWSTR lpApplicationName, LPWSTR lpCommandLine,
-                    LPSECURITY_ATTRIBUTES lpProcessAttributes,
-                    LPSECURITY_ATTRIBUTES lpThreadAttributes, BOOL bInheritHandles,
-                    DWORD dwCreationFlags, LPVOID lpEnvironment, LPCWSTR lpCurrentDirectory,
-                    LPSTARTUPINFOW lpStartupInfo, LPPROCESS_INFORMATION lpProcessInformation)
+BOOL CreateProcessW(WINPR_ATTR_UNUSED LPCWSTR lpApplicationName,
+                    WINPR_ATTR_UNUSED LPWSTR lpCommandLine,
+                    WINPR_ATTR_UNUSED LPSECURITY_ATTRIBUTES lpProcessAttributes,
+                    WINPR_ATTR_UNUSED LPSECURITY_ATTRIBUTES lpThreadAttributes,
+                    WINPR_ATTR_UNUSED BOOL bInheritHandles, WINPR_ATTR_UNUSED DWORD dwCreationFlags,
+                    WINPR_ATTR_UNUSED LPVOID lpEnvironment,
+                    WINPR_ATTR_UNUSED LPCWSTR lpCurrentDirectory,
+                    WINPR_ATTR_UNUSED LPSTARTUPINFOW lpStartupInfo,
+                    WINPR_ATTR_UNUSED LPPROCESS_INFORMATION lpProcessInformation)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
@@ -397,59 +405,79 @@ BOOL CreateProcessAsUserA(HANDLE hToken, LPCSTR lpApplicationName, LPSTR lpComma
 	                        lpCurrentDirectory, lpStartupInfo, lpProcessInformation);
 }
 
-BOOL CreateProcessAsUserW(HANDLE hToken, LPCWSTR lpApplicationName, LPWSTR lpCommandLine,
-                          LPSECURITY_ATTRIBUTES lpProcessAttributes,
-                          LPSECURITY_ATTRIBUTES lpThreadAttributes, BOOL bInheritHandles,
-                          DWORD dwCreationFlags, LPVOID lpEnvironment, LPCWSTR lpCurrentDirectory,
-                          LPSTARTUPINFOW lpStartupInfo, LPPROCESS_INFORMATION lpProcessInformation)
+BOOL CreateProcessAsUserW(WINPR_ATTR_UNUSED HANDLE hToken,
+                          WINPR_ATTR_UNUSED LPCWSTR lpApplicationName,
+                          WINPR_ATTR_UNUSED LPWSTR lpCommandLine,
+                          WINPR_ATTR_UNUSED LPSECURITY_ATTRIBUTES lpProcessAttributes,
+                          WINPR_ATTR_UNUSED LPSECURITY_ATTRIBUTES lpThreadAttributes,
+                          WINPR_ATTR_UNUSED BOOL bInheritHandles,
+                          WINPR_ATTR_UNUSED DWORD dwCreationFlags,
+                          WINPR_ATTR_UNUSED LPVOID lpEnvironment,
+                          WINPR_ATTR_UNUSED LPCWSTR lpCurrentDirectory,
+                          WINPR_ATTR_UNUSED LPSTARTUPINFOW lpStartupInfo,
+                          WINPR_ATTR_UNUSED LPPROCESS_INFORMATION lpProcessInformation)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL CreateProcessWithLogonA(LPCSTR lpUsername, LPCSTR lpDomain, LPCSTR lpPassword,
-                             DWORD dwLogonFlags, LPCSTR lpApplicationName, LPSTR lpCommandLine,
-                             DWORD dwCreationFlags, LPVOID lpEnvironment, LPCSTR lpCurrentDirectory,
+BOOL CreateProcessWithLogonA(
+    WINPR_ATTR_UNUSED LPCSTR lpUsername, WINPR_ATTR_UNUSED LPCSTR lpDomain,
+    WINPR_ATTR_UNUSED LPCSTR lpPassword, WINPR_ATTR_UNUSED DWORD dwLogonFlags,
+    WINPR_ATTR_UNUSED LPCSTR lpApplicationName, WINPR_ATTR_UNUSED LPSTR lpCommandLine,
+    WINPR_ATTR_UNUSED DWORD dwCreationFlags, WINPR_ATTR_UNUSED LPVOID lpEnvironment,
+    WINPR_ATTR_UNUSED LPCSTR lpCurrentDirectory, WINPR_ATTR_UNUSED LPSTARTUPINFOA lpStartupInfo,
+    WINPR_ATTR_UNUSED LPPROCESS_INFORMATION lpProcessInformation)
+{
+	WLog_ERR("TODO", "TODO: implement");
+	return FALSE;
+}
+
+BOOL CreateProcessWithLogonW(
+    WINPR_ATTR_UNUSED LPCWSTR lpUsername, WINPR_ATTR_UNUSED LPCWSTR lpDomain,
+    WINPR_ATTR_UNUSED LPCWSTR lpPassword, WINPR_ATTR_UNUSED DWORD dwLogonFlags,
+    WINPR_ATTR_UNUSED LPCWSTR lpApplicationName, WINPR_ATTR_UNUSED LPWSTR lpCommandLine,
+    WINPR_ATTR_UNUSED DWORD dwCreationFlags, WINPR_ATTR_UNUSED LPVOID lpEnvironment,
+    WINPR_ATTR_UNUSED LPCWSTR lpCurrentDirectory, WINPR_ATTR_UNUSED LPSTARTUPINFOW lpStartupInfo,
+    WINPR_ATTR_UNUSED LPPROCESS_INFORMATION lpProcessInformation)
+{
+	WLog_ERR("TODO", "TODO: implement");
+	return FALSE;
+}
+
+BOOL CreateProcessWithTokenA(WINPR_ATTR_UNUSED HANDLE hToken, WINPR_ATTR_UNUSED DWORD dwLogonFlags,
+                             LPCSTR lpApplicationName, LPSTR lpCommandLine, DWORD dwCreationFlags,
+                             LPVOID lpEnvironment, LPCSTR lpCurrentDirectory,
                              LPSTARTUPINFOA lpStartupInfo,
                              LPPROCESS_INFORMATION lpProcessInformation)
 {
-	return FALSE;
-}
-
-BOOL CreateProcessWithLogonW(LPCWSTR lpUsername, LPCWSTR lpDomain, LPCWSTR lpPassword,
-                             DWORD dwLogonFlags, LPCWSTR lpApplicationName, LPWSTR lpCommandLine,
-                             DWORD dwCreationFlags, LPVOID lpEnvironment,
-                             LPCWSTR lpCurrentDirectory, LPSTARTUPINFOW lpStartupInfo,
-                             LPPROCESS_INFORMATION lpProcessInformation)
-{
-	return FALSE;
-}
-
-BOOL CreateProcessWithTokenA(HANDLE hToken, DWORD dwLogonFlags, LPCSTR lpApplicationName,
-                             LPSTR lpCommandLine, DWORD dwCreationFlags, LPVOID lpEnvironment,
-                             LPCSTR lpCurrentDirectory, LPSTARTUPINFOA lpStartupInfo,
-                             LPPROCESS_INFORMATION lpProcessInformation)
-{
-	return CreateProcessExA(NULL, 0, lpApplicationName, lpCommandLine, NULL, NULL, FALSE,
+	return CreateProcessExA(nullptr, 0, lpApplicationName, lpCommandLine, nullptr, nullptr, FALSE,
 	                        dwCreationFlags, lpEnvironment, lpCurrentDirectory, lpStartupInfo,
 	                        lpProcessInformation);
 }
 
-BOOL CreateProcessWithTokenW(HANDLE hToken, DWORD dwLogonFlags, LPCWSTR lpApplicationName,
-                             LPWSTR lpCommandLine, DWORD dwCreationFlags, LPVOID lpEnvironment,
-                             LPCWSTR lpCurrentDirectory, LPSTARTUPINFOW lpStartupInfo,
-                             LPPROCESS_INFORMATION lpProcessInformation)
+BOOL CreateProcessWithTokenW(WINPR_ATTR_UNUSED HANDLE hToken, WINPR_ATTR_UNUSED DWORD dwLogonFlags,
+                             WINPR_ATTR_UNUSED LPCWSTR lpApplicationName,
+                             WINPR_ATTR_UNUSED LPWSTR lpCommandLine,
+                             WINPR_ATTR_UNUSED DWORD dwCreationFlags,
+                             WINPR_ATTR_UNUSED LPVOID lpEnvironment,
+                             WINPR_ATTR_UNUSED LPCWSTR lpCurrentDirectory,
+                             WINPR_ATTR_UNUSED LPSTARTUPINFOW lpStartupInfo,
+                             WINPR_ATTR_UNUSED LPPROCESS_INFORMATION lpProcessInformation)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
 VOID ExitProcess(UINT uExitCode)
 {
+	// NOLINTNEXTLINE(concurrency-mt-unsafe)
 	exit((int)uExitCode);
 }
 
 BOOL GetExitCodeProcess(HANDLE hProcess, LPDWORD lpExitCode)
 {
-	WINPR_PROCESS* process = NULL;
+	WINPR_PROCESS* process = nullptr;
 
 	if (!hProcess)
 		return FALSE;
@@ -464,7 +492,8 @@ BOOL GetExitCodeProcess(HANDLE hProcess, LPDWORD lpExitCode)
 
 HANDLE _GetCurrentProcess(VOID)
 {
-	return NULL;
+	WLog_ERR("TODO", "TODO: implement");
+	return nullptr;
 }
 
 DWORD GetCurrentProcessId(VOID)
@@ -472,9 +501,9 @@ DWORD GetCurrentProcessId(VOID)
 	return ((DWORD)getpid());
 }
 
-BOOL TerminateProcess(HANDLE hProcess, UINT uExitCode)
+BOOL TerminateProcess(HANDLE hProcess, WINPR_ATTR_UNUSED UINT uExitCode)
 {
-	WINPR_PROCESS* process = NULL;
+	WINPR_PROCESS* process = nullptr;
 	process = (WINPR_PROCESS*)hProcess;
 
 	if (!process || (process->pid <= 0))
@@ -531,23 +560,23 @@ static HANDLE_OPS ops = { ProcessHandleIsHandle,
 	                      ProcessHandleCloseHandle,
 	                      ProcessGetFd,
 	                      ProcessCleanupHandle, /* CleanupHandle */
-	                      NULL,
-	                      NULL,
-	                      NULL,
-	                      NULL,
-	                      NULL,
-	                      NULL,
-	                      NULL,
-	                      NULL,
-	                      NULL,
-	                      NULL,
-	                      NULL,
-	                      NULL,
-	                      NULL,
-	                      NULL,
-	                      NULL,
-	                      NULL,
-	                      NULL };
+	                      nullptr,
+	                      nullptr,
+	                      nullptr,
+	                      nullptr,
+	                      nullptr,
+	                      nullptr,
+	                      nullptr,
+	                      nullptr,
+	                      nullptr,
+	                      nullptr,
+	                      nullptr,
+	                      nullptr,
+	                      nullptr,
+	                      nullptr,
+	                      nullptr,
+	                      nullptr,
+	                      nullptr };
 
 static int pidfd_open(pid_t pid)
 {
@@ -587,11 +616,11 @@ static int pidfd_open(pid_t pid)
 
 HANDLE CreateProcessHandle(pid_t pid)
 {
-	WINPR_PROCESS* process = NULL;
+	WINPR_PROCESS* process = nullptr;
 	process = (WINPR_PROCESS*)calloc(1, sizeof(WINPR_PROCESS));
 
 	if (!process)
-		return NULL;
+		return nullptr;
 
 	process->pid = pid;
 	process->common.Type = HANDLE_TYPE_PROCESS;

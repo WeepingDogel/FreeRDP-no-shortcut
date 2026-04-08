@@ -41,15 +41,15 @@ static SSIZE_T crypto_rsa_common(const BYTE* input, size_t length, UINT32 key_le
                                  const BYTE* modulus, const BYTE* exponent, size_t exponent_size,
                                  BYTE* output, size_t out_length)
 {
-	BN_CTX* ctx = NULL;
+	BN_CTX* ctx = nullptr;
 	int output_length = -1;
-	BYTE* input_reverse = NULL;
-	BYTE* modulus_reverse = NULL;
-	BYTE* exponent_reverse = NULL;
-	BIGNUM* mod = NULL;
-	BIGNUM* exp = NULL;
-	BIGNUM* x = NULL;
-	BIGNUM* y = NULL;
+	BYTE* input_reverse = nullptr;
+	BYTE* modulus_reverse = nullptr;
+	BYTE* exponent_reverse = nullptr;
+	BIGNUM* mod = nullptr;
+	BIGNUM* exp = nullptr;
+	BIGNUM* x = nullptr;
+	BIGNUM* y = nullptr;
 	size_t bufferSize = 0;
 
 	if (!input || !modulus || !exponent || !output)
@@ -188,8 +188,8 @@ void crypto_reverse(BYTE* data, size_t length)
 
 char* crypto_read_pem(const char* WINPR_RESTRICT filename, size_t* WINPR_RESTRICT plength)
 {
-	char* pem = NULL;
-	FILE* fp = NULL;
+	char* pem = nullptr;
+	FILE* fp = nullptr;
 
 	WINPR_ASSERT(filename);
 
@@ -199,39 +199,50 @@ char* crypto_read_pem(const char* WINPR_RESTRICT filename, size_t* WINPR_RESTRIC
 	fp = winpr_fopen(filename, "r");
 	if (!fp)
 		goto fail;
-	const int rs = _fseeki64(fp, 0, SEEK_END);
-	if (rs < 0)
-		goto fail;
-	const SSIZE_T size = _ftelli64(fp);
-	if (size < 0)
-		goto fail;
-	const int rc = _fseeki64(fp, 0, SEEK_SET);
-	if (rc < 0)
-		goto fail;
 
-	pem = calloc(WINPR_ASSERTING_INT_CAST(size_t, size) + 1, sizeof(char));
-	if (!pem)
-		goto fail;
+	{
+		const int rs = _fseeki64(fp, 0, SEEK_END);
+		if (rs < 0)
+			goto fail;
+	}
 
-	const size_t fr = fread(pem, (size_t)size, 1, fp);
-	if (fr != 1)
-		goto fail;
+	{
+		const int64_t size = _ftelli64(fp);
+		if (size < 0)
+			goto fail;
 
-	if (plength)
-		*plength = strnlen(pem, WINPR_ASSERTING_INT_CAST(size_t, size));
+		{
+			const int rc = _fseeki64(fp, 0, SEEK_SET);
+			if (rc < 0)
+				goto fail;
+		}
+
+		pem = calloc(WINPR_ASSERTING_INT_CAST(size_t, size) + 1, sizeof(char));
+		if (!pem)
+			goto fail;
+
+		{
+			const size_t fr = fread(pem, (size_t)size, 1, fp);
+			if (fr != 1)
+				goto fail;
+		}
+
+		if (plength)
+			*plength = strnlen(pem, WINPR_ASSERTING_INT_CAST(size_t, size));
+	}
 	(void)fclose(fp);
 	return pem;
 
 fail:
 {
-	char buffer[8192] = { 0 };
+	char buffer[8192] = WINPR_C_ARRAY_INIT;
 	WLog_WARN(TAG, "Failed to read PEM from file '%s' [%s]", filename,
 	          winpr_strerror(errno, buffer, sizeof(buffer)));
 }
 	if (fp)
 		(void)fclose(fp);
 	free(pem);
-	return NULL;
+	return nullptr;
 }
 
 BOOL crypto_write_pem(const char* WINPR_RESTRICT filename, const char* WINPR_RESTRICT pem,
@@ -253,7 +264,7 @@ BOOL crypto_write_pem(const char* WINPR_RESTRICT filename, const char* WINPR_RES
 fail:
 	if (rc == 0)
 	{
-		char buffer[8192] = { 0 };
+		char buffer[8192] = WINPR_C_ARRAY_INIT;
 		WLog_WARN(TAG, "Failed to write PEM [%" PRIuz "] to file '%s' [%s]", length, filename,
 		          winpr_strerror(errno, buffer, sizeof(buffer)));
 	}

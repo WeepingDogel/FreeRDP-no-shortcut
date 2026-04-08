@@ -1918,7 +1918,7 @@ static const UINT32 LOMBaseLUT[30] = {
 	0x2    /* 29 */
 };
 
-static INLINE UINT16 get_word(const BYTE* data)
+static inline UINT16 get_word(const BYTE* data)
 {
 	UINT16 tmp = 0;
 
@@ -1928,7 +1928,7 @@ static INLINE UINT16 get_word(const BYTE* data)
 	return tmp;
 }
 
-static INLINE UINT32 get_dword(const BYTE* data)
+static inline UINT32 get_dword(const BYTE* data)
 {
 	UINT32 tmp = 0;
 	WINPR_ASSERT(data);
@@ -1939,7 +1939,7 @@ static INLINE UINT32 get_dword(const BYTE* data)
 	return tmp;
 }
 
-static INLINE BOOL NCrushFetchBits(const BYTE** SrcPtr, const BYTE** SrcEnd, INT32* nbits,
+static inline BOOL NCrushFetchBits(const BYTE** SrcPtr, const BYTE** SrcEnd, INT32* nbits,
                                    UINT32* bits)
 {
 	WINPR_ASSERT(SrcPtr);
@@ -1976,7 +1976,7 @@ static INLINE BOOL NCrushFetchBits(const BYTE** SrcPtr, const BYTE** SrcEnd, INT
 	return TRUE;
 }
 
-static INLINE void NCrushWriteStart(UINT32* bits, UINT32* offset, UINT32* accumulator)
+static inline void NCrushWriteStart(UINT32* bits, UINT32* offset, UINT32* accumulator)
 {
 	WINPR_ASSERT(bits);
 	WINPR_ASSERT(offset);
@@ -1987,7 +1987,7 @@ static INLINE void NCrushWriteStart(UINT32* bits, UINT32* offset, UINT32* accumu
 	*accumulator = 0;
 }
 
-static INLINE void NCrushWriteBits(BYTE** DstPtr, UINT32* accumulator, UINT32* offset, UINT32 _bits,
+static inline void NCrushWriteBits(BYTE** DstPtr, UINT32* accumulator, UINT32* offset, UINT32 _bits,
                                    UINT32 _nbits)
 {
 	WINPR_ASSERT(DstPtr);
@@ -2006,7 +2006,7 @@ static INLINE void NCrushWriteBits(BYTE** DstPtr, UINT32* accumulator, UINT32* o
 	}
 }
 
-static INLINE void NCrushWriteFinish(BYTE** DstPtr, UINT32 accumulator)
+static inline void NCrushWriteFinish(BYTE** DstPtr, UINT32 accumulator)
 {
 	WINPR_ASSERT(DstPtr);
 
@@ -2024,7 +2024,7 @@ int ncrush_decompress(NCRUSH_CONTEXT* ncrush, const BYTE* pSrcData, UINT32 SrcSi
 	UINT32 CopyOffset = 0;
 	UINT32 CopyLength = 0;
 	UINT32 OldCopyOffset = 0;
-	const BYTE* CopyOffsetPtr = NULL;
+	const BYTE* CopyOffsetPtr = nullptr;
 	UINT32 LengthOfMatch = 0;
 	UINT32 CopyOffsetIndex = 0;
 	UINT32 OffsetCacheIndex = 0;
@@ -2523,16 +2523,16 @@ int ncrush_compress(NCRUSH_CONTEXT* ncrush, const BYTE* pSrcData, UINT32 SrcSize
                     const BYTE** ppDstData, UINT32* pDstSize, UINT32* pFlags)
 {
 	BYTE Literal = 0;
-	const BYTE* SrcPtr = NULL;
-	BYTE* DstPtr = NULL;
+	const BYTE* SrcPtr = nullptr;
+	BYTE* DstPtr = nullptr;
 	UINT32 bits = 0;
 	UINT32 offset = 0;
 	UINT32 MaskedBits = 0;
 	UINT32 accumulator = 0;
-	const BYTE* SrcEndPtr = NULL;
-	BYTE* DstEndPtr = NULL;
-	BYTE* HistoryPtr = NULL;
-	BYTE* pDstData = NULL;
+	const BYTE* SrcEndPtr = nullptr;
+	BYTE* DstEndPtr = nullptr;
+	BYTE* HistoryPtr = nullptr;
+	BYTE* pDstData = nullptr;
 	UINT32 DstSize = 0;
 	BOOL PacketAtFront = FALSE;
 	BOOL PacketFlushed = FALSE;
@@ -2545,12 +2545,12 @@ int ncrush_compress(NCRUSH_CONTEXT* ncrush, const BYTE* pSrcData, UINT32 SrcSize
 	UINT32 CopyOffset = 0;
 	UINT32 MatchOffset = 0;
 	UINT32 OldCopyOffset = 0;
-	UINT32* OffsetCache = NULL;
+	UINT32* OffsetCache = nullptr;
 	UINT32 OffsetCacheIndex = 0;
 	UINT32 HistoryOffset = 0;
-	BYTE* HistoryBuffer = NULL;
+	BYTE* HistoryBuffer = nullptr;
 	UINT32 HistoryBufferSize = 0;
-	BYTE* HistoryBufferEndPtr = NULL;
+	BYTE* HistoryBufferEndPtr = nullptr;
 	UINT32 CopyOffsetIndex = 0;
 	UINT32 CopyOffsetBits = 0;
 	UINT32 CompressionLevel = 2;
@@ -2778,7 +2778,7 @@ int ncrush_compress(NCRUSH_CONTEXT* ncrush, const BYTE* pSrcData, UINT32 SrcSize
 					return -1009;
 
 				NCrushWriteBits(&DstPtr, &accumulator, &offset, CodeLEC, BitLength);
-				UINT16 Mask = WINPR_ASSERTING_INT_CAST(UINT16, (1 << CopyOffsetBits) - 1);
+				UINT16 Mask = WINPR_ASSERTING_INT_CAST(UINT16, (1u << CopyOffsetBits) - 1);
 				MaskedBits = CopyOffset & Mask;
 				NCrushWriteBits(&DstPtr, &accumulator, &offset, MaskedBits, CopyOffsetBits);
 
@@ -2798,7 +2798,7 @@ int ncrush_compress(NCRUSH_CONTEXT* ncrush, const BYTE* pSrcData, UINT32 SrcSize
 				if (IndexCO >= ARRAYSIZE(HuffCodeLOM))
 					return -1;
 				NCrushWriteBits(&DstPtr, &accumulator, &offset, HuffCodeLOM[IndexCO], BitLength);
-				Mask = WINPR_ASSERTING_INT_CAST(UINT16, (1 << IndexLOM) - 1);
+				Mask = WINPR_ASSERTING_INT_CAST(UINT16, (1u << IndexLOM) - 1);
 				MaskedBits = (MatchLength - 2) & Mask;
 				NCrushWriteBits(&DstPtr, &accumulator, &offset, MaskedBits, IndexLOM);
 
@@ -2840,7 +2840,7 @@ int ncrush_compress(NCRUSH_CONTEXT* ncrush, const BYTE* pSrcData, UINT32 SrcSize
 				if (IndexCO >= ARRAYSIZE(HuffCodeLOM))
 					return -1;
 				NCrushWriteBits(&DstPtr, &accumulator, &offset, HuffCodeLOM[IndexCO], BitLength);
-				const UINT16 Mask = WINPR_ASSERTING_INT_CAST(UINT16, (1 << IndexLOM) - 1);
+				const UINT16 Mask = WINPR_ASSERTING_INT_CAST(UINT16, (1u << IndexLOM) - 1);
 				MaskedBits = (MatchLength - 2) & Mask;
 				NCrushWriteBits(&DstPtr, &accumulator, &offset, MaskedBits, IndexLOM);
 
@@ -2939,7 +2939,7 @@ static int ncrush_generate_tables(NCRUSH_CONTEXT* context)
 	UINT32 cnt = 0;
 	for (BYTE i = 0; i < 28; i++)
 	{
-		for (UINT32 j = 0; j < 1 << LOMBitsLUT[i]; j++)
+		for (UINT32 j = 0; j < 1UL << LOMBitsLUT[i]; j++)
 		{
 			size_t l = (cnt++) + 2ull;
 			context->HuffTableLOM[l] = i;
@@ -2957,14 +2957,14 @@ static int ncrush_generate_tables(NCRUSH_CONTEXT* context)
 		if (i >= ARRAYSIZE(LOMBaseLUT))
 			return -1;
 
-		if (((((1 << LOMBitsLUT[i]) - 1) & (k - 2)) + LOMBaseLUT[i]) != k)
+		if (((((1u << LOMBitsLUT[i]) - 1) & (k - 2)) + LOMBaseLUT[i]) != k)
 			return -1;
 	}
 
 	size_t k = 0;
 	for (BYTE i = 0; i < 16; i++)
 	{
-		for (size_t j = 0; j < 1 << CopyOffsetBitsLUT[i]; j++)
+		for (size_t j = 0; j < (1ULL << CopyOffsetBitsLUT[i]); j++)
 		{
 			size_t l = k++ + 2ull;
 			context->HuffTableCopyOffset[l] = i;
@@ -2977,7 +2977,7 @@ static int ncrush_generate_tables(NCRUSH_CONTEXT* context)
 	{
 		const UINT32 lut = CopyOffsetBitsLUT[i];
 		WINPR_ASSERT(lut >= 7);
-		for (size_t j = 0; j < 1 << (lut - 7); j++)
+		for (size_t j = 0; j < 1ULL << (lut - 7ULL); j++)
 		{
 			size_t l = k++ + 2 + 256ull;
 			context->HuffTableCopyOffset[l] = i;
@@ -3032,7 +3032,7 @@ NCRUSH_CONTEXT* ncrush_context_new(BOOL Compressor)
 	return ncrush;
 fail:
 	ncrush_context_free(ncrush);
-	return NULL;
+	return nullptr;
 }
 
 void ncrush_context_free(NCRUSH_CONTEXT* ncrush)

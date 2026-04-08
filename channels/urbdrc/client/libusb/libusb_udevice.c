@@ -31,6 +31,7 @@
 #include <errno.h>
 
 #include "libusb_udevice.h"
+#include "msusb.h"
 #include "../common/urbdrc_types.h"
 
 #define BASIC_STATE_FUNC_DEFINED(_arg, _type)             \
@@ -88,7 +89,7 @@ static struct libusb_transfer* list_contains(wArrayList* list, UINT32 streamID)
 {
 	size_t count = 0;
 	if (!list)
-		return NULL;
+		return nullptr;
 	count = ArrayList_Count(list);
 	for (size_t x = 0; x < count; x++)
 	{
@@ -103,7 +104,7 @@ static struct libusb_transfer* list_contains(wArrayList* list, UINT32 streamID)
 		if (currentID == streamID)
 			return transfer;
 	}
-	return NULL;
+	return nullptr;
 }
 
 static UINT32 stream_id_from_buffer(struct libusb_transfer* transfer)
@@ -140,8 +141,8 @@ static BOOL log_libusb_result_(wLog* log, DWORD lvl, WINPR_FORMAT_ARG const char
 
 	if (error < 0)
 	{
-		char buffer[8192] = { 0 };
-		va_list ap = { 0 };
+		char buffer[8192] = WINPR_C_ARRAY_INIT;
+		va_list ap = WINPR_C_ARRAY_INIT;
 		va_start(ap, error);
 		(void)vsnprintf(buffer, sizeof(buffer), fmt, ap);
 		va_end(ap);
@@ -156,9 +157,9 @@ static BOOL log_libusb_result_(wLog* log, DWORD lvl, WINPR_FORMAT_ARG const char
 #define log_libusb_result(log, lvl, fmt, error, ...) \
 	log_libusb_result_((log), (lvl), (fmt), __func__, __FILE__, __LINE__, error, ##__VA_ARGS__)
 
-const char* usb_interface_class_to_string(uint8_t class)
+const char* usb_interface_class_to_string(uint8_t c_class)
 {
-	switch (class)
+	switch (c_class)
 	{
 		case LIBUSB_CLASS_PER_INTERFACE:
 			return "LIBUSB_CLASS_PER_INTERFACE";
@@ -207,22 +208,22 @@ static ASYNC_TRANSFER_USER_DATA* async_transfer_user_data_new(IUDEVICE* idev, UI
                                                               BOOL NoAck, t_isoch_transfer_cb cb,
                                                               GENERIC_CHANNEL_CALLBACK* callback)
 {
-	ASYNC_TRANSFER_USER_DATA* user_data = NULL;
+	ASYNC_TRANSFER_USER_DATA* user_data = nullptr;
 	UDEVICE* pdev = (UDEVICE*)idev;
 
 	if (BufferSize > UINT32_MAX)
-		return NULL;
+		return nullptr;
 
 	user_data = calloc(1, sizeof(ASYNC_TRANSFER_USER_DATA));
 	if (!user_data)
-		return NULL;
+		return nullptr;
 
-	user_data->data = Stream_New(NULL, offset + BufferSize + packetSize);
+	user_data->data = Stream_New(nullptr, offset + BufferSize + packetSize);
 
 	if (!user_data->data)
 	{
 		free(user_data);
-		return NULL;
+		return nullptr;
 	}
 
 	Stream_Seek(user_data->data, offset); /* Skip header offset */
@@ -264,8 +265,9 @@ static void LIBUSB_CALL func_iso_callback(struct libusb_transfer* transfer)
 		{
 			UINT32 index = 0;
 			BYTE* dataStart = Stream_Pointer(user_data->data);
-			Stream_SetPosition(user_data->data,
-			                   40); /* TS_URB_ISOCH_TRANSFER_RESULT IsoPacket offset */
+			if (!Stream_SetPosition(user_data->data,
+			                        40)) /* TS_URB_ISOCH_TRANSFER_RESULT IsoPacket offset */
+				break;
 
 			for (uint32_t i = 0; i < WINPR_ASSERTING_INT_CAST(uint32_t, transfer->num_iso_packets);
 			     i++)
@@ -313,7 +315,7 @@ static void LIBUSB_CALL func_iso_callback(struct libusb_transfer* transfer)
 					              WINPR_ASSERTING_INT_CAST(uint32_t, transfer->num_iso_packets),
 					              transfer->status, user_data->StartFrame, user_data->ErrorCount,
 					              user_data->OutputBufferSize);
-					user_data->data = NULL;
+					user_data->data = nullptr;
 				}
 				ArrayList_Remove(list, transfer);
 			}
@@ -346,19 +348,19 @@ static const LIBUSB_ENDPOINT_DESCEIPTOR* func_get_ep_desc(LIBUSB_CONFIG_DESCRIPT
 		}
 	}
 
-	return NULL;
+	return nullptr;
 }
 
 static void LIBUSB_CALL func_bulk_transfer_cb(struct libusb_transfer* transfer)
 {
-	ASYNC_TRANSFER_USER_DATA* user_data = NULL;
+	ASYNC_TRANSFER_USER_DATA* user_data = nullptr;
 	uint32_t streamID = 0;
-	wArrayList* list = NULL;
+	wArrayList* list = nullptr;
 
 	user_data = (ASYNC_TRANSFER_USER_DATA*)transfer->user_data;
 	if (!user_data)
 	{
-		WLog_ERR(TAG, "[%s]: Invalid transfer->user_data!");
+		WLog_ERR(TAG, "Invalid transfer->user_data!");
 		return;
 	}
 	list = user_data->queue;
@@ -376,7 +378,7 @@ static void LIBUSB_CALL func_bulk_transfer_cb(struct libusb_transfer* transfer)
 		              WINPR_ASSERTING_INT_CAST(uint32_t, transfer->num_iso_packets),
 		              transfer->status, user_data->StartFrame, user_data->ErrorCount,
 		              WINPR_ASSERTING_INT_CAST(uint32_t, transfer->actual_length));
-		user_data->data = NULL;
+		user_data->data = nullptr;
 		ArrayList_Remove(list, transfer);
 	}
 	ArrayList_Unlock(list);
@@ -497,8 +499,8 @@ static int func_claim_all_interface(URBDRC_PLUGIN* urbdrc, LIBUSB_DEVICE_HANDLE*
 static LIBUSB_DEVICE* udev_get_libusb_dev(libusb_context* context, uint8_t bus_number,
                                           uint8_t dev_number)
 {
-	LIBUSB_DEVICE** libusb_list = NULL;
-	LIBUSB_DEVICE* device = NULL;
+	LIBUSB_DEVICE** libusb_list = nullptr;
+	LIBUSB_DEVICE* device = nullptr;
 	const ssize_t total_device = libusb_get_device_list(context, &libusb_list);
 
 	for (ssize_t i = 0; i < total_device; i++)
@@ -521,13 +523,13 @@ static LIBUSB_DEVICE_DESCRIPTOR* udev_new_descript(URBDRC_PLUGIN* urbdrc, LIBUSB
 	LIBUSB_DEVICE_DESCRIPTOR* descriptor =
 	    (LIBUSB_DEVICE_DESCRIPTOR*)calloc(1, sizeof(LIBUSB_DEVICE_DESCRIPTOR));
 	if (!descriptor)
-		return NULL;
+		return nullptr;
 	ret = libusb_get_device_descriptor(libusb_dev, descriptor);
 
 	if (log_libusb_result(urbdrc->log, WLOG_ERROR, "libusb_get_device_descriptor", ret))
 	{
 		free(descriptor);
-		return NULL;
+		return nullptr;
 	}
 
 	return descriptor;
@@ -538,28 +540,31 @@ static int libusb_udev_select_interface(IUDEVICE* idev, BYTE InterfaceNumber, BY
 	int error = 0;
 	int diff = 0;
 	UDEVICE* pdev = (UDEVICE*)idev;
-	URBDRC_PLUGIN* urbdrc = NULL;
-	MSUSB_CONFIG_DESCRIPTOR* MsConfig = NULL;
-	MSUSB_INTERFACE_DESCRIPTOR** MsInterfaces = NULL;
 
 	if (!pdev || !pdev->urbdrc)
 		return -1;
 
-	urbdrc = pdev->urbdrc;
-	MsConfig = pdev->MsConfig;
+	URBDRC_PLUGIN* urbdrc = pdev->urbdrc;
+	MSUSB_CONFIG_DESCRIPTOR* MsConfig = pdev->MsConfig;
 
 	if (MsConfig)
 	{
-		MsInterfaces = MsConfig->MsInterfaces;
+		if (InterfaceNumber >= MsConfig->NumInterfaces)
+			return -2;
+
+		MSUSB_INTERFACE_DESCRIPTOR** MsInterfaces = MsConfig->MsInterfaces;
 		if (MsInterfaces)
 		{
+			const MSUSB_INTERFACE_DESCRIPTOR* ifc = MsInterfaces[InterfaceNumber];
+			if (!ifc)
+				return -3;
+
 			WLog_Print(urbdrc->log, WLOG_INFO,
 			           "select Interface(%" PRIu8 ") curr AlternateSetting(%" PRIu8
 			           ") new AlternateSetting(%" PRIu8 ")",
-			           InterfaceNumber, MsInterfaces[InterfaceNumber]->AlternateSetting,
-			           AlternateSetting);
+			           InterfaceNumber, ifc->AlternateSetting, AlternateSetting);
 
-			if (MsInterfaces[InterfaceNumber]->AlternateSetting != AlternateSetting)
+			if (ifc->AlternateSetting != AlternateSetting)
 			{
 				diff = 1;
 			}
@@ -581,25 +586,13 @@ static MSUSB_CONFIG_DESCRIPTOR*
 libusb_udev_complete_msconfig_setup(IUDEVICE* idev, MSUSB_CONFIG_DESCRIPTOR* MsConfig)
 {
 	UDEVICE* pdev = (UDEVICE*)idev;
-	MSUSB_INTERFACE_DESCRIPTOR** MsInterfaces = NULL;
-	MSUSB_INTERFACE_DESCRIPTOR* MsInterface = NULL;
-	MSUSB_PIPE_DESCRIPTOR** MsPipes = NULL;
-	MSUSB_PIPE_DESCRIPTOR* MsPipe = NULL;
-	MSUSB_PIPE_DESCRIPTOR** t_MsPipes = NULL;
-	MSUSB_PIPE_DESCRIPTOR* t_MsPipe = NULL;
-	LIBUSB_CONFIG_DESCRIPTOR* LibusbConfig = NULL;
-	const LIBUSB_INTERFACE* LibusbInterface = NULL;
-	const LIBUSB_INTERFACE_DESCRIPTOR* LibusbAltsetting = NULL;
-	const LIBUSB_ENDPOINT_DESCEIPTOR* LibusbEndpoint = NULL;
-	BYTE LibusbNumEndpoint = 0;
-	URBDRC_PLUGIN* urbdrc = NULL;
 	UINT32 MsOutSize = 0;
 
 	if (!pdev || !pdev->LibusbConfig || !pdev->urbdrc || !MsConfig)
-		return NULL;
+		return nullptr;
 
-	urbdrc = pdev->urbdrc;
-	LibusbConfig = pdev->LibusbConfig;
+	URBDRC_PLUGIN* urbdrc = pdev->urbdrc;
+	LIBUSB_CONFIG_DESCRIPTOR* LibusbConfig = pdev->LibusbConfig;
 
 	if (LibusbConfig->bNumInterfaces != MsConfig->NumInterfaces)
 	{
@@ -607,28 +600,57 @@ libusb_udev_complete_msconfig_setup(IUDEVICE* idev, MSUSB_CONFIG_DESCRIPTOR* MsC
 		           "Select Configuration: Libusb NumberInterfaces(%" PRIu8 ") is different "
 		           "with MsConfig NumberInterfaces(%" PRIu32 ")",
 		           LibusbConfig->bNumInterfaces, MsConfig->NumInterfaces);
+		return nullptr;
 	}
 
 	/* replace MsPipes for libusb */
-	MsInterfaces = MsConfig->MsInterfaces;
+	MSUSB_INTERFACE_DESCRIPTOR** MsInterfaces = MsConfig->MsInterfaces;
 
 	for (UINT32 inum = 0; inum < MsConfig->NumInterfaces; inum++)
 	{
-		MsInterface = MsInterfaces[inum];
+		MSUSB_INTERFACE_DESCRIPTOR* MsInterface = MsInterfaces[inum];
+		if (MsInterface->InterfaceNumber >= MsConfig->NumInterfaces)
+		{
+			WLog_Print(urbdrc->log, WLOG_ERROR,
+			           "MSUSB_CONFIG_DESCRIPTOR::NumInterfaces (%" PRIu32
+			           " <= MSUSB_INTERFACE_DESCRIPTOR::InterfaceNumber( %" PRIu8 ")",
+			           MsConfig->NumInterfaces, MsInterface->InterfaceNumber);
+			return nullptr;
+		}
+
+		const LIBUSB_INTERFACE* LibusbInterface =
+		    &LibusbConfig->interface[MsInterface->InterfaceNumber];
+		if (MsInterface->AlternateSetting >= LibusbInterface->num_altsetting)
+		{
+			WLog_Print(urbdrc->log, WLOG_ERROR,
+			           "LIBUSB_INTERFACE::num_altsetting (%" PRId32
+			           " <= MSUSB_INTERFACE_DESCRIPTOR::AlternateSetting( %" PRIu8 ")",
+			           LibusbInterface->num_altsetting, MsInterface->AlternateSetting);
+			return nullptr;
+		}
+	}
+
+	for (UINT32 inum = 0; inum < MsConfig->NumInterfaces; inum++)
+	{
+		MSUSB_INTERFACE_DESCRIPTOR* MsInterface = MsInterfaces[inum];
+
 		/* get libusb's number of endpoints */
-		LibusbInterface = &LibusbConfig->interface[MsInterface->InterfaceNumber];
-		LibusbAltsetting = &LibusbInterface->altsetting[MsInterface->AlternateSetting];
-		LibusbNumEndpoint = LibusbAltsetting->bNumEndpoints;
-		t_MsPipes =
+		const LIBUSB_INTERFACE* LibusbInterface =
+		    &LibusbConfig->interface[MsInterface->InterfaceNumber];
+		const LIBUSB_INTERFACE_DESCRIPTOR* LibusbAltsetting =
+		    &LibusbInterface->altsetting[MsInterface->AlternateSetting];
+		const BYTE LibusbNumEndpoint = LibusbAltsetting->bNumEndpoints;
+		MSUSB_PIPE_DESCRIPTOR** t_MsPipes =
 		    (MSUSB_PIPE_DESCRIPTOR**)calloc(LibusbNumEndpoint, sizeof(MSUSB_PIPE_DESCRIPTOR*));
 
 		for (UINT32 pnum = 0; pnum < LibusbNumEndpoint; pnum++)
 		{
-			t_MsPipe = (MSUSB_PIPE_DESCRIPTOR*)calloc(1, sizeof(MSUSB_PIPE_DESCRIPTOR));
+			MSUSB_PIPE_DESCRIPTOR* t_MsPipe =
+			    (MSUSB_PIPE_DESCRIPTOR*)calloc(1, sizeof(MSUSB_PIPE_DESCRIPTOR));
 
 			if (pnum < MsInterface->NumberOfPipes && MsInterface->MsPipes)
 			{
-				MsPipe = MsInterface->MsPipes[pnum];
+				MSUSB_PIPE_DESCRIPTOR* MsPipe = MsInterface->MsPipes[pnum];
 				t_MsPipe->MaximumPacketSize = MsPipe->MaximumPacketSize;
 				t_MsPipe->MaximumTransferSize = MsPipe->MaximumTransferSize;
 				t_MsPipe->PipeFlags = MsPipe->PipeFlags;
@@ -667,10 +689,12 @@ libusb_udev_complete_msconfig_setup(IUDEVICE* idev, MSUSB_CONFIG_DESCRIPTOR* MsC
 	for (UINT32 inum = 0; inum < MsConfig->NumInterfaces; inum++)
 	{
 		MsOutSize += 16;
-		MsInterface = MsInterfaces[inum];
+		MSUSB_INTERFACE_DESCRIPTOR* MsInterface = MsInterfaces[inum];
 		/* get libusb's interface */
-		LibusbInterface = &LibusbConfig->interface[MsInterface->InterfaceNumber];
-		LibusbAltsetting = &LibusbInterface->altsetting[MsInterface->AlternateSetting];
+		const LIBUSB_INTERFACE* LibusbInterface =
+		    &LibusbConfig->interface[MsInterface->InterfaceNumber];
+		const LIBUSB_INTERFACE_DESCRIPTOR* LibusbAltsetting =
+		    &LibusbInterface->altsetting[MsInterface->AlternateSetting];
 		/* InterfaceHandle:  4 bytes
 		 * ---------------------------------------------------------------
 		 * ||<<< 1 byte >>>|<<< 1 byte >>>|<<< 1 byte >>>|<<< 1 byte >>>||
@@ -687,15 +711,16 @@ libusb_udev_complete_msconfig_setup(IUDEVICE* idev, MSUSB_CONFIG_DESCRIPTOR* MsC
 		MsInterface->bInterfaceSubClass = LibusbAltsetting->bInterfaceSubClass;
 		MsInterface->bInterfaceProtocol = LibusbAltsetting->bInterfaceProtocol;
 		MsInterface->InitCompleted = 1;
-		MsPipes = MsInterface->MsPipes;
-		LibusbNumEndpoint = LibusbAltsetting->bNumEndpoints;
+		MSUSB_PIPE_DESCRIPTOR** MsPipes = MsInterface->MsPipes;
+		const BYTE LibusbNumEndpoint = LibusbAltsetting->bNumEndpoints;
 
 		for (UINT32 pnum = 0; pnum < LibusbNumEndpoint; pnum++)
 		{
 			MsOutSize += 20;
-			MsPipe = MsPipes[pnum];
+
+			MSUSB_PIPE_DESCRIPTOR* MsPipe = MsPipes[pnum];
 			/* get libusb's endpoint */
-			LibusbEndpoint = &LibusbAltsetting->endpoint[pnum];
+			const LIBUSB_ENDPOINT_DESCEIPTOR* LibusbEndpoint = &LibusbAltsetting->endpoint[pnum];
 			/* PipeHandle:  4 bytes
 			 * ---------------------------------------------------------------
 			 * ||<<< 1 byte >>>|<<< 1 byte >>>|<<<<<<<<<< 2 byte >>>>>>>>>>>||
@@ -738,11 +763,11 @@ libusb_udev_complete_msconfig_setup(IUDEVICE* idev, MSUSB_CONFIG_DESCRIPTOR* MsC
 static int libusb_udev_select_configuration(IUDEVICE* idev, UINT32 bConfigurationValue)
 {
 	UDEVICE* pdev = (UDEVICE*)idev;
-	MSUSB_CONFIG_DESCRIPTOR* MsConfig = NULL;
-	LIBUSB_DEVICE_HANDLE* libusb_handle = NULL;
-	LIBUSB_DEVICE* libusb_dev = NULL;
-	URBDRC_PLUGIN* urbdrc = NULL;
-	LIBUSB_CONFIG_DESCRIPTOR** LibusbConfig = NULL;
+	MSUSB_CONFIG_DESCRIPTOR* MsConfig = nullptr;
+	LIBUSB_DEVICE_HANDLE* libusb_handle = nullptr;
+	LIBUSB_DEVICE* libusb_dev = nullptr;
+	URBDRC_PLUGIN* urbdrc = nullptr;
+	LIBUSB_CONFIG_DESCRIPTOR** LibusbConfig = nullptr;
 	int ret = 0;
 
 	if (!pdev || !pdev->MsConfig || !pdev->LibusbConfig || !pdev->urbdrc)
@@ -787,7 +812,7 @@ static int libusb_udev_select_configuration(IUDEVICE* idev, UINT32 bConfiguratio
 	return 0;
 }
 
-static int libusb_udev_control_pipe_request(IUDEVICE* idev, UINT32 RequestId,
+static int libusb_udev_control_pipe_request(IUDEVICE* idev, WINPR_ATTR_UNUSED UINT32 RequestId,
                                             UINT32 EndpointAddress, UINT32* UsbdStatus, int command)
 {
 	int error = 0;
@@ -795,7 +820,7 @@ static int libusb_udev_control_pipe_request(IUDEVICE* idev, UINT32 RequestId,
 
 	WINPR_ASSERT(EndpointAddress <= UINT8_MAX);
 	/*
-	pdev->request_queue->register_request(pdev->request_queue, RequestId, NULL, 0);
+	pdev->request_queue->register_request(pdev->request_queue, RequestId, nullptr, 0);
 	*/
 	switch (command)
 	{
@@ -811,7 +836,7 @@ static int libusb_udev_control_pipe_request(IUDEVICE* idev, UINT32 RequestId,
 			                                (uint8_t)LIBUSB_ENDPOINT_OUT |
 			                                    (uint8_t)LIBUSB_RECIPIENT_ENDPOINT,
 			                                LIBUSB_REQUEST_SET_FEATURE, ENDPOINT_HALT,
-			                                (uint16_t)EndpointAddress, NULL, 0, 1000);
+			                                (uint16_t)EndpointAddress, nullptr, 0, 1000);
 			break;
 
 		case PIPE_RESET:
@@ -834,14 +859,14 @@ static UINT32 libusb_udev_control_query_device_text(IUDEVICE* idev, UINT32 TextT
                                                     BYTE* Buffer)
 {
 	UDEVICE* pdev = (UDEVICE*)idev;
-	LIBUSB_DEVICE_DESCRIPTOR* devDescriptor = NULL;
+	LIBUSB_DEVICE_DESCRIPTOR* devDescriptor = nullptr;
 	const char strDesc[] = "Generic Usb String";
-	char deviceLocation[25] = { 0 };
+	char deviceLocation[25] = WINPR_C_ARRAY_INIT;
 	BYTE bus_number = 0;
 	BYTE device_address = 0;
 	int ret = 0;
 	size_t len = 0;
-	URBDRC_PLUGIN* urbdrc = NULL;
+	URBDRC_PLUGIN* urbdrc = nullptr;
 	WCHAR* text = (WCHAR*)Buffer;
 	BYTE slen = 0;
 	BYTE locale = 0;
@@ -858,7 +883,7 @@ static UINT32 libusb_udev_control_query_device_text(IUDEVICE* idev, UINT32 TextT
 	{
 		case DeviceTextDescription:
 		{
-			BYTE data[0x100] = { 0 };
+			BYTE data[0x100] = WINPR_C_ARRAY_INIT;
 			ret = libusb_get_string_descriptor(pdev->libusb_handle, devDescriptor->iProduct,
 			                                   LocaleId, data, 0xFF);
 			/* The returned data in the buffer is:
@@ -893,10 +918,10 @@ static UINT32 libusb_udev_control_query_device_text(IUDEVICE* idev, UINT32 TextT
 				 * So also check the string length returned as server side does
 				 * not honor strings with multi '\0' characters well.
 				 */
-				const size_t rchar = _wcsnlen((WCHAR*)&data[2], sizeof(data) / 2);
+				const size_t rchar = _wcsnlen((WCHAR*)&data[2], sizeof(data) / sizeof(WCHAR));
 				len = MIN((BYTE)ret - 2, slen);
 				len = MIN(len, inSize);
-				len = MIN(len, rchar * 2 + sizeof(WCHAR));
+				len = MIN(len, rchar * sizeof(WCHAR) + sizeof(WCHAR));
 				memcpy(Buffer, &data[2], len);
 
 				/* Just as above, the returned WCHAR string should be '\0'
@@ -931,14 +956,15 @@ static UINT32 libusb_udev_control_query_device_text(IUDEVICE* idev, UINT32 TextT
 	return S_OK;
 }
 
-static int libusb_udev_os_feature_descriptor_request(IUDEVICE* idev, UINT32 RequestId,
+static int libusb_udev_os_feature_descriptor_request(IUDEVICE* idev,
+                                                     WINPR_ATTR_UNUSED UINT32 RequestId,
                                                      BYTE Recipient, BYTE InterfaceNumber,
                                                      BYTE Ms_PageIndex, UINT16 Ms_featureDescIndex,
                                                      UINT32* UsbdStatus, UINT32* BufferSize,
                                                      BYTE* Buffer, UINT32 Timeout)
 {
 	UDEVICE* pdev = (UDEVICE*)idev;
-	BYTE ms_string_desc[0x13] = { 0 };
+	BYTE ms_string_desc[0x13] = WINPR_C_ARRAY_INIT;
 	int error = 0;
 
 	WINPR_ASSERT(idev);
@@ -947,7 +973,7 @@ static int libusb_udev_os_feature_descriptor_request(IUDEVICE* idev, UINT32 Requ
 	WINPR_ASSERT(*BufferSize <= UINT16_MAX);
 
 	/*
-	pdev->request_queue->register_request(pdev->request_queue, RequestId, NULL, 0);
+	pdev->request_queue->register_request(pdev->request_queue, RequestId, nullptr, 0);
 	*/
 	error = libusb_control_transfer(pdev->libusb_handle, LIBUSB_ENDPOINT_IN | Recipient,
 	                                LIBUSB_REQUEST_GET_DESCRIPTOR, 0x03ee, 0, ms_string_desc, 0x12,
@@ -1035,7 +1061,7 @@ static BOOL libusb_udev_detach_kernel_driver(IUDEVICE* idev)
 {
 	int err = 0;
 	UDEVICE* pdev = (UDEVICE*)idev;
-	URBDRC_PLUGIN* urbdrc = NULL;
+	URBDRC_PLUGIN* urbdrc = nullptr;
 
 	if (!pdev || !pdev->LibusbConfig || !pdev->libusb_handle || !pdev->urbdrc)
 		return FALSE;
@@ -1108,7 +1134,7 @@ static int libusb_udev_is_exist(IUDEVICE* idev)
 static int libusb_udev_is_channel_closed(IUDEVICE* idev)
 {
 	UDEVICE* pdev = (UDEVICE*)idev;
-	IUDEVMAN* udevman = NULL;
+	IUDEVMAN* udevman = nullptr;
 	if (!pdev || !pdev->urbdrc)
 		return 1;
 
@@ -1143,7 +1169,12 @@ static void libusb_udev_mark_channel_closed(IUDEVICE* idev)
 		const uint8_t devNr = idev->get_dev_number(idev);
 
 		pdev->status |= URBDRC_DEVICE_CHANNEL_CLOSED;
-		urbdrc->udevman->unregister_udevice(urbdrc->udevman, busNr, devNr);
+		pdev->iface.cancel_all_transfer_request(&pdev->iface);
+		if (!urbdrc->udevman->unregister_udevice(urbdrc->udevman, busNr, devNr))
+		{
+			WLog_Print(pdev->urbdrc->log, WLOG_WARN, "unregister_udevice failed for %d, %d", busNr,
+			           devNr);
+		}
 	}
 }
 
@@ -1157,18 +1188,24 @@ static void libusb_udev_channel_closed(IUDEVICE* idev)
 		URBDRC_PLUGIN* urbdrc = pdev->urbdrc;
 		const uint8_t busNr = idev->get_bus_number(idev);
 		const uint8_t devNr = idev->get_dev_number(idev);
-		IWTSVirtualChannel* channel = NULL;
+		IWTSVirtualChannel* channel = nullptr;
 
 		if (pdev->channelManager)
-			channel = IFCALLRESULT(NULL, pdev->channelManager->FindChannelById,
+			channel = IFCALLRESULT(nullptr, pdev->channelManager->FindChannelById,
 			                       pdev->channelManager, pdev->channelID);
 
 		pdev->status |= URBDRC_DEVICE_CHANNEL_CLOSED;
 
 		if (channel)
-			channel->Write(channel, 0, NULL, NULL);
+		{
+			const UINT rc = channel->Write(channel, 0, nullptr, nullptr);
+			if (rc != CHANNEL_RC_OK)
+				WLog_Print(urbdrc->log, WLOG_WARN, "channel->Write failed with %" PRIu32, rc);
+		}
 
-		urbdrc->udevman->unregister_udevice(urbdrc->udevman, busNr, devNr);
+		if (!urbdrc->udevman->unregister_udevice(urbdrc->udevman, busNr, devNr))
+			WLog_Print(urbdrc->log, WLOG_WARN, "unregister_udevice failed for %d, %d", busNr,
+			           devNr);
 	}
 }
 
@@ -1190,14 +1227,14 @@ static int libusb_udev_query_device_port_status(IUDEVICE* idev, UINT32* UsbdStat
 	UDEVICE* pdev = (UDEVICE*)idev;
 	int success = 0;
 	int ret = 0;
-	URBDRC_PLUGIN* urbdrc = NULL;
+	URBDRC_PLUGIN* urbdrc = nullptr;
 
 	if (!pdev || !pdev->urbdrc)
 		return -1;
 
 	urbdrc = pdev->urbdrc;
 
-	if (pdev->hub_handle != NULL)
+	if (pdev->hub_handle != nullptr)
 	{
 		ret = idev->control_transfer(
 		    idev, 0xffff, 0, 0,
@@ -1221,17 +1258,18 @@ static int libusb_udev_query_device_port_status(IUDEVICE* idev, UINT32* UsbdStat
 
 static int libusb_udev_isoch_transfer(IUDEVICE* idev, GENERIC_CHANNEL_CALLBACK* callback,
                                       UINT32 MessageId, UINT32 RequestId, UINT32 EndpointAddress,
-                                      UINT32 TransferFlags, UINT32 StartFrame, UINT32 ErrorCount,
-                                      BOOL NoAck, const BYTE* packetDescriptorData,
+                                      WINPR_ATTR_UNUSED UINT32 TransferFlags, UINT32 StartFrame,
+                                      UINT32 ErrorCount, BOOL NoAck,
+                                      WINPR_ATTR_UNUSED const BYTE* packetDescriptorData,
                                       UINT32 NumberOfPackets, UINT32 BufferSize, const BYTE* Buffer,
                                       t_isoch_transfer_cb cb, UINT32 Timeout)
 {
 	int rc = 0;
 	UINT32 iso_packet_size = 0;
 	UDEVICE* pdev = (UDEVICE*)idev;
-	ASYNC_TRANSFER_USER_DATA* user_data = NULL;
-	struct libusb_transfer* iso_transfer = NULL;
-	URBDRC_PLUGIN* urbdrc = NULL;
+	ASYNC_TRANSFER_USER_DATA* user_data = nullptr;
+	struct libusb_transfer* iso_transfer = nullptr;
+	URBDRC_PLUGIN* urbdrc = nullptr;
 	size_t outSize = (12ULL * NumberOfPackets);
 	uint32_t streamID = 0x40000000 | RequestId;
 
@@ -1257,7 +1295,7 @@ static int libusb_udev_isoch_transfer(IUDEVICE* idev, GENERIC_CHANNEL_CALLBACK* 
 		iso_transfer = libusb_alloc_transfer((int)NumberOfPackets);
 	}
 
-	if (iso_transfer == NULL)
+	if (iso_transfer == nullptr)
 	{
 		WLog_Print(urbdrc->log, WLOG_ERROR,
 		           "Error: libusb_alloc_transfer [NumberOfPackets=%" PRIu32 ", BufferSize=%" PRIu32
@@ -1289,10 +1327,12 @@ static int libusb_udev_isoch_transfer(IUDEVICE* idev, GENERIC_CHANNEL_CALLBACK* 
 	return rc;
 }
 
-static BOOL libusb_udev_control_transfer(IUDEVICE* idev, UINT32 RequestId, UINT32 EndpointAddress,
-                                         UINT32 TransferFlags, BYTE bmRequestType, BYTE Request,
-                                         UINT16 Value, UINT16 Index, UINT32* UrbdStatus,
-                                         UINT32* BufferSize, BYTE* Buffer, UINT32 Timeout)
+static BOOL libusb_udev_control_transfer(IUDEVICE* idev, WINPR_ATTR_UNUSED UINT32 RequestId,
+                                         WINPR_ATTR_UNUSED UINT32 EndpointAddress,
+                                         WINPR_ATTR_UNUSED UINT32 TransferFlags, BYTE bmRequestType,
+                                         BYTE Request, UINT16 Value, UINT16 Index,
+                                         UINT32* UrbdStatus, UINT32* BufferSize, BYTE* Buffer,
+                                         UINT32 Timeout)
 {
 	int status = 0;
 	UDEVICE* pdev = (UDEVICE*)idev;
@@ -1327,10 +1367,10 @@ static int libusb_udev_bulk_or_interrupt_transfer(IUDEVICE* idev,
 	int rc = 0;
 	UINT32 transfer_type = 0;
 	UDEVICE* pdev = (UDEVICE*)idev;
-	const LIBUSB_ENDPOINT_DESCEIPTOR* ep_desc = NULL;
-	struct libusb_transfer* transfer = NULL;
-	URBDRC_PLUGIN* urbdrc = NULL;
-	ASYNC_TRANSFER_USER_DATA* user_data = NULL;
+	const LIBUSB_ENDPOINT_DESCEIPTOR* ep_desc = nullptr;
+	struct libusb_transfer* transfer = nullptr;
+	URBDRC_PLUGIN* urbdrc = nullptr;
+	ASYNC_TRANSFER_USER_DATA* user_data = nullptr;
 	uint32_t streamID = 0x80000000 | RequestId;
 
 	if (!pdev || !pdev->LibusbConfig || !pdev->urbdrc)
@@ -1454,7 +1494,7 @@ static int libusb_udev_cancel_transfer_request(IUDEVICE* idev, UINT32 RequestId)
 {
 	int rc = -1;
 	UDEVICE* pdev = (UDEVICE*)idev;
-	struct libusb_transfer* transfer = NULL;
+	struct libusb_transfer* transfer = nullptr;
 	uint32_t cancelID1 = 0x40000000 | RequestId;
 	uint32_t cancelID2 = 0x80000000 | RequestId;
 
@@ -1512,7 +1552,7 @@ static void udev_free(IUDEVICE* idev)
 {
 	int rc = 0;
 	UDEVICE* udev = (UDEVICE*)idev;
-	URBDRC_PLUGIN* urbdrc = NULL;
+	URBDRC_PLUGIN* urbdrc = nullptr;
 
 	if (!idev || !udev->urbdrc)
 		return;
@@ -1533,7 +1573,8 @@ static void udev_free(IUDEVICE* idev)
 	Sleep(100);
 
 	/* release all interface and  attach kernel driver */
-	udev->iface.attach_kernel_driver(idev);
+	if (!udev->iface.attach_kernel_driver(idev))
+		WLog_Print(udev->urbdrc->log, WLOG_WARN, "attach_kernel_driver failed for device");
 	ArrayList_Free(udev->request_queue);
 	/* free the config descriptor that send from windows */
 	msusb_msconfig_free(udev->MsConfig);
@@ -1592,8 +1633,8 @@ static int udev_get_device_handle(URBDRC_PLUGIN* urbdrc, libusb_context* ctx, UD
                                   UINT16 bus_number, UINT16 dev_number)
 {
 	int error = -1;
-	uint8_t port_numbers[16] = { 0 };
-	LIBUSB_DEVICE** libusb_list = NULL;
+	uint8_t port_numbers[16] = WINPR_C_ARRAY_INIT;
+	LIBUSB_DEVICE** libusb_list = nullptr;
 	const ssize_t total_device = libusb_get_device_list(ctx, &libusb_list);
 
 	WINPR_ASSERT(urbdrc);
@@ -1644,11 +1685,11 @@ static int udev_get_device_handle(URBDRC_PLUGIN* urbdrc, libusb_context* ctx, UD
 }
 
 static int udev_get_hub_handle(URBDRC_PLUGIN* urbdrc, libusb_context* ctx, UDEVICE* pdev,
-                               UINT16 bus_number, UINT16 dev_number)
+                               UINT16 bus_number, WINPR_ATTR_UNUSED UINT16 dev_number)
 {
 	int error = -1;
-	LIBUSB_DEVICE** libusb_list = NULL;
-	LIBUSB_DEVICE_HANDLE* handle = NULL;
+	LIBUSB_DEVICE** libusb_list = nullptr;
+	LIBUSB_DEVICE_HANDLE* handle = nullptr;
 	const ssize_t total_device = libusb_get_device_list(ctx, &libusb_list);
 
 	WINPR_ASSERT(urbdrc);
@@ -1683,24 +1724,24 @@ static int udev_get_hub_handle(URBDRC_PLUGIN* urbdrc, libusb_context* ctx, UDEVI
 
 static void request_free(void* value)
 {
-	ASYNC_TRANSFER_USER_DATA* user_data = NULL;
+	ASYNC_TRANSFER_USER_DATA* user_data = nullptr;
 	struct libusb_transfer* transfer = (struct libusb_transfer*)value;
 	if (!transfer)
 		return;
 
 	user_data = (ASYNC_TRANSFER_USER_DATA*)transfer->user_data;
 	async_transfer_user_data_free(user_data);
-	transfer->user_data = NULL;
+	transfer->user_data = nullptr;
 	libusb_free_transfer(transfer);
 }
 
 static IUDEVICE* udev_init(URBDRC_PLUGIN* urbdrc, libusb_context* context, LIBUSB_DEVICE* device,
                            BYTE bus_number, BYTE dev_number)
 {
-	UDEVICE* pdev = NULL;
+	UDEVICE* pdev = nullptr;
 	int status = LIBUSB_ERROR_OTHER;
-	LIBUSB_DEVICE_DESCRIPTOR* devDescriptor = NULL;
-	LIBUSB_CONFIG_DESCRIPTOR* config_temp = NULL;
+	LIBUSB_DEVICE_DESCRIPTOR* devDescriptor = nullptr;
+	LIBUSB_CONFIG_DESCRIPTOR* config_temp = nullptr;
 	LIBUSB_INTERFACE_DESCRIPTOR interface_temp;
 
 	WINPR_ASSERT(urbdrc);
@@ -1708,7 +1749,7 @@ static IUDEVICE* udev_init(URBDRC_PLUGIN* urbdrc, libusb_context* context, LIBUS
 	pdev = (PUDEVICE)calloc(1, sizeof(UDEVICE));
 
 	if (!pdev)
-		return NULL;
+		return nullptr;
 
 	pdev->urbdrc = urbdrc;
 	udev_load_interface(pdev);
@@ -1718,7 +1759,7 @@ static IUDEVICE* udev_init(URBDRC_PLUGIN* urbdrc, libusb_context* context, LIBUS
 	else
 		pdev->libusb_dev = udev_get_libusb_dev(context, bus_number, dev_number);
 
-	if (pdev->libusb_dev == NULL)
+	if (pdev->libusb_dev == nullptr)
 		goto fail;
 
 	if (urbdrc->listener_callback)
@@ -1742,7 +1783,7 @@ static IUDEVICE* udev_init(URBDRC_PLUGIN* urbdrc, libusb_context* context, LIBUS
 	status = udev_get_hub_handle(urbdrc, context, pdev, bus_number, dev_number);
 
 	if (status < 0)
-		pdev->hub_handle = NULL;
+		pdev->hub_handle = nullptr;
 
 	pdev->devDescriptor = udev_new_descript(urbdrc, pdev->libusb_dev);
 
@@ -1755,7 +1796,10 @@ static IUDEVICE* udev_init(URBDRC_PLUGIN* urbdrc, libusb_context* context, LIBUS
 		status = libusb_get_config_descriptor(pdev->libusb_dev, 0, &pdev->LibusbConfig);
 
 	if (status < 0)
+	{
+		log_libusb_result(urbdrc->log, WLOG_ERROR, "libusb_get_config_descriptor", status);
 		goto fail;
+	}
 
 	config_temp = pdev->LibusbConfig;
 	/* get the first interface and first altsetting */
@@ -1806,27 +1850,35 @@ static IUDEVICE* udev_init(URBDRC_PLUGIN* urbdrc, libusb_context* context, LIBUS
 	return &pdev->iface;
 fail:
 	pdev->iface.free(&pdev->iface);
-	return NULL;
+	return nullptr;
 }
 
 size_t udev_new_by_id(URBDRC_PLUGIN* urbdrc, libusb_context* ctx, UINT16 idVendor, UINT16 idProduct,
                       IUDEVICE*** devArray)
 {
-	LIBUSB_DEVICE** libusb_list = NULL;
-	UDEVICE** array = NULL;
-	ssize_t total_device = 0;
-	size_t num = 0;
+	WINPR_ASSERT(urbdrc);
+	WINPR_ASSERT(devArray);
 
-	if (!urbdrc || !devArray)
-		return 0;
+	size_t num = 0;
+	LIBUSB_DEVICE** libusb_list = nullptr;
+
+	*devArray = nullptr;
 
 	WLog_Print(urbdrc->log, WLOG_INFO, "VID: 0x%04" PRIX16 ", PID: 0x%04" PRIX16 "", idVendor,
 	           idProduct);
-	total_device = libusb_get_device_list(ctx, &libusb_list);
+	const ssize_t total_device = libusb_get_device_list(ctx, &libusb_list);
 	if (total_device < 0)
+	{
+		WLog_Print(urbdrc->log, WLOG_ERROR, "libusb_get_device_list -> [%" PRIdz "]", total_device);
 		return 0;
+	}
+	if (total_device == 0)
+	{
+		WLog_Print(urbdrc->log, WLOG_WARN, "libusb_get_device_list -> [%" PRIdz "]", total_device);
+		return 0;
+	}
 
-	array = (UDEVICE**)calloc((size_t)total_device, sizeof(UDEVICE*));
+	UDEVICE** array = (UDEVICE**)calloc((size_t)total_device, sizeof(UDEVICE*));
 
 	if (!array)
 		goto fail;
@@ -1838,11 +1890,17 @@ size_t udev_new_by_id(URBDRC_PLUGIN* urbdrc, libusb_context* ctx, UINT16 idVendo
 
 		if ((descriptor->idVendor == idVendor) && (descriptor->idProduct == idProduct))
 		{
-			array[num] = (PUDEVICE)udev_init(urbdrc, ctx, dev, libusb_get_bus_number(dev),
-			                                 libusb_get_device_address(dev));
+			const uint8_t nr = libusb_get_bus_number(dev);
+			const uint8_t addr = libusb_get_device_address(dev);
+			array[num] = (PUDEVICE)udev_init(urbdrc, ctx, dev, nr, addr);
 
-			if (array[num] != NULL)
+			if (array[num] != nullptr)
 				num++;
+			else
+			{
+				WLog_Print(urbdrc->log, WLOG_WARN,
+				           "udev_init(nr=%" PRIu8 ", addr=%" PRIu8 ") failed", nr, addr);
+			}
 		}
 		else
 			libusb_unref_device(dev);
@@ -1860,5 +1918,5 @@ IUDEVICE* udev_new_by_addr(URBDRC_PLUGIN* urbdrc, libusb_context* context, BYTE 
                            BYTE dev_number)
 {
 	WLog_Print(urbdrc->log, WLOG_DEBUG, "bus:%d dev:%d", bus_number, dev_number);
-	return udev_init(urbdrc, context, NULL, bus_number, dev_number);
+	return udev_init(urbdrc, context, nullptr, bus_number, dev_number);
 }

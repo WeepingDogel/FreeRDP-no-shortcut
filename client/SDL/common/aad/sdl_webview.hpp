@@ -21,18 +21,14 @@
 
 #include <freerdp/freerdp.h>
 
-#include <sdl_config.hpp>
-
-#if defined(WITH_WEBVIEW)
 #ifdef __cplusplus
 extern "C"
 {
 #endif
 
-	BOOL sdl_webview_get_access_token(freerdp* instance, AccessTokenType tokenType, char** token,
-	                                  size_t count, ...);
+	[[nodiscard]] BOOL sdl_webview_get_access_token(freerdp* instance, AccessTokenType tokenType,
+	                                                char** token, size_t count, ...);
 
 #ifdef __cplusplus
 }
-#endif
 #endif

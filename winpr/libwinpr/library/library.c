@@ -83,15 +83,15 @@
 
 #endif
 
-DLL_DIRECTORY_COOKIE AddDllDirectory(PCWSTR NewDirectory)
+DLL_DIRECTORY_COOKIE AddDllDirectory(WINPR_ATTR_UNUSED PCWSTR NewDirectory)
 {
 	/* TODO: Implement */
 	WLog_ERR(TAG, "not implemented");
 	SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-	return NULL;
+	return nullptr;
 }
 
-BOOL RemoveDllDirectory(DLL_DIRECTORY_COOKIE Cookie)
+BOOL RemoveDllDirectory(WINPR_ATTR_UNUSED DLL_DIRECTORY_COOKIE Cookie)
 {
 	/* TODO: Implement */
 	WLog_ERR(TAG, "not implemented");
@@ -99,7 +99,7 @@ BOOL RemoveDllDirectory(DLL_DIRECTORY_COOKIE Cookie)
 	return FALSE;
 }
 
-BOOL SetDefaultDllDirectories(DWORD DirectoryFlags)
+BOOL SetDefaultDllDirectories(WINPR_ATTR_UNUSED DWORD DirectoryFlags)
 {
 	/* TODO: Implement */
 	WLog_ERR(TAG, "not implemented");
@@ -109,30 +109,30 @@ BOOL SetDefaultDllDirectories(DWORD DirectoryFlags)
 
 HMODULE LoadLibraryA(LPCSTR lpLibFileName)
 {
+	if (!lpLibFileName)
+		return nullptr;
+
 #if defined(_UWP)
 	int status;
-	HMODULE hModule = NULL;
-	WCHAR* filenameW = NULL;
+	HMODULE hModule = nullptr;
+	WCHAR* filenameW = nullptr;
 
-	if (!lpLibFileName)
-		return NULL;
-
-	filenameW = ConvertUtf8ToWCharAlloc(lpLibFileName, NULL);
+	filenameW = ConvertUtf8ToWCharAlloc(lpLibFileName, nullptr);
 	if (filenameW)
-		return NULL;
+		return nullptr;
 
 	hModule = LoadLibraryW(filenameW);
 	free(filenameW);
 	return hModule;
 #else
-	HMODULE library = NULL;
-	library = dlopen(lpLibFileName, RTLD_LOCAL | RTLD_LAZY);
+	HMODULE library = dlopen(lpLibFileName, RTLD_LOCAL | RTLD_LAZY);
 
 	if (!library)
 	{
+		// NOLINTNEXTLINE(concurrency-mt-unsafe)
 		const char* err = dlerror();
-		WLog_ERR(TAG, "failed with %s", err);
-		return NULL;
+		WLog_VRB(TAG, "failed with %s", err);
+		return nullptr;
 	}
 
 	return library;
@@ -141,17 +141,15 @@ HMODULE LoadLibraryA(LPCSTR lpLibFileName)
 
 HMODULE LoadLibraryW(LPCWSTR lpLibFileName)
 {
-	if (!lpLibFileName)
-		return NULL;
 #if defined(_UWP)
 	return LoadPackagedLibrary(lpLibFileName, 0);
 #else
-	HMODULE module = NULL;
-	char* name = ConvertWCharToUtf8Alloc(lpLibFileName, NULL);
-	if (!name)
-		return NULL;
+	char* name = nullptr;
 
-	module = LoadLibraryA(name);
+	if (lpLibFileName)
+		name = ConvertWCharToUtf8Alloc(lpLibFileName, nullptr);
+
+	HMODULE module = LoadLibraryA(name);
 	free(name);
 	return module;
 #endif
@@ -163,7 +161,7 @@ HMODULE LoadLibraryExA(LPCSTR lpLibFileName, HANDLE hFile, DWORD dwFlags)
 		WLog_WARN(TAG, "does not support dwFlags 0x%08" PRIx32, dwFlags);
 
 	if (hFile)
-		WLog_WARN(TAG, "does not support hFile != NULL");
+		WLog_WARN(TAG, "does not support hFile != nullptr");
 
 	return LoadLibraryA(lpLibFileName);
 }
@@ -174,7 +172,7 @@ HMODULE LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dwFlags)
 		WLog_WARN(TAG, "does not support dwFlags 0x%08" PRIx32, dwFlags);
 
 	if (hFile)
-		WLog_WARN(TAG, "does not support hFile != NULL");
+		WLog_WARN(TAG, "does not support hFile != nullptr");
 
 	return LoadLibraryW(lpLibFileName);
 }
@@ -185,13 +183,14 @@ HMODULE LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dwFlags)
 
 FARPROC GetProcAddress(HMODULE hModule, LPCSTR lpProcName)
 {
-	FARPROC proc = NULL;
+	FARPROC proc = nullptr;
 	proc = dlsym(hModule, lpProcName);
 
-	if (proc == NULL)
+	if (proc == nullptr)
 	{
+		// NOLINTNEXTLINE(concurrency-mt-unsafe)
 		WLog_ERR(TAG, "GetProcAddress: could not find procedure %s: %s", lpProcName, dlerror());
-		return (FARPROC)NULL;
+		return (FARPROC) nullptr;
 	}
 
 	return proc;
@@ -202,26 +201,22 @@ BOOL FreeLibrary(HMODULE hLibModule)
 	int status = 0;
 	status = dlclose(hLibModule);
 
-	if (status != 0)
-		return FALSE;
-
-	return TRUE;
+	return (status == 0);
 }
 
 HMODULE GetModuleHandleA(LPCSTR lpModuleName)
 {
-	/* TODO: Implement */
-	WLog_ERR(TAG, "not implemented");
-	SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-	return NULL;
+	return dlopen(lpModuleName, RTLD_NOLOAD | RTLD_LOCAL | RTLD_LAZY);
 }
 
 HMODULE GetModuleHandleW(LPCWSTR lpModuleName)
 {
-	/* TODO: Implement */
-	WLog_ERR(TAG, "not implemented");
-	SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-	return NULL;
+	char* name = nullptr;
+	if (lpModuleName)
+		name = ConvertWCharToUtf8Alloc(lpModuleName, nullptr);
+	HANDLE hdl = GetModuleHandleA(name);
+	free(name);
+	return hdl;
 }
 
 /**
@@ -272,7 +267,7 @@ DWORD GetModuleFileNameW(HMODULE hModule, LPWSTR lpFilename, DWORD nSize)
 #if defined(__linux__) || defined(__NetBSD__) || defined(__DragonFly__)
 static DWORD module_from_proc(const char* proc, LPSTR lpFilename, DWORD nSize)
 {
-	char buffer[8192] = { 0 };
+	char buffer[8192] = WINPR_C_ARRAY_INIT;
 	ssize_t status = readlink(proc, buffer, ARRAYSIZE(buffer) - 1);
 
 	if ((status < 0) || ((size_t)status >= ARRAYSIZE(buffer)))
@@ -313,7 +308,7 @@ DWORD GetModuleFileNameA(HMODULE hModule, LPSTR lpFilename, DWORD nSize)
 	size_t cb = nSize;
 
 	{
-		const int rc = sysctl(mib, ARRAYSIZE(mib), NULL, &cb, NULL, 0);
+		const int rc = sysctl(mib, ARRAYSIZE(mib), nullptr, &cb, nullptr, 0);
 		if (rc != 0)
 		{
 			SetLastError(ERROR_INTERNAL_ERROR);
@@ -330,7 +325,7 @@ DWORD GetModuleFileNameA(HMODULE hModule, LPSTR lpFilename, DWORD nSize)
 
 	{
 		size_t cb2 = cb;
-		const int rc = sysctl(mib, ARRAYSIZE(mib), fullname, &cb2, NULL, 0);
+		const int rc = sysctl(mib, ARRAYSIZE(mib), fullname, &cb2, nullptr, 0);
 		if ((rc != 0) || (cb2 != cb))
 		{
 			SetLastError(ERROR_INTERNAL_ERROR);
@@ -355,8 +350,8 @@ DWORD GetModuleFileNameA(HMODULE hModule, LPSTR lpFilename, DWORD nSize)
 #elif defined(__DragonFly__)
 	return module_from_proc("/proc/curproc/file", lpFilename, nSize);
 #elif defined(__MACOSX__)
-	char path[4096] = { 0 };
-	char buffer[4096] = { 0 };
+	char path[4096] = WINPR_C_ARRAY_INIT;
+	char buffer[4096] = WINPR_C_ARRAY_INIT;
 	uint32_t size = sizeof(path);
 	const int status = _NSGetExecutablePath(path, &size);
 
@@ -385,25 +380,25 @@ DWORD GetModuleFileNameA(HMODULE hModule, LPSTR lpFilename, DWORD nSize)
 	lpFilename[nSize - 1] = '\0';
 	SetLastError(ERROR_INSUFFICIENT_BUFFER);
 	return nSize;
-#endif
+#else
 	WLog_ERR(TAG, "is not implemented");
 	SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
 	return 0;
+#endif
 }
 
 #endif
 
 HMODULE LoadLibraryX(LPCSTR lpLibFileName)
 {
-	if (!lpLibFileName)
-		return NULL;
-
 #if defined(_WIN32)
-	HMODULE hm = NULL;
-	WCHAR* wstr = ConvertUtf8ToWCharAlloc(lpLibFileName, NULL);
+	HMODULE hm = nullptr;
+	WCHAR* wstr = nullptr;
 
-	if (wstr)
-		hm = LoadLibraryW(wstr);
+	if (lpLibFileName)
+		wstr = ConvertUtf8ToWCharAlloc(lpLibFileName, nullptr);
+
+	hm = LoadLibraryW(wstr);
 	free(wstr);
 	return hm;
 #else
@@ -414,10 +409,10 @@ HMODULE LoadLibraryX(LPCSTR lpLibFileName)
 HMODULE LoadLibraryExX(LPCSTR lpLibFileName, HANDLE hFile, DWORD dwFlags)
 {
 	if (!lpLibFileName)
-		return NULL;
+		return nullptr;
 #if defined(_WIN32)
-	HMODULE hm = NULL;
-	WCHAR* wstr = ConvertUtf8ToWCharAlloc(lpLibFileName, NULL);
+	HMODULE hm = nullptr;
+	WCHAR* wstr = ConvertUtf8ToWCharAlloc(lpLibFileName, nullptr);
 	if (wstr)
 		hm = LoadLibraryExW(wstr, hFile, dwFlags);
 	free(wstr);

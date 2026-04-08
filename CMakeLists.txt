@@ -25,11 +25,12 @@ if(POLICY CMP0091)
 endif()
 project(FreeRDP LANGUAGES C)
 
-set(CMAKE_C_STANDARD 11)
-set(CMAKE_C_STANDARD_REQUIRED ON)
-set(CMAKE_C_EXTENSIONS ON)
-
 add_custom_target(fuzzers COMMENT "Build fuzzers")
+
+if(NOT PROJECT_SOURCE_DIR STREQUAL PROJECT_BINARY_DIR)
+  # Git auto-ignore out-of-source build directory
+  file(GENERATE OUTPUT .gitignore CONTENT "*")
+endif()
 
 if(NOT DEFINED VENDOR)
   set(VENDOR "FreeRDP" CACHE STRING "FreeRDP package vendor")
@@ -37,6 +38,10 @@ endif()
 
 if(NOT DEFINED PRODUCT)
   set(PRODUCT "FreeRDP" CACHE STRING "FreeRDP package name")
+endif()
+
+if(NOT DEFINED PROJECT_URL)
+  set(PROJECT_URL "https://freerdp.com" CACHE STRING "FreeRDP package url")
 endif()
 
 if(NOT DEFINED FREERDP_VENDOR)
@@ -60,6 +65,9 @@ endif()
 # Include our extra modules
 list(APPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake/)
 
+include(ProjectCStandard)
+include(PkgConfigHelpers)
+
 # Check for cmake compatibility (enable/disable features)
 include(CheckCmakeCompat)
 
@@ -68,6 +76,8 @@ if(WITH_CLANG_FORMAT)
   include(ClangFormat)
 endif()
 
+include(WarnExperimental)
+include(WarnUnmaintained)
 include(CompilerFlags)
 include(CheckIncludeFiles)
 include(CheckLibraryExists)
@@ -86,6 +96,10 @@ include(InstallFreeRDPMan)
 include(GetGitRevisionDescription)
 include(SetFreeRDPCMakeInstallDir)
 include(Doxygen)
+include(GetSysconfDir)
+
+# FreeRDP internal builds should always check results
+add_compile_definitions(WINPR_DEFINE_ATTR_NODISCARD)
 
 # Soname versioning
 set(BUILD_NUMBER 0)
@@ -93,25 +107,10 @@ if($ENV{BUILD_NUMBER})
   set(BUILD_NUMBER $ENV{BUILD_NUMBER})
 endif()
 
-set(VERSION_REGEX "^(.*)([0-9]+)\\.([0-9]+)\\.([0-9]+)-?(.*)")
-set(RAW_VERSION_STRING "3.10.4-dev0")
-if(EXISTS "${PROJECT_SOURCE_DIR}/.source_tag")
-  file(READ ${PROJECT_SOURCE_DIR}/.source_tag RAW_VERSION_STRING)
-elseif(USE_VERSION_FROM_GIT_TAG)
-  git_get_exact_tag(_GIT_TAG --tags --always)
-  if(NOT ${_GIT_TAG} STREQUAL "n/a")
-    string(REGEX MATCH ${VERSION_REGEX} FOUND_TAG "${_GIT_TAG}")
-    if(FOUND_TAG)
-      set(RAW_VERSION_STRING ${_GIT_TAG})
-    endif()
-  endif()
-endif()
-string(STRIP ${RAW_VERSION_STRING} RAW_VERSION_STRING)
-
-string(REGEX REPLACE "${VERSION_REGEX}" "\\2" FREERDP_VERSION_MAJOR "${RAW_VERSION_STRING}")
-string(REGEX REPLACE "${VERSION_REGEX}" "\\3" FREERDP_VERSION_MINOR "${RAW_VERSION_STRING}")
-string(REGEX REPLACE "${VERSION_REGEX}" "\\4" FREERDP_VERSION_REVISION "${RAW_VERSION_STRING}")
-string(REGEX REPLACE "${VERSION_REGEX}" "\\5" FREERDP_VERSION_SUFFIX "${RAW_VERSION_STRING}")
+include(GetProjectVersion)
+get_project_version(
+  FREERDP_VERSION_MAJOR FREERDP_VERSION_MINOR FREERDP_VERSION_REVISION FREERDP_VERSION_SUFFIX GIT_REVISION
+)
 
 set(FREERDP_API_VERSION "${FREERDP_VERSION_MAJOR}")
 set(FREERDP_VERSION "${FREERDP_VERSION_MAJOR}.${FREERDP_VERSION_MINOR}.${FREERDP_VERSION_REVISION}")
@@ -121,22 +120,6 @@ else()
   set(FREERDP_VERSION_FULL "${FREERDP_VERSION}")
 endif()
 message("FREERDP_VERSION=${FREERDP_VERSION_FULL}")
-
-if(EXISTS "${PROJECT_SOURCE_DIR}/.source_version")
-  file(READ ${PROJECT_SOURCE_DIR}/.source_version GIT_REVISION)
-
-  string(STRIP ${GIT_REVISION} GIT_REVISION)
-elseif(USE_VERSION_FROM_GIT_TAG)
-  git_get_exact_tag(GIT_REVISION --tags --always)
-
-  if(${GIT_REVISION} STREQUAL "n/a")
-    git_rev_parse(GIT_REVISION --short)
-  endif()
-endif()
-
-if(NOT GIT_REVISION)
-  set(GIT_REVISION ${FREERDP_VERSION})
-endif()
 
 message(STATUS "Git Revision ${GIT_REVISION}")
 
@@ -158,6 +141,12 @@ endif()
 option(WITH_FREERDP_DEPRECATED "Build FreeRDP deprecated symbols" OFF)
 if(WITH_FREERDP_DEPRECATED)
   add_compile_definitions(WITH_FREERDP_DEPRECATED)
+endif()
+
+option(WITHOUT_FREERDP_3x_DEPRECATED "Build FreeRDP 3x deprecated symbols" OFF)
+if(WITH_FREERDP_3x_DEPRECATED)
+  message(WARNING "WITH_FREERDP_3x_DEPRECATED has been replaced with WITHOUT_FREERDP_3x_DEPRECATED")
+  set(WITHOUT_FREERDP_3x_DEPRECATED OFF)
 endif()
 
 option(WITH_FREERDP_DEPRECATED_COMMANDLINE "Build FreeRDP deprecated command line options" OFF)
@@ -199,146 +188,14 @@ if(BUILD_TESTING_INTERNAL)
   add_compile_definitions(BUILD_TESTING_INTERNAL)
 elseif(BUILD_TESTING)
   set(EXPORT_ALL_SYMBOLS OFF CACHE BOOL "testing default" FORCE)
-else()
-  option(EXPORT_ALL_SYMBOLS "Export all symbols form library" OFF)
 endif()
 
-if(EXPORT_ALL_SYMBOLS)
-  #	set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
-  add_compile_definitions(EXPORT_ALL_SYMBOLS)
-endif(EXPORT_ALL_SYMBOLS)
-
-# Compiler-specific flags
-if(CMAKE_COMPILER_IS_GNUCC)
-  if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64" OR CMAKE_SYSTEM_PROCESSOR MATCHES "i686")
-    check_symbol_exists(__x86_64__ "" IS_X86_64)
-    if(IS_X86_64)
-      set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fPIC")
-    else()
-      set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -march=i686")
-    endif()
-  endif()
-
-  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall")
-
-  if(NOT EXPORT_ALL_SYMBOLS)
-    message(STATUS "GCC default symbol visibility: hidden")
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fvisibility=hidden")
-  endif()
-  check_c_compiler_flag(-Wimplicit-function-declaration Wimplicit-function-declaration)
-  if(Wimplicit-function-declaration)
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wimplicit-function-declaration")
-  endif()
-
-  if(NOT OPENBSD)
-    check_c_compiler_flag(-Wredundant-decls Wredundant-decls)
-    if(Wredundant-decls)
-      set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wredundant-decls")
-    endif()
-  endif()
-  add_compile_definitions("$<$<CONFIG:Release>:NDEBUG>")
-  add_compile_definitions("$<$<CONFIG:MinSizeRel>:NDEBUG>")
-  add_compile_options("$<$<CONFIG:RelWithDebInfo>:-g>")
-  add_compile_options("$<$<CONFIG:Debug>:-g>")
-endif()
+include(ExportAllSymbols)
 
 set(THREAD_PREFER_PTHREAD_FLAG TRUE)
 
 if(NOT IOS)
   find_package(Threads REQUIRED)
-endif()
-
-# Enable address sanitizer, where supported and when required
-if(CMAKE_COMPILER_IS_CLANG OR CMAKE_COMPILER_IS_GNUCC)
-  set(CMAKE_REQUIRED_LINK_OPTIONS_SAVED ${CMAKE_REQUIRED_LINK_OPTIONS})
-  file(WRITE ${PROJECT_BINARY_DIR}/foo.txt "")
-  if(WITH_SANITIZE_ADDRESS)
-    list(APPEND CMAKE_REQUIRED_LINK_OPTIONS "-fsanitize=address")
-    check_c_compiler_flag("-fsanitize=address" fsanitize-address)
-    check_c_compiler_flag("-fsanitize-blacklist=${PROJECT_BINARY_DIR}/foo.txt" fsanitize-blacklist)
-    check_c_compiler_flag("-fsanitize-address-use-after-scope" fsanitize-address-use-after-scope)
-
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fsanitize=address")
-    set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -fsanitize=address")
-    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -fsanitize=address")
-
-    if(fsanitize-blacklist)
-      set(CMAKE_C_FLAGS
-          "${CMAKE_C_FLAGS} -fsanitize-blacklist=${PROJECT_SOURCE_DIR}/scripts/blacklist-address-sanitizer.txt"
-      )
-    endif(fsanitize-blacklist)
-
-    if(fsanitize-address-use-after-scope)
-      set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fsanitize-address-use-after-scope")
-    endif(fsanitize-address-use-after-scope)
-  elseif(WITH_SANITIZE_MEMORY)
-    list(APPEND CMAKE_REQUIRED_LINK_OPTIONS "-fsanitize=memory")
-    check_c_compiler_flag("-fsanitize=memory" fsanitize-memory)
-    check_c_compiler_flag("-fsanitize-blacklist=${PROJECT_BINARY_DIR}/foo.txt" fsanitize-blacklist)
-    check_c_compiler_flag("-fsanitize-memory-use-after-dtor" fsanitize-memory-use-after-dtor)
-    check_c_compiler_flag("-fsanitize-memory-track-origins" fsanitize-memory-track-origins)
-
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fsanitize=memory")
-    set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -fsanitize=memory")
-    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -fsanitize=memory")
-
-    if(fsanitize-blacklist)
-      set(CMAKE_C_FLAGS
-          "${CMAKE_C_FLAGS} -fsanitize-blacklist=${PROJECT_SOURCE_DIR}/scripts/blacklist-memory-sanitizer.txt"
-      )
-    endif(fsanitize-blacklist)
-
-    if(fsanitize-memory-use-after-dtor)
-      set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fsanitize-memory-use-after-dtor")
-    endif(fsanitize-memory-use-after-dtor)
-
-    if(fsanitize-memory-track-origins)
-      set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fsanitize-memory-track-origins")
-    endif(fsanitize-memory-track-origins)
-  elseif(WITH_SANITIZE_THREAD)
-    list(APPEND CMAKE_REQUIRED_LINK_OPTIONS "-fsanitize=thread")
-    check_c_compiler_flag("-fsanitize=thread" fsanitize-thread)
-    check_c_compiler_flag("-fsanitize-blacklist=${PROJECT_BINARY_DIR}/foo.txt" fsanitize-blacklist)
-
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fsanitize=thread")
-    if(fsanitize-blacklist)
-      set(CMAKE_C_FLAGS
-          "${CMAKE_C_FLAGS} -fsanitize-blacklist=${PROJECT_SOURCE_DIR}/scripts/blacklist-thread-sanitizer.txt"
-      )
-    endif(fsanitize-blacklist)
-    set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -fsanitize=thread")
-    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -fsanitize=thread")
-  endif()
-
-  file(REMOVE ${PROJECT_BINARY_DIR}/foo.txt)
-  set(CMAKE_REQUIRED_LINK_OPTIONS ${CMAKE_REQUIRED_LINK_OPTIONS_SAVED})
-
-  option(WITH_NO_UNDEFINED "compile with -Wl,--no-undefined" OFF)
-  if(WITH_NO_UNDEFINED)
-    check_c_compiler_flag(-Wl,--no-undefined no-undefined)
-
-    if(no-undefined)
-      set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--no-undefined")
-      set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,--no-undefined")
-    endif()
-  endif()
-endif()
-
-if(MSVC)
-  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} /Gd")
-
-  set(EXECUTABLE_OUTPUT_PATH ${PROJECT_BINARY_DIR})
-  set(LIBRARY_OUTPUT_PATH ${PROJECT_BINARY_DIR})
-
-  add_compile_options("$<$<CONFIG:Release>:/Zi>")
-
-  add_compile_definitions(_CRT_NONSTDC_NO_DEPRECATE)
-endif()
-
-if(ANDROID)
-  # workaround for https://github.com/android-ndk/ndk/issues/243
-  string(REPLACE "-g " "" CMAKE_C_FLAGS ${CMAKE_C_FLAGS})
-  set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG} -g")
 endif()
 
 if(WIN32)
@@ -451,12 +308,6 @@ if(ANDROID)
   endif(WITH_GPROF)
 endif()
 
-if(WITH_VALGRIND_MEMCHECK)
-  check_include_files(valgrind/memcheck.h FREERDP_HAVE_VALGRIND_MEMCHECK_H)
-else()
-  unset(FREERDP_HAVE_VALGRIND_MEMCHECK_H CACHE)
-endif()
-
 if(UNIX OR CYGWIN)
   set(WAYLAND_FEATURE_TYPE "RECOMMENDED")
 else()
@@ -476,7 +327,7 @@ set(OPENSSL_FEATURE_DESCRIPTION "encryption, certificate validation, hashing fun
 
 set(MBEDTLS_FEATURE_TYPE "OPTIONAL")
 set(MBEDTLS_FEATURE_PURPOSE "cryptography")
-set(MBEDTLS_FEATURE_DESCRIPTION "encryption, certificate validation, hashing functions")
+set(MBEDTLS_FEATURE_DESCRIPTION "[experimental] encryption, certificate validation, hashing functions")
 
 set(PCSC_FEATURE_TYPE "RECOMMENDED")
 set(PCSC_FEATURE_PURPOSE "smart card")
@@ -485,10 +336,6 @@ set(PCSC_FEATURE_DESCRIPTION "smart card device redirection")
 set(OPENH264_FEATURE_TYPE "OPTIONAL")
 set(OPENH264_FEATURE_PURPOSE "codec")
 set(OPENH264_FEATURE_DESCRIPTION "use OpenH264 library")
-
-set(OPENCL_FEATURE_TYPE "OPTIONAL")
-set(OPENCL_FEATURE_PURPOSE "codec")
-set(OPENCL_FEATURE_DESCRIPTION "use OpenCL library")
 
 set(GSM_FEATURE_TYPE "OPTIONAL")
 set(GSM_FEATURE_PURPOSE "codec")
@@ -510,6 +357,14 @@ set(SOXR_FEATURE_TYPE "OPTIONAL")
 set(SOXR_FEATURE_PURPOSE "codec")
 set(SOXR_FEATURE_DESCRIPTION "SOX audio resample library")
 
+set(AOM_FEATURE_TYPE "OPTIONAL")
+set(AOM_FEATURE_PURPOSE "codec")
+set(AOM_FEATURE_DESCRIPTION "AOM AV1 encoder/decoder library")
+
+set(YUV_FEATURE_TYPE "OPTIONAL")
+set(YUV_FEATURE_PURPOSE "codec")
+set(YUV_FEATURE_DESCRIPTION "YUV encoder/decoder library")
+
 if(WIN32)
   set(WAYLAND_FEATURE_TYPE "DISABLED")
   set(PCSC_FEATURE_TYPE "DISABLED")
@@ -527,10 +382,16 @@ if(ANDROID)
   set(PCSC_FEATURE_TYPE "DISABLED")
 endif()
 
-find_feature(Wayland ${WAYLAND_FEATURE_TYPE} ${WAYLAND_FEATURE_PURPOSE} ${WAYLAND_FEATURE_DESCRIPTION})
+if(NOT WITHOUT_FREERDP_3x_DEPRECATED)
+  find_feature(Wayland ${WAYLAND_FEATURE_TYPE} ${WAYLAND_FEATURE_PURPOSE} ${WAYLAND_FEATURE_DESCRIPTION})
+endif()
 
-option(WITH_LIBRESSL "build with LibreSSL" OFF)
+option(WITH_LIBRESSL "[experimental] build with LibreSSL" OFF)
 if(WITH_LIBRESSL)
+  warn_experimental("LibReSSL" "-DWITH_LIBRESSL=OFF")
+  message(WARNING "-DWITH_LIBRESSL=ON: LibreSSL enabled. Expect incompatibilities.")
+  message(WARNING "Only OpenSSL is tested on each release, other implementations depend on external contributions")
+
   find_package(LibreSSL REQUIRED)
   include_directories(SYSTEM ${LibreSSL_INCLUDE_DIRS})
   set(OPENSSL_INCLUDE_DIR ${LIBRESSL_INCLUDE_DIR})
@@ -552,16 +413,26 @@ if(WITH_DSP_FFMPEG OR WITH_VIDEO_FFMPEG OR WITH_FFMPEG)
 endif()
 
 find_feature(OpenH264 ${OPENH264_FEATURE_TYPE} ${OPENH264_FEATURE_PURPOSE} ${OPENH264_FEATURE_DESCRIPTION})
-find_feature(OpenCL ${OPENCL_FEATURE_TYPE} ${OPENCL_FEATURE_PURPOSE} ${OPENCL_FEATURE_DESCRIPTION})
 find_feature(GSM ${GSM_FEATURE_TYPE} ${GSM_FEATURE_PURPOSE} ${GSM_FEATURE_DESCRIPTION})
 find_feature(LAME ${LAME_FEATURE_TYPE} ${LAME_FEATURE_PURPOSE} ${LAME_FEATURE_DESCRIPTION})
 find_feature(FAAD2 ${FAAD2_FEATURE_TYPE} ${FAAD2_FEATURE_PURPOSE} ${FAAD2_FEATURE_DESCRIPTION})
 find_feature(FAAC ${FAAC_FEATURE_TYPE} ${FAAC_FEATURE_PURPOSE} ${FAAC_FEATURE_DESCRIPTION})
 find_feature(soxr ${SOXR_FEATURE_TYPE} ${SOXR_FEATURE_PURPOSE} ${SOXR_FEATURE_DESCRIPTION})
+find_feature(aom ${AOM_FEATURE_TYPE} ${AOM_FEATURE_PURPOSE} ${AOM_FEATURE_DESCRIPTION})
+find_feature(yuv ${YUV_FEATURE_TYPE} ${YUV_FEATURE_PURPOSE} ${YUV_FEATURE_DESCRIPTION})
 
-if(WITH_OPENH264 AND NOT WITH_OPENH264_LOADING)
+option(WITH_OPENCL "[experimental] enable OpenCL support for primitives" OFF)
+if(WITH_OPENCL)
+  find_package(OpenCL REQUIRED)
+endif()
+
+if(WITH_OPENH264)
   option(WITH_OPENH264_LOADING "Use LoadLibrary to load openh264 at runtime" OFF)
-endif(WITH_OPENH264 AND NOT WITH_OPENH264_LOADING)
+endif()
+
+if(WITH_SWSCALE)
+  option(WITH_SWSCALE_LOADING "Use LoadLibrary to load swscale at runtime" OFF)
+endif()
 
 # Version check, if we have detected FFMPEG but the version is too old
 # deactivate it as sound backend.
@@ -587,6 +458,10 @@ if(OPENSSL_FOUND)
 endif()
 
 if(MBEDTLS_FOUND)
+  warn_experimental("Mbed-TLS" "-DWITH_MBEDTLS=OFF")
+
+  message(WARNING "-DWITH_MBEDTLS=ON: Mbed-TLS enabled. Expect incompatibilities")
+  message(WARNING "Only OpenSSL is tested on each release, other implementations depend on external contributions")
   add_compile_definitions("WITH_MBEDTLS")
 endif()
 
@@ -639,15 +514,6 @@ else()
   set(FREERDP_PROXY_PLUGINDIR "${PROXY_PLUGINDIR}")
 endif()
 
-# Android profiling
-if(ANDROID)
-  if(WITH_GPROF)
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -pg")
-    set(PROFILER_LIBRARIES "${FREERDP_EXTERNAL_PROFILER_PATH}/obj/local/${ANDROID_ABI}/libandroid-ndk-profiler.a")
-    include_directories(SYSTEM "${FREERDP_EXTERNAL_PROFILER_PATH}")
-  endif()
-endif()
-
 # Unit Tests
 
 include(CTest)
@@ -666,11 +532,14 @@ include(CommonConfigOptions)
 
 if(FREERDP_UNIFIED_BUILD)
   add_subdirectory(winpr)
-  if(WITH_WAYLAND)
-    add_subdirectory(uwac)
+  if(NOT WITHOUT_FREERDP_3x_DEPRECATED)
+    if(WITH_WAYLAND)
+      add_subdirectory(uwac)
+    endif()
   endif()
+
   if(WITH_SERVER)
-    option(WITH_RDTK "build rdtk toolkit" ON)
+    option(WITH_RDTK "build rdtk toolkit" OFF)
     if(WITH_RDTK)
       add_subdirectory(rdtk)
     endif()
@@ -699,6 +568,9 @@ if(WITH_THIRD_PARTY)
   endif()
 endif()
 
+# used in libfreerdp subfolder as well
+setfreerdpcmakeinstalldir(FREERDP_CMAKE_INSTALL_DIR "FreeRDP${FREERDP_VERSION_MAJOR}")
+
 add_subdirectory(libfreerdp)
 
 if(WITH_CHANNELS)
@@ -712,6 +584,9 @@ endif()
 if(WITH_SERVER)
   add_subdirectory(server)
 endif()
+
+# must be after all targets have been added in libfreerdp and channel
+install(EXPORT FreeRDPTargets DESTINATION ${FREERDP_CMAKE_INSTALL_DIR})
 
 # Packaging
 
@@ -745,3 +620,6 @@ message(STATUS "Intrinsic path configuration:")
 #ShowCMakeVars("^CMAKE_INSTALL_LIBDIR")
 showcmakevars("^FREERDP_INSTALL_PREFIX|^FREERDP_LIBRARY_PATH|^FREERDP_PLUGIN_PATH")
 showcmakevars("^FREERDP_ADDIN_PATH|^FREERDP_EXTENSION_PATH|^FREERDP_PROXY_PLUGINDIR")
+
+warn_experimental_print()
+warn_unmaintained_print()

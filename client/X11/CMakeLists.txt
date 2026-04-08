@@ -27,11 +27,8 @@ message("project ${PROJECT_NAME} is using version ${PROJECT_VERSION}")
 
 set(MODULE_NAME "xfreerdp")
 
-set(CMAKE_C_STANDARD 11)
-set(CMAKE_C_STANDARD_REQUIRED ON)
-set(CMAKE_C_EXTENSIONS ON)
-
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/)
+include(ProjectCStandard)
 include(CommonConfigOptions)
 
 include(ConfigureFreeRDP)
@@ -43,14 +40,17 @@ include_directories(SYSTEM ${X11_INCLUDE_DIRS})
 include_directories(SYSTEM ${OPENSSL_INCLUDE_DIR})
 
 set(SRCS
+    xf_types.h
     xf_utils.h
     xf_utils.c
+    xf_x11_utils.c
     xf_gfx.c
     xf_gfx.h
     xf_rail.c
     xf_rail.h
     xf_input.c
     xf_input.h
+    xf_debug.h
     xf_event.c
     xf_event.h
     xf_floatbar.c
@@ -69,6 +69,10 @@ set(SRCS
     xf_graphics.h
     xf_keyboard.c
     xf_keyboard.h
+    keyboard_x11.h
+    keyboard_x11.c
+    xkb_layout_ids.h
+    xkb_layout_ids.c
     xf_video.c
     xf_video.h
     xf_window.c
@@ -186,7 +190,7 @@ target_link_libraries(${PROJECT_NAME} PUBLIC ${PUB_LIBS})
 target_link_libraries(${PROJECT_NAME} PRIVATE ${PRIV_LIBS})
 
 if(WITH_CLIENT_INTERFACE)
-  install(TARGETS ${PROJECT_NAME} DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT libraries)
+  installwithrpath(TARGETS ${PROJECT_NAME} DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT libraries)
 endif()
 add_subdirectory(cli)
 add_subdirectory(man)

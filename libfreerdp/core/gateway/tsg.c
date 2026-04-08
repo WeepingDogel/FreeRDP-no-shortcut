@@ -127,7 +127,7 @@ typedef struct
 {
 	UINT32 flags;
 	UINT32 reserved;
-	BYTE* responseData;
+	const BYTE* responseData;
 	UINT32 responseDataLen;
 	TSG_REDIRECTION_FLAGS redirectionFlags;
 } TSG_PACKET_RESPONSE;
@@ -219,7 +219,6 @@ struct rdp_tsg
 	rdpRpc* rpc;
 	UINT16 Port;
 	LPWSTR Hostname;
-	LPWSTR MachineName;
 	TSG_STATE state;
 	UINT32 TunnelId;
 	UINT32 ChannelId;
@@ -231,9 +230,41 @@ struct rdp_tsg
 	CONTEXT_HANDLE NewTunnelContext;
 	CONTEXT_HANDLE NewChannelContext;
 	wLog* log;
+	TSG_PACKET_QUARENC_RESPONSE CapsResponse;
+	TSG_PACKET_QUARREQUEST QuarreQuest;
 };
 
+static BOOL TsProxyReadPacketSTringMessage(wLog* log, wStream* s, uint32_t* index,
+                                           TSG_PACKET_STRING_MESSAGE* msg);
 static BOOL tsg_stream_align(wLog* log, wStream* s, size_t align);
+
+static const char* tsg_caps_to_string(UINT32 caps, char* buffer, size_t len)
+{
+	const UINT32 mask = ~(TSG_NAP_CAPABILITY_QUAR_SOH | TSG_NAP_CAPABILITY_IDLE_TIMEOUT |
+	                      TSG_MESSAGING_CAP_CONSENT_SIGN | TSG_MESSAGING_CAP_SERVICE_MSG |
+	                      TSG_MESSAGING_CAP_REAUTH);
+	const UINT32 val = caps & mask;
+
+	if ((caps & TSG_NAP_CAPABILITY_QUAR_SOH) != 0)
+		(void)winpr_str_append("TSG_NAP_CAPABILITY_QUAR_SOH", buffer, len, "|");
+	if ((caps & TSG_NAP_CAPABILITY_IDLE_TIMEOUT) != 0)
+		(void)winpr_str_append("TSG_NAP_CAPABILITY_IDLE_TIMEOUT", buffer, len, "|");
+	if ((caps & TSG_MESSAGING_CAP_CONSENT_SIGN) != 0)
+		(void)winpr_str_append("TSG_MESSAGING_CAP_CONSENT_SIGN", buffer, len, "|");
+	if ((caps & TSG_MESSAGING_CAP_SERVICE_MSG) != 0)
+		(void)winpr_str_append("TSG_MESSAGING_CAP_SERVICE_MSG", buffer, len, "|");
+	if ((caps & TSG_MESSAGING_CAP_REAUTH) != 0)
+		(void)winpr_str_append("TSG_MESSAGING_CAP_REAUTH", buffer, len, "|");
+
+	if (val != 0)
+	{
+		char number[32] = WINPR_C_ARRAY_INIT;
+		(void)_snprintf(number, sizeof(number), "TSG_UNKNOWN{0x%08" PRIx32 "}", val);
+		(void)winpr_str_append(number, buffer, len, "|");
+	}
+
+	return buffer;
+}
 
 static const char* tsg_packet_id_to_string(UINT32 packetId)
 {
@@ -270,7 +301,7 @@ static const char* tsg_packet_id_to_string(UINT32 packetId)
 
 static const char* tsg_component_id_to_string(UINT16 ComponentId, char* buffer, size_t bytelen)
 {
-	const char* str = NULL;
+	const char* str = nullptr;
 
 #define ENTRY(x)  \
 	case x:       \
@@ -326,7 +357,8 @@ static BOOL TsProxyReadTunnelContext(wLog* log, wStream* s, CONTEXT_HANDLE* tunn
 	return TRUE;
 }
 
-static BOOL TsProxyWriteTunnelContext(wLog* log, wStream* s, const CONTEXT_HANDLE* tunnelContext)
+static BOOL TsProxyWriteTunnelContext(WINPR_ATTR_UNUSED wLog* log, wStream* s,
+                                      const CONTEXT_HANDLE* tunnelContext)
 {
 	if (!Stream_EnsureRemainingCapacity(s, 20))
 		return FALSE;
@@ -337,7 +369,8 @@ static BOOL TsProxyWriteTunnelContext(wLog* log, wStream* s, const CONTEXT_HANDL
 	return TRUE;
 }
 
-static BOOL tsg_ndr_pointer_write(wLog* log, wStream* s, UINT32* index, DWORD length)
+static BOOL tsg_ndr_pointer_write(WINPR_ATTR_UNUSED wLog* log, wStream* s, UINT32* index,
+                                  DWORD length)
 {
 	WINPR_ASSERT(index);
 	const UINT32 ndrPtr = 0x20000 + (*index) * 4;
@@ -368,8 +401,7 @@ static BOOL tsg_ndr_pointer_read(wLog* log, wStream* s, UINT32* index, UINT32* p
 	if (!Stream_CheckAndLogRequiredLengthWLog(log, s, 4))
 		return FALSE;
 
-	DWORD val = 0;
-	Stream_Read_UINT32(s, val);
+	const DWORD val = Stream_Get_UINT32(s);
 	if (ptrval)
 		*ptrval = val;
 
@@ -393,15 +425,35 @@ static BOOL tsg_ndr_pointer_read(wLog* log, wStream* s, UINT32* index, UINT32* p
 	return TRUE;
 }
 
-static BOOL tsg_ndr_write_string(wLog* log, wStream* s, const WCHAR* str, size_t length)
+static BOOL tsg_ndr_write_conformant_array(WINPR_ATTR_UNUSED wLog* log, wStream* s,
+                                           const void* data, size_t length)
 {
-	if (!Stream_EnsureRemainingCapacity(s, 12 + length) || (length > UINT32_MAX))
+	const size_t pad = length % 4;
+	if ((length > UINT32_MAX) || !Stream_EnsureRemainingCapacity(s, 4ull + length))
+		return FALSE;
+
+	Stream_Write_UINT32(s, WINPR_ASSERTING_INT_CAST(uint32_t, length)); /* MaxCount (4 bytes) */
+	Stream_Write(s, data, length);
+	if (pad != 0)
+		Stream_Zero(s, 4 - pad);
+
+	return TRUE;
+}
+
+static BOOL tsg_ndr_write_string(WINPR_ATTR_UNUSED wLog* log, wStream* s, const WCHAR* str,
+                                 size_t length)
+{
+	const size_t pad = (length % 2) * sizeof(WCHAR);
+	if ((length > UINT32_MAX) ||
+	    !Stream_EnsureRemainingCapacity(s, 12ull + length * sizeof(WCHAR) + pad))
 		return FALSE;
 
 	Stream_Write_UINT32(s, (UINT32)length);    /* MaxCount (4 bytes) */
 	Stream_Write_UINT32(s, 0);                 /* Offset (4 bytes) */
 	Stream_Write_UINT32(s, (UINT32)length);    /* ActualCount (4 bytes) */
-	Stream_Write_UTF16_String(s, str, length); /* Array */
+	if (!Stream_Write_UTF16_String(s, str, length)) /* Array */
+		return FALSE;
+	Stream_Zero(s, pad);
 	return TRUE;
 }
 
@@ -440,10 +492,12 @@ static BOOL tsg_ndr_read_string(wLog* log, wStream* s, WCHAR** str, UINT32 lengt
 	if (str)
 		*str = Stream_PointerAs(s, WCHAR);
 
-	if (!Stream_CheckAndLogRequiredLengthWLog(log, s, MaxCount))
+	if (!Stream_CheckAndLogRequiredLengthWLog(log, s, ActualCount * sizeof(WCHAR)))
 		return FALSE;
-	Stream_Seek(s, MaxCount);
-	return TRUE;
+	Stream_Seek(s, ActualCount * sizeof(WCHAR));
+
+	const size_t pad = (ActualCount % 2);
+	return Stream_SafeSeek(s, pad * sizeof(WCHAR));
 }
 
 static BOOL tsg_ndr_read_packet_header(wLog* log, wStream* s, TSG_PACKET_HEADER* header)
@@ -458,8 +512,8 @@ static BOOL tsg_ndr_read_packet_header(wLog* log, wStream* s, TSG_PACKET_HEADER*
 
 	if (ComponentId != header->ComponentId)
 	{
-		char buffer[64] = { 0 };
-		char buffer2[64] = { 0 };
+		char buffer[64] = WINPR_C_ARRAY_INIT;
+		char buffer2[64] = WINPR_C_ARRAY_INIT;
 		WLog_Print(log, WLOG_ERROR, "Unexpected ComponentId: %s, Expected %s",
 		           tsg_component_id_to_string(header->ComponentId, buffer, sizeof(buffer)),
 		           tsg_component_id_to_string(ComponentId, buffer2, sizeof(buffer2)));
@@ -469,7 +523,8 @@ static BOOL tsg_ndr_read_packet_header(wLog* log, wStream* s, TSG_PACKET_HEADER*
 	return TRUE;
 }
 
-static BOOL tsg_ndr_write_packet_header(wLog* log, wStream* s, const TSG_PACKET_HEADER* header)
+static BOOL tsg_ndr_write_packet_header(WINPR_ATTR_UNUSED wLog* log, wStream* s,
+                                        const TSG_PACKET_HEADER* header)
 {
 	WINPR_ASSERT(header);
 	if (!Stream_EnsureRemainingCapacity(s, 2 * sizeof(UINT16)))
@@ -486,6 +541,11 @@ static BOOL tsg_ndr_read_nap(wLog* log, wStream* s, TSG_CAPABILITY_NAP* nap)
 	if (!Stream_CheckAndLogRequiredLengthOfSizeWLog(log, s, 1, sizeof(UINT32)))
 		return FALSE;
 	Stream_Read_UINT32(s, nap->capabilities);
+	{
+		char buffer[256] = WINPR_C_ARRAY_INIT;
+		WLog_Print(log, WLOG_DEBUG, "Received version caps %s",
+		           tsg_caps_to_string(nap->capabilities, buffer, sizeof(buffer)));
+	}
 	return TRUE;
 }
 
@@ -495,6 +555,12 @@ static BOOL tsg_ndr_write_nap(wLog* log, wStream* s, const TSG_CAPABILITY_NAP* n
 
 	if (!Stream_EnsureRemainingCapacity(s, 1 * sizeof(UINT32)))
 		return FALSE;
+
+	{
+		char buffer[256] = WINPR_C_ARRAY_INIT;
+		WLog_Print(log, WLOG_DEBUG, "Sending version caps %s",
+		           tsg_caps_to_string(nap->capabilities, buffer, sizeof(buffer)));
+	}
 	Stream_Write_UINT32(s, nap->capabilities);
 	return TRUE;
 }
@@ -512,19 +578,26 @@ static BOOL tsg_ndr_read_tsg_caps(wLog* log, wStream* s, TSG_PACKET_CAPABILITIES
 	Stream_Read_UINT32(s, caps->capabilityType);
 	if (capabilityType != caps->capabilityType)
 	{
-		WLog_Print(log, WLOG_ERROR, "Inconsistent data, capabilityType %s != %s",
-		           tsg_packet_id_to_string(capabilityType),
-		           tsg_packet_id_to_string(caps->capabilityType));
+		WLog_Print(log, WLOG_ERROR,
+		           "Inconsistent data, capabilityType 0x%08" PRIx32 " != 0x%08" PRIx32,
+		           capabilityType, caps->capabilityType);
 		return FALSE;
 	}
 	switch (caps->capabilityType)
 	{
 		case TSG_CAPABILITY_TYPE_NAP:
+			if (count < 1)
+			{
+				WLog_Print(log, WLOG_ERROR, "Inconsistent data, capabilityType %s count=%" PRIu32,
+				           tsg_packet_id_to_string(capabilityType), count);
+				return FALSE;
+			}
 			return tsg_ndr_read_nap(log, s, &caps->tsgPacket.tsgCapNap);
 		default:
 			WLog_Print(log, WLOG_ERROR,
-			           "unknown TSG_PACKET_CAPABILITIES::capabilityType 0x%04" PRIx32,
-			           caps->capabilityType);
+			           "unknown TSG_PACKET_CAPABILITIES::capabilityType 0x%04" PRIx32
+			           " [count=%" PRIu32 "]",
+			           caps->capabilityType, count);
 			return FALSE;
 	}
 }
@@ -571,6 +644,13 @@ static BOOL tsg_ndr_read_version_caps(wLog* log, wStream* s, UINT32* index,
 	if (!tsg_stream_align(log, s, 4))
 		return FALSE;
 
+	if (caps->numCapabilities > 1)
+	{
+		WLog_ERR(TAG, "TSG_PACKET_VERSIONCAPS::numCapabilities > 1 (%" PRIu32 "), not supported!",
+		         caps->numCapabilities);
+		return FALSE;
+	}
+
 	return tsg_ndr_read_tsg_caps(log, s, &caps->tsgCaps);
 }
 
@@ -586,6 +666,13 @@ static BOOL tsg_ndr_write_version_caps(wLog* log, wStream* s, UINT32* index,
 
 	if (!Stream_EnsureRemainingCapacity(s, 10))
 		return FALSE;
+
+	if (caps->numCapabilities > 1)
+	{
+		WLog_ERR(TAG, "TSG_PACKET_VERSIONCAPS::numCapabilities > 1 (%" PRIu32 "), not supported!",
+		         caps->numCapabilities);
+		return FALSE;
+	}
 	Stream_Write_UINT32(s, caps->numCapabilities);
 	Stream_Write_UINT16(s, caps->majorVersion);
 	Stream_Write_UINT16(s, caps->minorVersion);
@@ -616,10 +703,7 @@ static BOOL tsg_ndr_read_quarenc_response(wLog* log, wStream* s, UINT32* index,
 		return FALSE;
 	Stream_Read(s, &quarenc->nonce, sizeof(quarenc->nonce));
 
-	if (!tsg_ndr_pointer_read(log, s, index, &VersionCapsPtr, TRUE))
-		return FALSE;
-
-	return TRUE;
+	return (tsg_ndr_pointer_read(log, s, index, &VersionCapsPtr, TRUE));
 }
 
 static BOOL tsg_ndr_read_quarenc_data(wLog* log, wStream* s, UINT32* index,
@@ -686,75 +770,29 @@ static BOOL tsg_ndr_write_reauth(wLog* log, wStream* s, UINT32* index,
 	}
 }
 
-static BOOL tsg_ndr_read_packet_response(wLog* log, wStream* s, UINT32* index,
-                                         TSG_PACKET_RESPONSE* response)
+static BOOL tsg_ndr_read_packet_redirection_flags(wLog* log, wStream* s,
+                                                  TSG_REDIRECTION_FLAGS* redirectionFlags)
 {
-	UINT32 ResponseDataPtr = 0;
-	UINT32 MaxSizeValue = 0;
-	UINT32 MaxOffsetValue = 0;
-	UINT32 idleTimeout = 0;
+	WINPR_ASSERT(redirectionFlags);
 
-	WINPR_ASSERT(response);
-
-	if (!Stream_CheckAndLogRequiredLengthOfSizeWLog(log, s, 2, sizeof(UINT32)))
-		return FALSE;
-	Stream_Read_UINT32(s, response->flags); /* Flags (4 bytes) */
-	Stream_Seek_UINT32(s);                  /* Reserved (4 bytes) */
-
-	if (response->flags != TSG_PACKET_TYPE_QUARREQUEST)
-	{
-		WLog_Print(log, WLOG_ERROR,
-		           "Unexpected Packet Response Flags: 0x%08" PRIX32
-		           ", Expected TSG_PACKET_TYPE_QUARREQUEST",
-		           response->flags);
-		return FALSE;
-	}
-
-	if (!tsg_ndr_pointer_read(log, s, index, &ResponseDataPtr, TRUE))
+	if (!Stream_CheckAndLogRequiredLengthOfSizeWLog(log, s, 8, sizeof(UINT32)))
 		return FALSE;
 
-	if (!Stream_CheckAndLogRequiredLengthOfSizeWLog(log, s, 10, sizeof(UINT32)))
-		return FALSE;
-
-	Stream_Read_UINT32(s, response->responseDataLen); /* ResponseDataLength (4 bytes) */
-	Stream_Read_INT32(
-	    s, response->redirectionFlags.enableAllRedirections); /* EnableAllRedirections (4 bytes) */
-	Stream_Read_INT32(
-	    s,
-	    response->redirectionFlags.disableAllRedirections); /* DisableAllRedirections (4 bytes) */
-	Stream_Read_INT32(s, response->redirectionFlags
-	                         .driveRedirectionDisabled); /* DriveRedirectionDisabled (4 bytes) */
-	Stream_Read_INT32(s,
-	                  response->redirectionFlags
-	                      .printerRedirectionDisabled); /* PrinterRedirectionDisabled (4 bytes) */
-	Stream_Read_INT32(
-	    s,
-	    response->redirectionFlags.portRedirectionDisabled); /* PortRedirectionDisabled (4 bytes) */
-	Stream_Read_INT32(s, response->redirectionFlags.reserved); /* Reserved (4 bytes) */
-	Stream_Read_INT32(
-	    s, response->redirectionFlags
-	           .clipboardRedirectionDisabled); /* ClipboardRedirectionDisabled (4 bytes) */
-	Stream_Read_INT32(
-	    s,
-	    response->redirectionFlags.pnpRedirectionDisabled); /* PnpRedirectionDisabled (4 bytes) */
-
-	Stream_Read_UINT32(s, MaxSizeValue);   /* (4 bytes) */
-	Stream_Read_UINT32(s, MaxOffsetValue); /* (4 bytes) */
-
-	if (MaxSizeValue != response->responseDataLen)
-	{
-		WLog_Print(log, WLOG_ERROR, "Unexpected size value: %" PRIu32 ", expected: %" PRIu32 "",
-		           MaxSizeValue, response->responseDataLen);
-		return FALSE;
-	}
-
-	if (!Stream_CheckAndLogRequiredLengthWLog(log, s, MaxSizeValue))
-		return FALSE;
-
-	if (MaxSizeValue == 4)
-		Stream_Read_UINT32(s, idleTimeout);
-	else
-		Stream_Seek(s, MaxSizeValue); /* ResponseData */
+	redirectionFlags->enableAllRedirections =
+	    Stream_Get_INT32(s); /* EnableAllRedirections (4 bytes) */
+	redirectionFlags->disableAllRedirections =
+	    Stream_Get_INT32(s); /* DisableAllRedirections (4 bytes) */
+	redirectionFlags->driveRedirectionDisabled =
+	    Stream_Get_INT32(s); /* DriveRedirectionDisabled (4 bytes) */
+	redirectionFlags->printerRedirectionDisabled =
+	    Stream_Get_INT32(s); /* PrinterRedirectionDisabled (4 bytes) */
+	redirectionFlags->portRedirectionDisabled =
+	    Stream_Get_INT32(s);                          /* PortRedirectionDisabled (4 bytes) */
+	redirectionFlags->reserved = Stream_Get_INT32(s); /* Reserved (4 bytes) */
+	redirectionFlags->clipboardRedirectionDisabled =
+	    Stream_Get_INT32(s); /* ClipboardRedirectionDisabled (4 bytes) */
+	redirectionFlags->pnpRedirectionDisabled =
+	    Stream_Get_INT32(s); /* PnpRedirectionDisabled (4 bytes) */
 	return TRUE;
 }
 
@@ -762,7 +800,7 @@ WINPR_ATTR_FORMAT_ARG(3, 4)
 static BOOL tsg_print(char** buffer, size_t* len, WINPR_FORMAT_ARG const char* fmt, ...)
 {
 	int rc = 0;
-	va_list ap = { 0 };
+	va_list ap = WINPR_C_ARRAY_INIT;
 	if (!buffer || !len || !fmt)
 		return FALSE;
 	va_start(ap, fmt);
@@ -841,6 +879,13 @@ static BOOL tsg_packet_versioncaps_to_string(char** buffer, size_t* length,
 	if (!tsg_print(buffer, length, " "))
 		return FALSE;
 
+	if (caps->numCapabilities > 1)
+	{
+		WLog_ERR(TAG, "TSG_PACKET_VERSIONCAPS::numCapabilities > 1 (%" PRIu32 "), not supported!",
+		         caps->numCapabilities);
+		return FALSE;
+	}
+
 	if (!tsg_packet_capabilities_to_string(buffer, length, &caps->tsgCaps, caps->numCapabilities))
 		return FALSE;
 
@@ -877,8 +922,8 @@ static BOOL tsg_packet_quarrequest_to_string(char** buffer, size_t* length,
                                              const TSG_PACKET_QUARREQUEST* caps)
 {
 	BOOL rc = FALSE;
-	char* name = NULL;
-	char* strdata = NULL;
+	char* name = nullptr;
+	char* strdata = nullptr;
 
 	WINPR_ASSERT(buffer);
 	WINPR_ASSERT(length);
@@ -894,7 +939,7 @@ static BOOL tsg_packet_quarrequest_to_string(char** buffer, size_t* length,
 	{
 		if (caps->nameLength > INT_MAX)
 			return FALSE;
-		name = ConvertWCharNToUtf8Alloc(caps->machineName, caps->nameLength, NULL);
+		name = ConvertWCharNToUtf8Alloc(caps->machineName, caps->nameLength, nullptr);
 		if (!name)
 			return FALSE;
 	}
@@ -944,8 +989,8 @@ static BOOL tsg_packet_response_to_string(char** buffer, size_t* length,
                                           const TSG_PACKET_RESPONSE* caps)
 {
 	BOOL rc = FALSE;
-	char* strdata = NULL;
-	char tbuffer[8192] = { 0 };
+	char* strdata = nullptr;
+	char tbuffer[8192] = WINPR_C_ARRAY_INIT;
 
 	WINPR_ASSERT(buffer);
 	WINPR_ASSERT(length);
@@ -976,9 +1021,9 @@ static BOOL tsg_packet_quarenc_response_to_string(char** buffer, size_t* length,
                                                   const TSG_PACKET_QUARENC_RESPONSE* caps)
 {
 	BOOL rc = FALSE;
-	char* strdata = NULL;
-	RPC_CSTR uuid = NULL;
-	char tbuffer[8192] = { 0 };
+	char* strdata = nullptr;
+	RPC_CSTR uuid = nullptr;
+	char tbuffer[8192] = WINPR_C_ARRAY_INIT;
 	size_t size = ARRAYSIZE(tbuffer);
 	char* ptbuffer = tbuffer;
 
@@ -992,22 +1037,26 @@ static BOOL tsg_packet_quarenc_response_to_string(char** buffer, size_t* length,
 	if (!tsg_print(buffer, length, " "))
 		return FALSE;
 
+	if (UuidToStringA(&caps->nonce, &uuid) != RPC_S_OK)
+		return FALSE;
+
 	if (caps->certChainLen > 0)
 	{
 		if (caps->certChainLen > INT_MAX)
-			return FALSE;
-		strdata = ConvertWCharNToUtf8Alloc(caps->certChainData, caps->certChainLen, NULL);
+			goto fail;
+		strdata = ConvertWCharNToUtf8Alloc(caps->certChainData, caps->certChainLen, nullptr);
 		if (!strdata)
-			return FALSE;
+			goto fail;
 	}
 
 	tsg_packet_versioncaps_to_string(&ptbuffer, &size, &caps->versionCaps);
-	UuidToStringA(&caps->nonce, &uuid);
 	if (strdata || (caps->certChainLen == 0))
 		rc =
 		    tsg_print(buffer, length,
 		              " flags=0x%08" PRIx32 ", certChain[%" PRIu32 "]=%s, nonce=%s, versionCaps=%s",
 		              caps->flags, caps->certChainLen, strdata, uuid, tbuffer);
+
+fail:
 	free(strdata);
 	RpcStringFreeA(&uuid);
 	if (!rc)
@@ -1072,7 +1121,7 @@ static BOOL tsg_packet_message_request_to_string(char** buffer, size_t* length,
 static BOOL tsg_packet_auth_to_string(char** buffer, size_t* length, const TSG_PACKET_AUTH* caps)
 {
 	BOOL rc = FALSE;
-	char* strdata = NULL;
+	char* strdata = nullptr;
 	WINPR_ASSERT(buffer);
 	WINPR_ASSERT(length);
 	WINPR_ASSERT(caps);
@@ -1132,7 +1181,7 @@ static BOOL tsg_packet_reauth_to_string(char** buffer, size_t* length,
 static const char* tsg_packet_to_string(const TSG_PACKET* packet)
 {
 	size_t len = 8192;
-	static char sbuffer[8193] = { 0 };
+	static char sbuffer[8193] = WINPR_C_ARRAY_INIT;
 	char* buffer = sbuffer;
 
 	if (!tsg_print(&buffer, &len, "TSG_PACKET { packetId=%s [0x%08" PRIx32 "], ",
@@ -1264,12 +1313,12 @@ static BIO_METHOD* BIO_s_tsg(void);
 static int TsProxySendToServer(handle_t IDL_handle, const byte pRpcMessage[], UINT32 count,
                                const UINT32* lengths)
 {
-	wStream* s = NULL;
-	rdpTsg* tsg = NULL;
+	wStream* s = nullptr;
+	rdpTsg* tsg = nullptr;
 	size_t length = 0;
-	const byte* buffer1 = NULL;
-	const byte* buffer2 = NULL;
-	const byte* buffer3 = NULL;
+	const byte* buffer1 = nullptr;
+	const byte* buffer2 = nullptr;
+	const byte* buffer3 = nullptr;
 	UINT32 buffer1Length = 0;
 	UINT32 buffer2Length = 0;
 	UINT32 buffer3Length = 0;
@@ -1305,7 +1354,7 @@ static int TsProxySendToServer(handle_t IDL_handle, const byte pRpcMessage[], UI
 	length = 28ull + totalDataBytes;
 	if (length > INT_MAX)
 		return -1;
-	s = Stream_New(NULL, length);
+	s = Stream_New(nullptr, length);
 
 	if (!s)
 	{
@@ -1316,8 +1365,8 @@ static int TsProxySendToServer(handle_t IDL_handle, const byte pRpcMessage[], UI
 	/* PCHANNEL_CONTEXT_HANDLE_NOSERIALIZE_NR (20 bytes) */
 	if (!TsProxyWriteTunnelContext(tsg->log, s, &tsg->ChannelContext))
 		goto fail;
-	Stream_Write_UINT32_BE(s, totalDataBytes);            /* totalDataBytes (4 bytes) */
-	Stream_Write_UINT32_BE(s, numBuffers);                /* numBuffers (4 bytes) */
+	Stream_Write_UINT32_BE(s, totalDataBytes); /* totalDataBytes (4 bytes) */
+	Stream_Write_UINT32_BE(s, numBuffers);     /* numBuffers (4 bytes) */
 
 	if (buffer1Length > 0)
 		Stream_Write_UINT32_BE(s, buffer1Length); /* buffer1Length (4 bytes) */
@@ -1362,15 +1411,15 @@ static BOOL TsProxyCreateTunnelWriteRequest(rdpTsg* tsg, const TSG_PACKET* tsgPa
 	BOOL rc = FALSE;
 	BOOL write = TRUE;
 	UINT16 opnum = 0;
-	wStream* s = NULL;
-	rdpRpc* rpc = NULL;
+	wStream* s = nullptr;
+	rdpRpc* rpc = nullptr;
 
 	if (!tsg || !tsg->rpc)
 		return FALSE;
 
 	rpc = tsg->rpc;
 	WLog_Print(tsg->log, WLOG_DEBUG, "%s", tsg_packet_to_string(tsgPacket));
-	s = Stream_New(NULL, 108);
+	s = Stream_New(nullptr, 108);
 
 	if (!s)
 		return FALSE;
@@ -1383,8 +1432,8 @@ static BOOL TsProxyCreateTunnelWriteRequest(rdpTsg* tsg, const TSG_PACKET* tsgPa
 			const TSG_PACKET_VERSIONCAPS* packetVersionCaps =
 			    &tsgPacket->tsgPacket.packetVersionCaps;
 
-			Stream_Write_UINT32(s, tsgPacket->packetId); /* PacketId (4 bytes) */
-			Stream_Write_UINT32(s, tsgPacket->packetId); /* SwitchValue (4 bytes) */
+			Stream_Write_UINT32(s, tsgPacket->packetId);        /* PacketId (4 bytes) */
+			Stream_Write_UINT32(s, tsgPacket->packetId);        /* SwitchValue (4 bytes) */
 			if (!tsg_ndr_pointer_write(tsg->log, s, &index, 1)) /* PacketVersionCapsPtr (4 bytes) */
 				goto fail;
 
@@ -1452,54 +1501,33 @@ fail:
 	return rc;
 }
 
-static BOOL tsg_ndr_read_consent_message(wLog* log, rdpContext* context, wStream* s, UINT32* index)
+static BOOL tsg_ndr_read_consent_message(wLog* log, rdpContext* context, wStream* s, UINT32* index,
+                                         BOOL isMessagePresent)
 {
-	TSG_PACKET_STRING_MESSAGE packetStringMessage = { 0 };
-	UINT32 Pointer = 0;
+	TSG_PACKET_STRING_MESSAGE packetStringMessage = WINPR_C_ARRAY_INIT;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(index);
 
-	if (!Stream_CheckAndLogRequiredLengthWLog(log, s, 12))
+	if (!TsProxyReadPacketSTringMessage(log, s, index, &packetStringMessage))
 		return FALSE;
 
-	Stream_Read_INT32(s, packetStringMessage.isDisplayMandatory);
-	Stream_Read_INT32(s, packetStringMessage.isConsentMandatory);
-	Stream_Read_UINT32(s, packetStringMessage.msgBytes);
-
-	if (!tsg_ndr_pointer_read(log, s, index, &Pointer, FALSE))
-		return FALSE;
-
-	if (Pointer)
+	if (context->instance && isMessagePresent)
 	{
-		if (packetStringMessage.msgBytes > TSG_MESSAGING_MAX_MESSAGE_LENGTH)
-		{
-			WLog_Print(log, WLOG_ERROR, "Out of Spec Message Length %" PRIu32 "",
-			           packetStringMessage.msgBytes);
-			return FALSE;
-		}
-		if (!tsg_ndr_read_string(log, s, &packetStringMessage.msgBuffer,
-		                         packetStringMessage.msgBytes))
-			return FALSE;
-
-		if (context->instance)
-		{
-			return IFCALLRESULT(TRUE, context->instance->PresentGatewayMessage, context->instance,
-			                    TSG_ASYNC_MESSAGE_CONSENT_MESSAGE
-			                        ? GATEWAY_MESSAGE_CONSENT
-			                        : TSG_ASYNC_MESSAGE_SERVICE_MESSAGE,
-			                    packetStringMessage.isDisplayMandatory != 0,
-			                    packetStringMessage.isConsentMandatory != 0,
-			                    packetStringMessage.msgBytes, packetStringMessage.msgBuffer);
-		}
+		return IFCALLRESULT(TRUE, context->instance->PresentGatewayMessage, context->instance,
+		                    TSG_ASYNC_MESSAGE_CONSENT_MESSAGE ? GATEWAY_MESSAGE_CONSENT
+		                                                      : TSG_ASYNC_MESSAGE_SERVICE_MESSAGE,
+		                    packetStringMessage.isDisplayMandatory != 0,
+		                    packetStringMessage.isConsentMandatory != 0,
+		                    packetStringMessage.msgBytes, packetStringMessage.msgBuffer);
 	}
+
 	return TRUE;
 }
 
 static BOOL tsg_ndr_read_tunnel_context(wLog* log, wStream* s, CONTEXT_HANDLE* tunnelContext,
                                         UINT32* tunnelId)
 {
-
 	if (!tsg_stream_align(log, s, 4))
 		return FALSE;
 
@@ -1520,19 +1548,80 @@ static BOOL tsg_ndr_read_tunnel_context(wLog* log, wStream* s, CONTEXT_HANDLE* t
 	return TRUE;
 }
 
+static BOOL tsg_ndr_read_TSG_PACKET_MSG_RESPONSE_header(wLog* log, wStream* s,
+                                                        TSG_PACKET_MSG_RESPONSE* pkt)
+{
+
+	if (!Stream_CheckAndLogRequiredLengthWLog(log, s, 16))
+		return FALSE;
+
+	Stream_Read_UINT32(s, pkt->msgID);                 /* MsgId (4 bytes) */
+	Stream_Read_UINT32(s, pkt->msgType);               /* MsgType (4 bytes) */
+	Stream_Read_INT32(s, pkt->isMsgPresent);           /* IsMsgPresent (4 bytes) */
+	const uint32_t SwitchValue = Stream_Get_UINT32(s); /* SwitchValue (4 bytes) */
+
+	if (pkt->msgType != SwitchValue)
+	{
+		WLog_ERR(TAG,
+		         "[MS-TSGU] 2.2.9.2.1.9 TSG_PACKET_MSG_RESPONSE MsgType[0x%08" PRIx32
+		         "] != MessageSwitchValue [0x%08" PRIx32 "]",
+		         pkt->msgType, SwitchValue);
+		return FALSE;
+	}
+
+	return TRUE;
+}
+
+static BOOL tsg_ndr_read_TSG_PACKET_MSG_RESPONSE(wLog* log, rdpContext* context, wStream* s,
+                                                 uint32_t* index, uint32_t MsgPtr,
+                                                 const TSG_PACKET_MSG_RESPONSE* pkg,
+                                                 uint64_t* reauthContext)
+{
+	WINPR_ASSERT(pkg);
+
+	if (MsgPtr == 0)
+	{
+		WLog_Print(log, WLOG_DEBUG,
+		           "Message {0x%08" PRIx32 "} [%s]::isMsgPresent=%" PRId32 ", MsgPtr=0x%08" PRIx32,
+		           pkg->msgType, tsg_packet_id_to_string(pkg->msgType), pkg->isMsgPresent, MsgPtr);
+		return TRUE;
+	}
+
+	switch (pkg->msgType)
+	{
+		case TSG_ASYNC_MESSAGE_CONSENT_MESSAGE:
+		case TSG_ASYNC_MESSAGE_SERVICE_MESSAGE:
+			return tsg_ndr_read_consent_message(log, context, s, index, pkg->isMsgPresent);
+
+		case TSG_ASYNC_MESSAGE_REAUTH:
+		{
+			if (!Stream_CheckAndLogRequiredLengthWLog(log, s, 8))
+				return FALSE;
+
+			WINPR_ASSERT(reauthContext);
+			const uint64_t val = Stream_Get_UINT64(s); /* TunnelContext (8 bytes) */
+			if (pkg->isMsgPresent != 0)
+				*reauthContext = val;
+			return TRUE;
+		}
+
+		default:
+			WLog_Print(log, WLOG_ERROR, "Unexpected Message Type: 0x%" PRIx32 "", pkg->msgType);
+			return FALSE;
+	}
+}
+
 static BOOL tsg_ndr_read_caps_response(wLog* log, rdpContext* context, wStream* s, UINT32* index,
                                        UINT32 PacketPtr, TSG_PACKET_CAPS_RESPONSE* caps,
-                                       CONTEXT_HANDLE* tunnelContext, UINT32* tunnelId)
+                                       CONTEXT_HANDLE* tunnelContext, UINT32* tunnelId,
+                                       uint64_t* reauthContext)
 {
 	UINT32 PacketQuarResponsePtr = 0;
-	UINT32 MessageSwitchValue = 0;
-	UINT32 MsgId = 0;
-	UINT32 MsgType = 0;
-	UINT32 IsMessagePresent = 0;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(index);
 	WINPR_ASSERT(caps);
+	WINPR_ASSERT(reauthContext);
 
 	if (!tsg_ndr_pointer_read(log, s, index, &PacketQuarResponsePtr, TRUE))
 		goto fail;
@@ -1542,48 +1631,20 @@ static BOOL tsg_ndr_read_caps_response(wLog* log, rdpContext* context, wStream* 
 
 	if (PacketPtr)
 	{
-		if (!Stream_CheckAndLogRequiredLengthWLog(log, s, 16))
+		TSG_PACKET_MSG_RESPONSE pkg = WINPR_C_ARRAY_INIT;
+		UINT32 MsgPtr = 0;
+
+		if (!tsg_ndr_read_TSG_PACKET_MSG_RESPONSE_header(log, s, &pkg))
 			goto fail;
 
-		Stream_Read_UINT32(s, MsgId);              /* MsgId (4 bytes) */
-		Stream_Read_UINT32(s, MsgType);            /* MsgType (4 bytes) */
-		Stream_Read_UINT32(s, IsMessagePresent);   /* IsMessagePresent (4 bytes) */
-		Stream_Read_UINT32(s, MessageSwitchValue); /* MessageSwitchValue (4 bytes) */
-	}
-
-	{
-		UINT32 MsgPtr = 0;
 		if (!tsg_ndr_pointer_read(log, s, index, &MsgPtr, TRUE))
 			return FALSE;
-	}
-	if (!tsg_ndr_read_quarenc_data(log, s, index, &caps->pktQuarEncResponse))
-		goto fail;
 
-	switch (MessageSwitchValue)
-	{
-		case TSG_ASYNC_MESSAGE_CONSENT_MESSAGE:
-		case TSG_ASYNC_MESSAGE_SERVICE_MESSAGE:
-		{
-			if (!tsg_ndr_read_consent_message(log, context, s, index))
-				goto fail;
-		}
-		break;
+		if (!tsg_ndr_read_quarenc_data(log, s, index, &caps->pktQuarEncResponse))
+			goto fail;
 
-		case TSG_ASYNC_MESSAGE_REAUTH:
-		{
-			if (!tsg_stream_align(log, s, 8))
-				goto fail;
-
-			if (!Stream_CheckAndLogRequiredLengthWLog(log, s, 8))
-				goto fail;
-
-			Stream_Seek_UINT64(s); /* TunnelContext (8 bytes) */
-		}
-		break;
-
-		default:
-			WLog_Print(log, WLOG_ERROR, "Unexpected Message Type: 0x%" PRIX32 "",
-			           MessageSwitchValue);
+		if (!tsg_ndr_read_TSG_PACKET_MSG_RESPONSE(log, context, s, index, MsgPtr, &pkg,
+		                                          reauthContext))
 			goto fail;
 	}
 
@@ -1597,9 +1658,9 @@ static BOOL TsProxyCreateTunnelReadResponse(rdpTsg* tsg, const RPC_PDU* pdu,
 {
 	BOOL rc = FALSE;
 	UINT32 index = 0;
-	TSG_PACKET packet = { 0 };
+	TSG_PACKET packet = WINPR_C_ARRAY_INIT;
 	UINT32 SwitchValue = 0;
-	rdpContext* context = NULL;
+	rdpContext* context = nullptr;
 	UINT32 PacketPtr = 0;
 
 	WINPR_ASSERT(tsg);
@@ -1627,8 +1688,9 @@ static BOOL TsProxyCreateTunnelReadResponse(rdpTsg* tsg, const RPC_PDU* pdu,
 	{
 		if (!tsg_ndr_read_caps_response(tsg->log, context, pdu->s, &index, PacketPtr,
 		                                &packet.tsgPacket.packetCapsResponse, tunnelContext,
-		                                tunnelId))
+		                                tunnelId, &tsg->ReauthTunnelContext))
 			goto fail;
+		tsg->CapsResponse = packet.tsgPacket.packetCapsResponse.pktQuarEncResponse;
 	}
 	else if ((packet.packetId == TSG_PACKET_TYPE_QUARENC_RESPONSE) &&
 	         (SwitchValue == TSG_PACKET_TYPE_QUARENC_RESPONSE))
@@ -1648,6 +1710,8 @@ static BOOL TsProxyCreateTunnelReadResponse(rdpTsg* tsg, const RPC_PDU* pdu,
 
 		if (!tsg_ndr_read_tunnel_context(tsg->log, pdu->s, tunnelContext, tunnelId))
 			goto fail;
+
+		tsg->CapsResponse = packet.tsgPacket.packetQuarEncResponse;
 	}
 	else
 	{
@@ -1656,6 +1720,15 @@ static BOOL TsProxyCreateTunnelReadResponse(rdpTsg* tsg, const RPC_PDU* pdu,
 		           "or TSG_PACKET_TYPE_QUARENC_RESPONSE",
 		           packet.packetId);
 		goto fail;
+	}
+
+	{
+		const size_t rem = Stream_GetRemainingLength(pdu->s);
+		if (rem != 0)
+		{
+			WLog_Print(tsg->log, WLOG_WARN, "Partially parsed %s, %" PRIuz " bytes remain",
+			           tsg_packet_id_to_string(packet.packetId), rem);
+		}
 	}
 
 	rc = TRUE;
@@ -1676,22 +1749,14 @@ fail:
 
 static BOOL TsProxyAuthorizeTunnelWriteRequest(rdpTsg* tsg, CONTEXT_HANDLE* tunnelContext)
 {
-	size_t pad = 0;
-	wStream* s = NULL;
-	size_t count = 0;
-	size_t offset = 0;
-	rdpRpc* rpc = NULL;
-
-	if (!tsg || !tsg->rpc || !tunnelContext || !tsg->MachineName)
+	if (!tsg || !tsg->rpc || !tunnelContext)
 		return FALSE;
 
-	count = _wcslen(tsg->MachineName) + 1;
-	if (count > UINT32_MAX)
-		return FALSE;
+	rdpRpc* rpc = tsg->rpc;
 
-	rpc = tsg->rpc;
 	WLog_Print(tsg->log, WLOG_DEBUG, "TsProxyAuthorizeTunnelWriteRequest");
-	s = Stream_New(NULL, 1024 + count * 2);
+	wStream* s = Stream_New(nullptr, 1024 + sizeof(WCHAR) * tsg->QuarreQuest.nameLength +
+	                                     tsg->QuarreQuest.dataLen);
 
 	if (!s)
 		return FALSE;
@@ -1708,21 +1773,22 @@ static BOOL TsProxyAuthorizeTunnelWriteRequest(rdpTsg* tsg, CONTEXT_HANDLE* tunn
 	Stream_Write_UINT32(s, TSG_PACKET_TYPE_QUARREQUEST); /* SwitchValue (4 bytes) */
 	if (!tsg_ndr_pointer_write(tsg->log, s, &index, 1))  /* PacketQuarRequestPtr (4 bytes) */
 		goto fail;
-	Stream_Write_UINT32(s, 0x00000000);                  /* Flags (4 bytes) */
-	if (!tsg_ndr_pointer_write(tsg->log, s, &index, 1))  /* MachineNamePtr (4 bytes) */
+	Stream_Write_UINT32(s, tsg->QuarreQuest.flags);     /* Flags (4 bytes) */
+	if (!tsg_ndr_pointer_write(tsg->log, s, &index, 1)) /* MachineNamePtr (4 bytes) */
 		goto fail;
-	Stream_Write_UINT32(s, (UINT32)count);               /* NameLength (4 bytes) */
-	if (!tsg_ndr_pointer_write(tsg->log, s, &index, 1))  /* DataPtr (4 bytes) */
+	Stream_Write_UINT32(s, tsg->QuarreQuest.nameLength); /* NameLength (4 bytes) */
+	if (!tsg_ndr_pointer_write(tsg->log, s, &index, 1)) /* DataPtr (4 bytes) */
 		goto fail;
-	Stream_Write_UINT32(s, 0);                           /* DataLength (4 bytes) */
+	Stream_Write_UINT32(s, tsg->QuarreQuest.dataLen); /* DataLength (4 bytes) */
 	/* MachineName */
-	if (!tsg_ndr_write_string(tsg->log, s, tsg->MachineName, count))
+	if (!tsg_ndr_write_string(tsg->log, s, tsg->QuarreQuest.machineName,
+	                          tsg->QuarreQuest.nameLength))
 		goto fail;
-	/* 4-byte alignment */
-	offset = Stream_GetPosition(s);
-	pad = rpc_offset_align(&offset, 4);
-	Stream_Zero(s, pad);
-	Stream_Write_UINT32(s, 0x00000000); /* MaxCount (4 bytes) */
+	/* data */
+	if (!tsg_ndr_write_conformant_array(tsg->log, s, tsg->QuarreQuest.data,
+	                                    tsg->QuarreQuest.dataLen))
+		goto fail;
+
 	Stream_SealLength(s);
 	return rpc_client_write_call(rpc, s, TsProxyAuthorizeTunnelOpnum);
 fail:
@@ -1764,14 +1830,149 @@ static BOOL tsg_redirect_apply(rdpTsg* tsg, const TSG_REDIRECTION_FLAGS* redirec
 	return utils_apply_gateway_policy(tsg->log, context, redirFlags, "TSG");
 }
 
+static BOOL tsg_ndr_read_timeout(wLog* log, wStream* s, size_t tlen)
+{
+	if (!Stream_CheckAndLogRequiredLengthOfSizeWLog(log, s, 1, sizeof(UINT32)))
+		return FALSE;
+
+	if (tlen < sizeof(UINT32))
+	{
+		WLog_Print(log, WLOG_ERROR, "[IDLE_TIMEOUT] array element length %" PRIuz ", expected 4",
+		           tlen);
+		return FALSE;
+	}
+
+	const UINT32 idleTimeout = Stream_Get_UINT32(s);
+	WLog_Print(log, WLOG_DEBUG, "[IDLE_TIMEOUT] idleTimeout=%" PRIu32 ": TODO: unused",
+	           idleTimeout);
+	return TRUE;
+}
+
+static BOOL tsg_ndr_read_sohr(wLog* log, wStream* s, BOOL expected)
+{
+	if (!Stream_CheckAndLogRequiredLengthOfSizeWLog(log, s, 1, sizeof(UINT32)))
+		return FALSE;
+
+	const UINT32 len = Stream_Get_UINT32(s);
+	if (!expected)
+	{
+		if (len != 0)
+		{
+			WLog_Print(log, WLOG_DEBUG, "[SOH] len=%" PRIu32 ": skipping", len);
+			return FALSE;
+		}
+		return TRUE;
+	}
+	else if (len == 0)
+	{
+		WLog_Print(log, WLOG_WARN, "[SOH] len=%" PRIu32 ": expected length > 0", len);
+	}
+
+	WLog_Print(log, WLOG_DEBUG, "[SOH] len=%" PRIu32 ": TODO: unused", len);
+	if (!Stream_SafeSeek(s, len))
+		return FALSE;
+
+	winpr_HexLogDump(log, WLOG_DEBUG, Stream_Pointer(s), len);
+	return TRUE;
+}
+
+static BOOL tsg_ndr_read_packet_response_data(rdpTsg* tsg, wStream* s,
+                                              const TSG_PACKET_RESPONSE* response)
+{
+	WINPR_ASSERT(tsg);
+
+	if (!Stream_CheckAndLogRequiredCapacityOfSizeWLog(tsg->log, s, 1, 4))
+		return FALSE;
+
+	const uint32_t arrayMaxLen = Stream_Get_UINT32(s);
+	const size_t rem = Stream_GetRemainingLength(s);
+	if (arrayMaxLen != response->responseDataLen)
+	{
+		WLog_Print(tsg->log, WLOG_ERROR,
+		           "2.2.9.2.1.5 TSG_PACKET_RESPONSE::responseDataLen=%" PRIu32
+		           " != NDR array len %" PRIu32,
+		           response->responseDataLen, arrayMaxLen);
+	}
+	if (response->responseDataLen > 0)
+	{
+		if (!Stream_CheckAndLogRequiredCapacityOfSizeWLog(tsg->log, s, 1, 4))
+			return FALSE;
+
+		if (tsg->CapsResponse.versionCaps.tsgCaps.capabilityType != TSG_CAPABILITY_TYPE_NAP)
+		{
+			WLog_Print(
+			    tsg->log, WLOG_ERROR,
+			    "2.2.9.2.1.5 TSG_PACKET_RESPONSE Negotiated Capabilities type is 0x%08" PRIx32
+			    ", expected TSG_CAPABILITY_TYPE_NAP[0x00000001]",
+			    tsg->CapsResponse.versionCaps.tsgCaps.capabilityType);
+			return FALSE;
+		}
+		const UINT32 mask = (TSG_NAP_CAPABILITY_QUAR_SOH | TSG_NAP_CAPABILITY_IDLE_TIMEOUT);
+		const UINT32 val =
+		    (tsg->CapsResponse.versionCaps.tsgCaps.tsgPacket.tsgCapNap.capabilities & mask);
+		if ((val == mask) && (tsg->QuarreQuest.dataLen > 0))
+		{
+			if (!tsg_ndr_read_timeout(tsg->log, s, arrayMaxLen))
+				return FALSE;
+			if (!tsg_ndr_read_sohr(tsg->log, s, TRUE))
+				return FALSE;
+		}
+		else if ((val == TSG_NAP_CAPABILITY_QUAR_SOH) && (tsg->QuarreQuest.dataLen > 0))
+		{
+			if (!tsg_ndr_read_sohr(tsg->log, s, TRUE))
+				return FALSE;
+		}
+		else if ((val & TSG_NAP_CAPABILITY_IDLE_TIMEOUT) != 0)
+		{
+			if (!tsg_ndr_read_timeout(tsg->log, s, arrayMaxLen))
+				return FALSE;
+			if (!tsg_ndr_read_sohr(tsg->log, s, FALSE))
+				return FALSE;
+		}
+		else
+		{
+			WLog_Print(
+			    tsg->log, WLOG_ERROR,
+			    "2.2.9.2.1.5 TSG_PACKET_RESPONSE::responseDataLen=%" PRIu32
+			    ", but neither TSG_NAP_CAPABILITY_QUAR_SOH nor "
+			    "TSG_NAP_CAPABILITY_IDLE_TIMEOUT are set, so expecting 0 (actually got %" PRIuz ")",
+			    response->responseDataLen, rem);
+			return FALSE;
+		}
+	}
+	else if (rem > 0)
+	{
+		char buffer[256] = WINPR_C_ARRAY_INIT;
+		WLog_Print(tsg->log, WLOG_WARN,
+		           "2.2.9.2.1.5 TSG_PACKET_RESPONSE::responseDataLen=%" PRIu32
+		           ", but actually got %" PRIuz " [flags=%s], ignoring.",
+		           response->responseDataLen, rem,
+		           tsg_caps_to_string(
+		               tsg->CapsResponse.versionCaps.tsgCaps.tsgPacket.tsgCapNap.capabilities,
+		               buffer, sizeof(buffer)));
+		if (!Stream_SafeSeek(s, rem))
+			return FALSE;
+	}
+
+	{
+		const size_t trem = Stream_GetRemainingLength(s);
+		if (trem > 0)
+		{
+			WLog_Print(tsg->log, WLOG_WARN,
+			           "2.2.9.2.1.5 TSG_PACKET_RESPONSE %" PRIuz " unhandled bytes remain", trem);
+		}
+	}
+	return TRUE;
+}
+
 static BOOL TsProxyAuthorizeTunnelReadResponse(rdpTsg* tsg, const RPC_PDU* pdu)
 {
 	BOOL rc = FALSE;
 	UINT32 SwitchValue = 0;
 	UINT32 index = 0;
-	TSG_PACKET packet = { 0 };
+	TSG_PACKET packet = WINPR_C_ARRAY_INIT;
 	UINT32 PacketPtr = 0;
-	UINT32 PacketResponsePtr = 0;
+	UINT32 PacketResponseDataPtr = 0;
 
 	WINPR_ASSERT(tsg);
 	WINPR_ASSERT(pdu);
@@ -1784,8 +1985,8 @@ static BOOL TsProxyAuthorizeTunnelReadResponse(rdpTsg* tsg, const RPC_PDU* pdu)
 
 	if (!Stream_CheckAndLogRequiredLengthWLog(log, pdu->s, 8))
 		goto fail;
-	Stream_Read_UINT32(pdu->s, packet.packetId);  /* PacketId (4 bytes) */
-	Stream_Read_UINT32(pdu->s, SwitchValue);      /* SwitchValue (4 bytes) */
+	Stream_Read_UINT32(pdu->s, packet.packetId); /* PacketId (4 bytes) */
+	Stream_Read_UINT32(pdu->s, SwitchValue);     /* SwitchValue (4 bytes) */
 
 	WLog_Print(log, WLOG_DEBUG, "%s", tsg_packet_id_to_string(packet.packetId));
 
@@ -1806,16 +2007,55 @@ static BOOL TsProxyAuthorizeTunnelReadResponse(rdpTsg* tsg, const RPC_PDU* pdu)
 		goto fail;
 	}
 
-	if (!tsg_ndr_pointer_read(log, pdu->s, &index, &PacketResponsePtr, TRUE))
+	if (!tsg_ndr_pointer_read(log, pdu->s, &index, nullptr, TRUE))
 		goto fail;
 
-	if (!tsg_ndr_read_packet_response(log, pdu->s, &index, &packet.tsgPacket.packetResponse))
+	if (!Stream_CheckAndLogRequiredLengthWLog(log, pdu->s, 8))
 		goto fail;
 
-	rc = TRUE;
+	packet.tsgPacket.packetResponse.flags = Stream_Get_UINT32(pdu->s);
+	if (packet.tsgPacket.packetResponse.flags != TSG_PACKET_TYPE_QUARREQUEST)
+	{
+		WLog_Print(log, WLOG_ERROR,
+		           "Unexpected Packet Response flags: 0x%08" PRIX32
+		           ", Expected TSG_PACKET_TYPE_QUARREQUEST",
+		           packet.tsgPacket.packetResponse.flags);
+		goto fail;
+	}
 
-	if (packet.tsgPacket.packetResponse.flags & TSG_PACKET_TYPE_QUARREQUEST)
-		rc = tsg_redirect_apply(tsg, &packet.tsgPacket.packetResponse.redirectionFlags);
+	packet.tsgPacket.packetResponse.reserved = Stream_Get_UINT32(pdu->s);
+
+	packet.tsgPacket.packetResponse.responseData = nullptr;
+	if (!tsg_ndr_pointer_read(log, pdu->s, &index, &PacketResponseDataPtr, FALSE))
+		goto fail;
+
+	packet.tsgPacket.packetResponse.responseDataLen = Stream_Get_UINT32(pdu->s);
+	if (packet.tsgPacket.packetResponse.responseDataLen > 24000)
+	{
+		WLog_Print(log, WLOG_ERROR,
+		           "2.2.9.2.1.5 TSG_PACKET_RESPONSE::responseDataLen %" PRIu32 " > maximum(24000)",
+		           packet.tsgPacket.packetResponse.responseDataLen);
+		goto fail;
+	}
+	if ((PacketResponseDataPtr == 0) && (packet.tsgPacket.packetResponse.responseDataLen != 0))
+	{
+		WLog_Print(log, WLOG_ERROR,
+		           "2.2.9.2.1.5 TSG_PACKET_RESPONSE::responseDataLen %" PRIu32
+		           " but responseData = nullptr",
+		           packet.tsgPacket.packetResponse.responseDataLen);
+		goto fail;
+	}
+
+	if (!tsg_ndr_read_packet_redirection_flags(log, pdu->s,
+	                                           &packet.tsgPacket.packetResponse.redirectionFlags))
+		goto fail;
+
+	packet.tsgPacket.packetResponse.responseData = Stream_Pointer(pdu->s);
+	if (!tsg_ndr_read_packet_response_data(tsg, pdu->s, &packet.tsgPacket.packetResponse))
+		goto fail;
+
+	rc = tsg_redirect_apply(tsg, &packet.tsgPacket.packetResponse.redirectionFlags);
+
 fail:
 	return rc;
 }
@@ -1834,15 +2074,15 @@ fail:
 static BOOL TsProxyMakeTunnelCallWriteRequest(rdpTsg* tsg, CONTEXT_HANDLE* tunnelContext,
                                               UINT32 procId)
 {
-	wStream* s = NULL;
-	rdpRpc* rpc = NULL;
+	wStream* s = nullptr;
+	rdpRpc* rpc = nullptr;
 
 	if (!tsg || !tsg->rpc || !tunnelContext)
 		return FALSE;
 
 	rpc = tsg->rpc;
 	WLog_Print(tsg->log, WLOG_DEBUG, "TsProxyMakeTunnelCallWriteRequest");
-	s = Stream_New(NULL, 40);
+	s = Stream_New(nullptr, 40);
 
 	if (!s)
 		return FALSE;
@@ -1851,55 +2091,61 @@ static BOOL TsProxyMakeTunnelCallWriteRequest(rdpTsg* tsg, CONTEXT_HANDLE* tunne
 	UINT32 index = 0;
 	if (!TsProxyWriteTunnelContext(tsg->log, s, tunnelContext))
 		goto fail;
-	Stream_Write_UINT32(s, procId);                     /* ProcId (4 bytes) */
+	Stream_Write_UINT32(s, procId); /* ProcId (4 bytes) */
 	/* 4-byte alignment */
 	Stream_Write_UINT32(s, TSG_PACKET_TYPE_MSGREQUEST_PACKET); /* PacketId (4 bytes) */
 	Stream_Write_UINT32(s, TSG_PACKET_TYPE_MSGREQUEST_PACKET); /* SwitchValue (4 bytes) */
 	if (!tsg_ndr_pointer_write(tsg->log, s, &index, 1))        /* PacketMsgRequestPtr (4 bytes) */
 		goto fail;
-	Stream_Write_UINT32(s, 0x00000001);                        /* MaxMessagesPerBatch (4 bytes) */
+	Stream_Write_UINT32(s, 0x00000001); /* MaxMessagesPerBatch (4 bytes) */
 	return rpc_client_write_call(rpc, s, TsProxyMakeTunnelCallOpnum);
 fail:
 	Stream_Free(s, TRUE);
 	return FALSE;
 }
 
-static BOOL TsProxyReadPacketSTringMessage(rdpTsg* tsg, wStream* s, TSG_PACKET_STRING_MESSAGE* msg)
+static BOOL TsProxyReadPacketSTringMessage(wLog* log, wStream* s, uint32_t* index,
+                                           TSG_PACKET_STRING_MESSAGE* msg)
 {
-	UINT32 ConsentMessagePtr = 0;
 	UINT32 MsgPtr = 0;
-	UINT32 index = 0;
 
-	if (!tsg || !s || !msg)
-		return FALSE;
+	WINPR_ASSERT(msg);
 
-	if (!Stream_CheckAndLogRequiredLengthWLog(tsg->log, s, 32))
-		return FALSE;
+	const TSG_PACKET_STRING_MESSAGE empty = WINPR_C_ARRAY_INIT;
+	*msg = empty;
 
-	if (!tsg_ndr_pointer_read(tsg->log, s, &index, &ConsentMessagePtr, TRUE))
+	if (!Stream_CheckAndLogRequiredLengthWLog(log, s, 12))
 		return FALSE;
 
 	Stream_Read_INT32(s, msg->isDisplayMandatory); /* IsDisplayMandatory (4 bytes) */
 	Stream_Read_INT32(s, msg->isConsentMandatory); /* IsConsentMandatory (4 bytes) */
 	Stream_Read_UINT32(s, msg->msgBytes);          /* MsgBytes (4 bytes) */
 
-	if (!tsg_ndr_pointer_read(tsg->log, s, &index, &MsgPtr, TRUE))
+	if (!tsg_ndr_pointer_read(log, s, index, &MsgPtr, msg->msgBytes != 0))
 		return FALSE;
 
-	return tsg_ndr_read_string(tsg->log, s, &msg->msgBuffer, msg->msgBytes);
+	if (msg->msgBytes > TSG_MESSAGING_MAX_MESSAGE_LENGTH)
+	{
+		WLog_Print(log, WLOG_ERROR, "Out of Spec Message Length %" PRIu32 "", msg->msgBytes);
+		return FALSE;
+	}
+
+	if (msg->msgBytes == 0)
+	{
+		WLog_Print(log, WLOG_DEBUG, "Empty message, skipping string read");
+		return TRUE;
+	}
+
+	return tsg_ndr_read_string(log, s, &msg->msgBuffer, msg->msgBytes);
 }
 
 static BOOL TsProxyMakeTunnelCallReadResponse(rdpTsg* tsg, const RPC_PDU* pdu)
 {
 	BOOL rc = FALSE;
 	UINT32 index = 0;
-	UINT32 SwitchValue = 0;
-	TSG_PACKET packet;
-	rdpContext* context = NULL;
-	char* messageText = NULL;
-	TSG_PACKET_MSG_RESPONSE packetMsgResponse = { 0 };
-	TSG_PACKET_STRING_MESSAGE packetStringMessage = { 0 };
-	TSG_PACKET_REAUTH_MESSAGE packetReauthMessage = { 0 };
+	TSG_PACKET packet = WINPR_C_ARRAY_INIT;
+	rdpContext* context = nullptr;
+	TSG_PACKET_MSG_RESPONSE packetMsgResponse = WINPR_C_ARRAY_INIT;
 	UINT32 PacketPtr = 0;
 	UINT32 PacketMsgResponsePtr = 0;
 
@@ -1921,98 +2167,34 @@ static BOOL TsProxyMakeTunnelCallReadResponse(rdpTsg* tsg, const RPC_PDU* pdu)
 		goto fail;
 
 	Stream_Read_UINT32(pdu->s, packet.packetId); /* PacketId (4 bytes) */
-	Stream_Read_UINT32(pdu->s, SwitchValue);     /* SwitchValue (4 bytes) */
 
-	WLog_Print(tsg->log, WLOG_DEBUG, "%s", tsg_packet_id_to_string(packet.packetId));
-
-	if ((packet.packetId != TSG_PACKET_TYPE_MESSAGE_PACKET) ||
-	    (SwitchValue != TSG_PACKET_TYPE_MESSAGE_PACKET))
 	{
-		WLog_Print(tsg->log, WLOG_ERROR,
-		           "Unexpected PacketId: 0x%08" PRIX32 ", Expected TSG_PACKET_TYPE_MESSAGE_PACKET",
-		           packet.packetId);
-		goto fail;
+		const uint32_t SwitchValue = Stream_Get_UINT32(pdu->s); /* SwitchValue (4 bytes) */
+		WLog_Print(tsg->log, WLOG_DEBUG, "%s", tsg_packet_id_to_string(packet.packetId));
+
+		if ((packet.packetId != TSG_PACKET_TYPE_MESSAGE_PACKET) || (packet.packetId != SwitchValue))
+		{
+			WLog_Print(tsg->log, WLOG_ERROR,
+			           "Unexpected PacketId: 0x%08" PRIX32
+			           ", Expected TSG_PACKET_TYPE_MESSAGE_PACKET",
+			           packet.packetId);
+			goto fail;
+		}
 	}
 
 	if (!tsg_ndr_pointer_read(tsg->log, pdu->s, &index, &PacketMsgResponsePtr, TRUE))
 		goto fail;
 
-	Stream_Read_UINT32(pdu->s, packetMsgResponse.msgID);       /* MsgId (4 bytes) */
-	Stream_Read_UINT32(pdu->s, packetMsgResponse.msgType);     /* MsgType (4 bytes) */
-	Stream_Read_INT32(pdu->s, packetMsgResponse.isMsgPresent); /* IsMsgPresent (4 bytes) */
-
-	/* 2.2.9.2.1.9 TSG_PACKET_MSG_RESPONSE: Ignore empty message body. */
-	if (!packetMsgResponse.isMsgPresent)
-	{
-		rc = TRUE;
+	if (!tsg_ndr_read_TSG_PACKET_MSG_RESPONSE_header(tsg->log, pdu->s, &packetMsgResponse))
 		goto fail;
-	}
 
-	Stream_Read_UINT32(pdu->s, SwitchValue); /* SwitchValue (4 bytes) */
-
-	switch (SwitchValue)
 	{
-		case TSG_ASYNC_MESSAGE_CONSENT_MESSAGE:
-			if (!TsProxyReadPacketSTringMessage(tsg, pdu->s, &packetStringMessage))
-				goto fail;
+		UINT32 MessagePtr = 0;
+		if (!tsg_ndr_pointer_read(tsg->log, pdu->s, &index, &MessagePtr, TRUE))
+			goto fail;
 
-			messageText = ConvertWCharNToUtf8Alloc(
-			    packetStringMessage.msgBuffer, packetStringMessage.msgBytes / sizeof(WCHAR), NULL);
-			WLog_Print(tsg->log, WLOG_INFO, "Consent Message: %s", messageText);
-			free(messageText);
-
-			if (context->instance)
-			{
-				rc = IFCALLRESULT(TRUE, context->instance->PresentGatewayMessage, context->instance,
-				                  GATEWAY_MESSAGE_CONSENT,
-				                  packetStringMessage.isDisplayMandatory != 0,
-				                  packetStringMessage.isConsentMandatory != 0,
-				                  packetStringMessage.msgBytes, packetStringMessage.msgBuffer);
-				if (!rc)
-					goto fail;
-			}
-
-			break;
-
-		case TSG_ASYNC_MESSAGE_SERVICE_MESSAGE:
-			if (!TsProxyReadPacketSTringMessage(tsg, pdu->s, &packetStringMessage))
-				goto fail;
-
-			messageText = ConvertWCharNToUtf8Alloc(
-			    packetStringMessage.msgBuffer, packetStringMessage.msgBytes / sizeof(WCHAR), NULL);
-			WLog_Print(tsg->log, WLOG_INFO, "Service Message: %s", messageText);
-			free(messageText);
-
-			if (context->instance)
-			{
-				rc = IFCALLRESULT(TRUE, context->instance->PresentGatewayMessage, context->instance,
-				                  GATEWAY_MESSAGE_SERVICE,
-				                  packetStringMessage.isDisplayMandatory != 0,
-				                  packetStringMessage.isConsentMandatory != 0,
-				                  packetStringMessage.msgBytes, packetStringMessage.msgBuffer);
-				if (!rc)
-					goto fail;
-			}
-			break;
-
-		case TSG_ASYNC_MESSAGE_REAUTH:
-		{
-			UINT32 ReauthMessagePtr = 0;
-			if (!Stream_CheckAndLogRequiredLengthWLog(tsg->log, pdu->s, 20))
-				goto fail;
-
-			if (!tsg_ndr_pointer_read(tsg->log, pdu->s, &index, &ReauthMessagePtr, TRUE))
-				goto fail;
-			Stream_Seek_UINT32(pdu->s);          /* alignment pad (4 bytes) */
-			Stream_Read_UINT64(pdu->s,
-			                   packetReauthMessage.tunnelContext); /* TunnelContext (8 bytes) */
-			Stream_Seek_UINT32(pdu->s);                            /* ReturnValue (4 bytes) */
-			tsg->ReauthTunnelContext = packetReauthMessage.tunnelContext;
-		}
-		break;
-
-		default:
-			WLog_Print(tsg->log, WLOG_ERROR, "unexpected message type: %" PRIu32 "", SwitchValue);
+		if (!tsg_ndr_read_TSG_PACKET_MSG_RESPONSE(tsg->log, context, pdu->s, &index, MessagePtr,
+		                                          &packetMsgResponse, &tsg->ReauthTunnelContext))
 			goto fail;
 	}
 
@@ -2047,7 +2229,7 @@ static BOOL TsProxyCreateChannelWriteRequest(rdpTsg* tsg, CONTEXT_HANDLE* tunnel
 	if (count > UINT32_MAX)
 		return FALSE;
 
-	wStream* s = Stream_New(NULL, 60 + count * 2);
+	wStream* s = Stream_New(nullptr, 60 + count * 2);
 	if (!s)
 		return FALSE;
 
@@ -2056,21 +2238,27 @@ static BOOL TsProxyCreateChannelWriteRequest(rdpTsg* tsg, CONTEXT_HANDLE* tunnel
 		goto fail;
 
 	/* TSENDPOINTINFO */
-	UINT32 index = 0;
-	if (!tsg_ndr_pointer_write(tsg->log, s, &index, 1))
-		goto fail;
-	Stream_Write_UINT32(s, 0x00000001); /* NumResourceNames (4 bytes) */
-	if (!tsg_ndr_pointer_write(tsg->log, s, &index, 0))
-		goto fail;
-	Stream_Write_UINT16(s, 0x0000);     /* NumAlternateResourceNames (2 bytes) */
-	Stream_Write_UINT16(s, 0x0000);     /* Pad (2 bytes) */
+	{
+		UINT32 index = 0;
+		if (!tsg_ndr_pointer_write(tsg->log, s, &index, 1))
+			goto fail;
+		Stream_Write_UINT32(s, 0x00000001); /* NumResourceNames (4 bytes) */
+		if (!tsg_ndr_pointer_write(tsg->log, s, &index, 0))
+			goto fail;
+	}
+
+	Stream_Write_UINT16(s, 0x0000); /* NumAlternateResourceNames (2 bytes) */
+	Stream_Write_UINT16(s, 0x0000); /* Pad (2 bytes) */
 	/* Port (4 bytes) */
-	Stream_Write_UINT16(s, 0x0003);                     /* ProtocolId (RDP = 3) (2 bytes) */
-	Stream_Write_UINT16(s, tsg->Port);                  /* PortNumber (0xD3D = 3389) (2 bytes) */
-	Stream_Write_UINT32(s, 0x00000001);                 /* NumResourceNames (4 bytes) */
-	if (!tsg_ndr_pointer_write(tsg->log, s, &index, 1))
-		goto fail;
-	if (!tsg_ndr_write_string(tsg->log, s, tsg->Hostname, (UINT32)count))
+	Stream_Write_UINT16(s, 0x0003);     /* ProtocolId (RDP = 3) (2 bytes) */
+	Stream_Write_UINT16(s, tsg->Port);  /* PortNumber (0xD3D = 3389) (2 bytes) */
+	Stream_Write_UINT32(s, 0x00000001); /* NumResourceNames (4 bytes) */
+	{
+		UINT32 index = 0;
+		if (!tsg_ndr_pointer_write(tsg->log, s, &index, 1))
+			goto fail;
+	}
+	if (!tsg_ndr_write_string(tsg->log, s, tsg->Hostname, count))
 		goto fail;
 	return rpc_client_write_call(rpc, s, TsProxyCreateChannelOpnum);
 
@@ -2098,8 +2286,8 @@ static BOOL TsProxyCreateChannelReadResponse(wLog* log, const RPC_PDU* pdu,
 		goto fail;
 	if (!Stream_CheckAndLogRequiredLengthOfSizeWLog(log, pdu->s, 2, sizeof(UINT32)))
 		goto fail;
-	Stream_Read_UINT32(pdu->s, *channelId);                  /* ChannelId (4 bytes) */
-	Stream_Seek_UINT32(pdu->s);                              /* ReturnValue (4 bytes) */
+	Stream_Read_UINT32(pdu->s, *channelId); /* ChannelId (4 bytes) */
+	Stream_Seek_UINT32(pdu->s);             /* ReturnValue (4 bytes) */
 	rc = TRUE;
 fail:
 	return rc;
@@ -2121,7 +2309,7 @@ static BOOL TsProxyCloseChannelWriteRequest(rdpTsg* tsg, CONTEXT_HANDLE* context
 	rdpRpc* rpc = tsg->rpc;
 	WINPR_ASSERT(rpc);
 
-	wStream* s = Stream_New(NULL, 20);
+	wStream* s = Stream_New(nullptr, 20);
 
 	if (!s)
 		return FALSE;
@@ -2177,7 +2365,7 @@ static BOOL TsProxyCloseTunnelWriteRequest(rdpTsg* tsg, const CONTEXT_HANDLE* co
 	rdpRpc* rpc = tsg->rpc;
 	WINPR_ASSERT(rpc);
 
-	wStream* s = Stream_New(NULL, 20);
+	wStream* s = Stream_New(nullptr, 20);
 
 	if (!s)
 		return FALSE;
@@ -2228,8 +2416,8 @@ fail:
 
 static BOOL TsProxySetupReceivePipeWriteRequest(rdpTsg* tsg, const CONTEXT_HANDLE* channelContext)
 {
-	wStream* s = NULL;
-	rdpRpc* rpc = NULL;
+	wStream* s = nullptr;
+	rdpRpc* rpc = nullptr;
 	WLog_Print(tsg->log, WLOG_DEBUG, "TsProxySetupReceivePipeWriteRequest");
 
 	WINPR_ASSERT(tsg);
@@ -2239,7 +2427,7 @@ static BOOL TsProxySetupReceivePipeWriteRequest(rdpTsg* tsg, const CONTEXT_HANDL
 		return FALSE;
 
 	rpc = tsg->rpc;
-	s = Stream_New(NULL, 20);
+	s = Stream_New(nullptr, 20);
 
 	if (!s)
 		return FALSE;
@@ -2263,8 +2451,10 @@ static BOOL tsg_transition_to_state(rdpTsg* tsg, TSG_STATE state)
 	return tsg_set_state(tsg, state);
 }
 
-static BOOL tsg_initialize_version_caps(TSG_PACKET_VERSIONCAPS* packetVersionCaps)
+static BOOL tsg_initialize_version_caps(const rdpTsg* tsg,
+                                        TSG_PACKET_VERSIONCAPS* packetVersionCaps)
 {
+	WINPR_ASSERT(tsg);
 	WINPR_ASSERT(packetVersionCaps);
 
 	packetVersionCaps->tsgHeader.ComponentId = TS_GATEWAY_TRANSPORT;
@@ -2278,25 +2468,35 @@ static BOOL tsg_initialize_version_caps(TSG_PACKET_VERSIONCAPS* packetVersionCap
 	 * Using reduced capabilities appears to trigger
 	 * TSG_PACKET_TYPE_QUARENC_RESPONSE instead of TSG_PACKET_TYPE_CAPS_RESPONSE
 	 *
-	 * However, reduced capabilities may break connectivity with servers enforcing features, such as
-	 * "Only allow connections from Remote Desktop Services clients that support RD Gateway
-	 * messaging"
+	 * However, reduced capabilities may break connectivity with servers enforcing features,
+	 * such as "Only allow connections from Remote Desktop Services clients that support RD
+	 * Gateway messaging"
 	 */
 
 	packetVersionCaps->tsgCaps.tsgPacket.tsgCapNap.capabilities =
-	    TSG_NAP_CAPABILITY_QUAR_SOH | TSG_NAP_CAPABILITY_IDLE_TIMEOUT |
-	    TSG_MESSAGING_CAP_CONSENT_SIGN | TSG_MESSAGING_CAP_SERVICE_MSG | TSG_MESSAGING_CAP_REAUTH;
+	    TSG_NAP_CAPABILITY_IDLE_TIMEOUT | TSG_MESSAGING_CAP_CONSENT_SIGN |
+	    TSG_MESSAGING_CAP_SERVICE_MSG | TSG_MESSAGING_CAP_REAUTH;
+	if (tsg->QuarreQuest.dataLen > 0)
+		packetVersionCaps->tsgCaps.tsgPacket.tsgCapNap.capabilities |= TSG_NAP_CAPABILITY_QUAR_SOH;
+
 	return TRUE;
+}
+
+static void resetCaps(rdpTsg* tsg)
+{
+	WINPR_ASSERT(tsg);
+	const TSG_PACKET_QUARENC_RESPONSE empty = WINPR_C_ARRAY_INIT;
+	tsg->CapsResponse = empty;
 }
 
 BOOL tsg_proxy_begin(rdpTsg* tsg)
 {
-	TSG_PACKET tsgPacket = { 0 };
+	TSG_PACKET tsgPacket = WINPR_C_ARRAY_INIT;
 
 	WINPR_ASSERT(tsg);
 
 	tsgPacket.packetId = TSG_PACKET_TYPE_VERSIONCAPS;
-	if (!tsg_initialize_version_caps(&tsgPacket.tsgPacket.packetVersionCaps) ||
+	if (!tsg_initialize_version_caps(tsg, &tsgPacket.tsgPacket.packetVersionCaps) ||
 	    !TsProxyCreateTunnelWriteRequest(tsg, &tsgPacket))
 	{
 		WLog_Print(tsg->log, WLOG_ERROR, "TsProxyCreateTunnel failure");
@@ -2304,12 +2504,14 @@ BOOL tsg_proxy_begin(rdpTsg* tsg)
 		return FALSE;
 	}
 
+	resetCaps(tsg);
+
 	return tsg_transition_to_state(tsg, TSG_STATE_INITIAL);
 }
 
 static BOOL tsg_proxy_reauth(rdpTsg* tsg)
 {
-	TSG_PACKET tsgPacket = { 0 };
+	TSG_PACKET tsgPacket = WINPR_C_ARRAY_INIT;
 
 	WINPR_ASSERT(tsg);
 
@@ -2320,7 +2522,7 @@ static BOOL tsg_proxy_reauth(rdpTsg* tsg)
 	packetReauth->tunnelContext = tsg->ReauthTunnelContext;
 	packetReauth->packetId = TSG_PACKET_TYPE_VERSIONCAPS;
 
-	if (!tsg_initialize_version_caps(&packetReauth->tsgInitialPacket.packetVersionCaps))
+	if (!tsg_initialize_version_caps(tsg, &packetReauth->tsgInitialPacket.packetVersionCaps))
 		return FALSE;
 
 	if (!TsProxyCreateTunnelWriteRequest(tsg, &tsgPacket))
@@ -2338,14 +2540,15 @@ static BOOL tsg_proxy_reauth(rdpTsg* tsg)
 		return FALSE;
 	}
 
+	resetCaps(tsg);
 	return tsg_transition_to_state(tsg, TSG_STATE_INITIAL);
 }
 
 BOOL tsg_recv_pdu(rdpTsg* tsg, const RPC_PDU* pdu)
 {
 	BOOL rc = FALSE;
-	RpcClientCall* call = NULL;
-	rdpRpc* rpc = NULL;
+	RpcClientCall* call = nullptr;
+	rdpRpc* rpc = nullptr;
 
 	WINPR_ASSERT(tsg);
 	WINPR_ASSERT(pdu);
@@ -2361,11 +2564,12 @@ BOOL tsg_recv_pdu(rdpTsg* tsg, const RPC_PDU* pdu)
 		Stream_Seek(pdu->s, len);
 	}
 
+	const TSG_STATE oldState = tsg->state;
 	switch (tsg->state)
 	{
 		case TSG_STATE_INITIAL:
 		{
-			CONTEXT_HANDLE* TunnelContext = NULL;
+			CONTEXT_HANDLE* TunnelContext = nullptr;
 			TunnelContext = (tsg->reauthSequence) ? &tsg->NewTunnelContext : &tsg->TunnelContext;
 
 			if (!TsProxyCreateTunnelReadResponse(tsg, pdu, TunnelContext, &tsg->TunnelId))
@@ -2552,7 +2756,7 @@ BOOL tsg_recv_pdu(rdpTsg* tsg, const RPC_PDU* pdu)
 			if (!tsg_transition_to_state(tsg, TSG_STATE_CHANNEL_CLOSE_PENDING))
 				return FALSE;
 
-			if (!TsProxyCloseChannelWriteRequest(tsg, NULL))
+			if (!TsProxyCloseChannelWriteRequest(tsg, nullptr))
 			{
 				WLog_Print(tsg->log, WLOG_ERROR, "TsProxyCloseChannelWriteRequest failure");
 				return FALSE;
@@ -2589,6 +2793,14 @@ BOOL tsg_recv_pdu(rdpTsg* tsg, const RPC_PDU* pdu)
 			break;
 	}
 
+	{
+		const size_t rem = Stream_GetRemainingLength(pdu->s);
+		if (rem > 0)
+		{
+			WLog_Print(tsg->log, WLOG_WARN, "[%s] unparsed bytes: %" PRIuz,
+			           tsg_state_to_string(oldState), rem);
+		}
+	}
 	return rc;
 }
 
@@ -2669,49 +2881,62 @@ static BOOL tsg_set_hostname(rdpTsg* tsg, const char* hostname)
 {
 	WINPR_ASSERT(tsg);
 	free(tsg->Hostname);
-	tsg->Hostname = ConvertUtf8ToWCharAlloc(hostname, NULL);
-	return tsg->Hostname != NULL;
+	tsg->Hostname = ConvertUtf8ToWCharAlloc(hostname, nullptr);
+	return tsg->Hostname != nullptr;
 }
 
 static BOOL tsg_set_machine_name(rdpTsg* tsg, const char* machineName)
 {
 	WINPR_ASSERT(tsg);
-	free(tsg->MachineName);
-	tsg->MachineName = ConvertUtf8ToWCharAlloc(machineName, NULL);
-	return tsg->MachineName != NULL;
+
+	free(tsg->QuarreQuest.machineName);
+	tsg->QuarreQuest.machineName = nullptr;
+	tsg->QuarreQuest.nameLength = 0;
+	if (!machineName)
+		return FALSE;
+
+	size_t size = 0;
+	tsg->QuarreQuest.machineName = ConvertUtf8ToWCharAlloc(machineName, &size);
+	tsg->QuarreQuest.nameLength = WINPR_ASSERTING_INT_CAST(uint32_t, size + 1ull);
+	return tsg->QuarreQuest.machineName && (size > 0);
 }
 
 BOOL tsg_connect(rdpTsg* tsg, const char* hostname, UINT16 port, DWORD timeout)
 {
 	UINT64 looptimeout = timeout * 1000ULL;
 	DWORD nCount = 0;
-	HANDLE events[MAXIMUM_WAIT_OBJECTS] = { 0 };
-	rdpRpc* rpc = NULL;
-	rdpContext* context = NULL;
-	rdpSettings* settings = NULL;
-	rdpTransport* transport = NULL;
+	HANDLE events[MAXIMUM_WAIT_OBJECTS] = WINPR_C_ARRAY_INIT;
 
 	WINPR_ASSERT(tsg);
 
-	rpc = tsg->rpc;
+	rdpRpc* rpc = tsg->rpc;
 	WINPR_ASSERT(rpc);
 
-	transport = rpc->transport;
-	context = transport_get_context(transport);
+	rdpTransport* transport = rpc->transport;
+	rdpContext* context = transport_get_context(transport);
 	WINPR_ASSERT(context);
 
-	settings = context->settings;
+	rdpSettings* settings = context->settings;
+
+	freerdp_set_last_error(context, ERROR_SUCCESS);
 
 	tsg->Port = port;
 	tsg->transport = transport;
 
-	if (!settings->GatewayPort)
-		settings->GatewayPort = 443;
+	{
+		const UINT32 GatewayPort = freerdp_settings_get_uint32(settings, FreeRDP_GatewayPort);
+		if (GatewayPort == 0)
+		{
+			if (!freerdp_settings_set_uint32(settings, FreeRDP_GatewayPort, 443))
+				return FALSE;
+		}
+	}
 
 	if (!tsg_set_hostname(tsg, hostname))
 		return FALSE;
 
-	if (!tsg_set_machine_name(tsg, settings->ComputerName))
+	const char* ComputerName = freerdp_settings_get_string(settings, FreeRDP_ComputerName);
+	if (!tsg_set_machine_name(tsg, ComputerName))
 		return FALSE;
 
 	if (!rpc_connect(rpc, timeout))
@@ -2801,12 +3026,13 @@ BOOL tsg_disconnect(rdpTsg* tsg)
  * @param[in] data A pointer to the data buffer
  * @param[in] length length of data
  *
- * @return < 0 on error; 0 if not enough data is available (non blocking mode); > 0 bytes to read
+ * @return < 0 on error; 0 if not enough data is available (non blocking mode); > 0 bytes to
+ * read
  */
 
 static int tsg_read(rdpTsg* tsg, BYTE* data, size_t length)
 {
-	rdpRpc* rpc = NULL;
+	rdpRpc* rpc = nullptr;
 	int status = 0;
 
 	if (!tsg || !data)
@@ -2880,7 +3106,7 @@ rdpTsg* tsg_new(rdpTransport* transport)
 	rdpTsg* tsg = (rdpTsg*)calloc(1, sizeof(rdpTsg));
 
 	if (!tsg)
-		return NULL;
+		return nullptr;
 	tsg->log = WLog_Get(TAG);
 	tsg->transport = transport;
 	tsg->rpc = rpc_new(tsg->transport);
@@ -2891,7 +3117,7 @@ rdpTsg* tsg_new(rdpTransport* transport)
 	return tsg;
 out_free:
 	free(tsg);
-	return NULL;
+	return nullptr;
 }
 
 void tsg_free(rdpTsg* tsg)
@@ -2900,7 +3126,8 @@ void tsg_free(rdpTsg* tsg)
 	{
 		rpc_free(tsg->rpc);
 		free(tsg->Hostname);
-		free(tsg->MachineName);
+		free(tsg->QuarreQuest.machineName);
+		free(tsg->QuarreQuest.data);
 		free(tsg);
 	}
 }
@@ -2969,7 +3196,7 @@ static int transport_bio_tsg_puts(BIO* bio, const char* str)
 {
 	WINPR_UNUSED(bio);
 	WINPR_UNUSED(str);
-	return 1;
+	return -2;
 }
 
 // NOLINTNEXTLINE(readability-non-const-parameter)
@@ -3083,12 +3310,12 @@ static int transport_bio_tsg_free(BIO* bio)
 
 BIO_METHOD* BIO_s_tsg(void)
 {
-	static BIO_METHOD* bio_methods = NULL;
+	static BIO_METHOD* bio_methods = nullptr;
 
-	if (bio_methods == NULL)
+	if (bio_methods == nullptr)
 	{
 		if (!(bio_methods = BIO_meth_new(BIO_TYPE_TSG, "TSGateway")))
-			return NULL;
+			return nullptr;
 
 		BIO_meth_set_write(bio_methods, transport_bio_tsg_write);
 		BIO_meth_set_read(bio_methods, transport_bio_tsg_read);
@@ -3113,16 +3340,14 @@ TSG_STATE tsg_get_state(rdpTsg* tsg)
 BIO* tsg_get_bio(rdpTsg* tsg)
 {
 	if (!tsg)
-		return NULL;
+		return nullptr;
 
 	return tsg->bio;
 }
 
 BOOL tsg_set_state(rdpTsg* tsg, TSG_STATE state)
 {
-	if (!tsg)
-		return FALSE;
-
+	WINPR_ASSERT(tsg);
 	tsg->state = state;
 	return TRUE;
 }

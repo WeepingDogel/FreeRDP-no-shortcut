@@ -40,12 +40,12 @@ BOOL utils_str_copy(const char* value, char** dst)
 	WINPR_ASSERT(dst);
 
 	free(*dst);
-	*dst = NULL;
+	*dst = nullptr;
 	if (!value)
 		return TRUE;
 
 	(*dst) = _strdup(value);
-	return (*dst) != NULL;
+	return (*dst) != nullptr;
 }
 
 static BOOL utils_copy_smartcard_settings(const rdpSettings* settings, rdpSettings* origSettings)
@@ -65,8 +65,8 @@ static BOOL utils_copy_smartcard_settings(const rdpSettings* settings, rdpSettin
 
 auth_status utils_authenticate_gateway(freerdp* instance, rdp_auth_reason reason)
 {
-	rdpSettings* settings = NULL;
-	rdpSettings* origSettings = NULL;
+	rdpSettings* settings = nullptr;
+	rdpSettings* origSettings = nullptr;
 	BOOL prompt = FALSE;
 	BOOL proceed = 0;
 
@@ -88,12 +88,21 @@ auth_status utils_authenticate_gateway(freerdp* instance, rdp_auth_reason reason
 		prompt = TRUE;
 
 	if (!prompt)
+	{
+		if (!utils_sync_credentials(settings, FALSE))
+			return AUTH_FAILED;
 		return AUTH_SKIP;
+	}
 
+#if !defined(WITH_FREERDP_DEPRECATED)
+	if (!instance->AuthenticateEx)
+		return AUTH_NO_CREDENTIALS;
+#else
 	if (!instance->GatewayAuthenticate && !instance->AuthenticateEx)
 		return AUTH_NO_CREDENTIALS;
 
 	if (!instance->GatewayAuthenticate)
+#endif
 	{
 		proceed =
 		    instance->AuthenticateEx(instance, &settings->GatewayUsername,
@@ -101,6 +110,7 @@ auth_status utils_authenticate_gateway(freerdp* instance, rdp_auth_reason reason
 		if (!proceed)
 			return AUTH_CANCELLED;
 	}
+#if defined(WITH_FREERDP_DEPRECATED)
 	else
 	{
 		proceed =
@@ -109,6 +119,7 @@ auth_status utils_authenticate_gateway(freerdp* instance, rdp_auth_reason reason
 		if (!proceed)
 			return AUTH_CANCELLED;
 	}
+#endif
 
 	if (utils_str_is_empty(settings->GatewayUsername) ||
 	    utils_str_is_empty(settings->GatewayPassword))
@@ -135,8 +146,8 @@ auth_status utils_authenticate_gateway(freerdp* instance, rdp_auth_reason reason
 
 auth_status utils_authenticate(freerdp* instance, rdp_auth_reason reason, BOOL override)
 {
-	rdpSettings* settings = NULL;
-	rdpSettings* origSettings = NULL;
+	rdpSettings* settings = nullptr;
+	rdpSettings* origSettings = nullptr;
 	BOOL prompt = !override;
 	BOOL proceed = 0;
 
@@ -157,7 +168,7 @@ auth_status utils_authenticate(freerdp* instance, rdp_auth_reason reason, BOOL o
 
 	/* Ask for auth data if no or an empty username was specified or no password was given */
 	if (utils_str_is_empty(freerdp_settings_get_string(settings, FreeRDP_Username)) ||
-	    (settings->Password == NULL && settings->RedirectionPassword == NULL))
+	    (settings->Password == nullptr && settings->RedirectionPassword == nullptr))
 		prompt = TRUE;
 
 	if (!prompt)
@@ -181,21 +192,27 @@ auth_status utils_authenticate(freerdp* instance, rdp_auth_reason reason, BOOL o
 			if (settings->SmartcardLogon)
 				reason = AUTH_SMARTCARD_PIN;
 			break;
+		case AUTH_RDSTLS:
 		default:
 			break;
 	}
 
 	/* If no callback is specified still continue connection */
+#if !defined(WITH_FREERDP_DEPRECATED)
+	if (!instance->AuthenticateEx)
+		return AUTH_NO_CREDENTIALS;
+#else
 	if (!instance->Authenticate && !instance->AuthenticateEx)
 		return AUTH_NO_CREDENTIALS;
-
 	if (!instance->Authenticate)
+#endif
 	{
 		proceed = instance->AuthenticateEx(instance, &settings->Username, &settings->Password,
 		                                   &settings->Domain, reason);
 		if (!proceed)
 			return AUTH_CANCELLED;
 	}
+#if defined(WITH_FREERDP_DEPRECATED)
 	else
 	{
 		proceed = instance->Authenticate(instance, &settings->Username, &settings->Password,
@@ -203,6 +220,7 @@ auth_status utils_authenticate(freerdp* instance, rdp_auth_reason reason, BOOL o
 		if (!proceed)
 			return AUTH_NO_CREDENTIALS;
 	}
+#endif
 
 	if (utils_str_is_empty(settings->Username) || utils_str_is_empty(settings->Password))
 		return AUTH_NO_CREDENTIALS;
@@ -253,6 +271,29 @@ BOOL utils_sync_credentials(rdpSettings* settings, BOOL toGateway)
 	return TRUE;
 }
 
+BOOL utils_persist_credentials(rdpSettings* settings, const rdpSettings* current)
+{
+	if (!settings || !current)
+		return FALSE;
+
+	const SSIZE_T keys[] = { FreeRDP_GatewayUsername, FreeRDP_GatewayDomain,
+		                     FreeRDP_GatewayPassword, FreeRDP_Username,
+		                     FreeRDP_Domain,          FreeRDP_Password };
+
+	for (size_t x = 0; x < ARRAYSIZE(keys); x++)
+	{
+		const SSIZE_T key = keys[x];
+		if (!freerdp_settings_copy_item(settings, current, key))
+		{
+			WLog_ERR(TAG, "Failed to copy %s from current to backup settings",
+			         freerdp_settings_get_name_for_key(key));
+			return FALSE;
+		}
+	}
+
+	return TRUE;
+}
+
 BOOL utils_str_is_empty(const char* str)
 {
 	if (!str)
@@ -294,24 +335,29 @@ BOOL utils_abort_event_is_set(const rdpRdp* rdp)
 const char* utils_is_vsock(const char* hostname)
 {
 	if (!hostname)
-		return NULL;
+		return nullptr;
 
-	const char vsock[8] = "vsock://";
+	const char vsock[8] = { 'v', 's', 'o', 'c', 'k', ':', '/', '/' };
 	if (strncmp(hostname, vsock, sizeof(vsock)) == 0)
 		return &hostname[sizeof(vsock)];
-	return NULL;
+	return nullptr;
 }
 
 static BOOL remove_rdpdr_type(rdpSettings* settings, UINT32 type)
 {
-	RDPDR_DEVICE* printer = NULL;
+	BOOL rc = TRUE;
+	RDPDR_DEVICE* printer = nullptr;
 	do
 	{
 		printer = freerdp_device_collection_find_type(settings, type);
-		freerdp_device_collection_del(settings, printer);
+		if (printer)
+		{
+			if (!freerdp_device_collection_del(settings, printer))
+				rc = FALSE;
+		}
 		freerdp_device_free(printer);
 	} while (printer);
-	return TRUE;
+	return rc;
 }
 
 static BOOL disable_clipboard(rdpSettings* settings)
@@ -351,7 +397,7 @@ static BOOL disable_port(rdpSettings* settings)
 	return remove_rdpdr_type(settings, RDPDR_DTYP_PARALLEL);
 }
 
-static BOOL disable_pnp(rdpSettings* settings)
+static BOOL disable_pnp(WINPR_ATTR_UNUSED rdpSettings* settings)
 {
 	// TODO(akallabeth): [MS-RDPEPNP] related stuff is disabled.
 	return TRUE;
@@ -377,7 +423,7 @@ BOOL utils_apply_gateway_policy(wLog* log, rdpContext* context, UINT32 flags, co
 	}
 	else if (freerdp_settings_get_bool(settings, FreeRDP_GatewayIgnoreRedirectionPolicy))
 	{
-		char buffer[128] = { 0 };
+		char buffer[128] = WINPR_C_ARRAY_INIT;
 		WLog_Print(log, WLOG_INFO, "[%s] policy ignored on user request %s", module,
 		           utils_redir_flags_to_string(flags, buffer, sizeof(buffer)));
 	}
@@ -456,7 +502,7 @@ char* utils_redir_flags_to_string(UINT32 flags, char* buffer, size_t size)
 	if (flags & HTTP_TUNNEL_REDIR_DISABLE_PNP)
 		winpr_str_append("DISABLE_PNP", buffer, size, "|");
 
-	char fbuffer[16] = { 0 };
+	char fbuffer[16] = WINPR_C_ARRAY_INIT;
 	(void)_snprintf(fbuffer, sizeof(fbuffer), "[0x%08" PRIx32 "]", flags);
 
 	winpr_str_append(fbuffer, buffer, size, " ");
@@ -468,11 +514,18 @@ BOOL utils_reload_channels(rdpContext* context)
 {
 	WINPR_ASSERT(context);
 
-	freerdp_channels_disconnect(context->channels, context->instance);
-	freerdp_channels_close(context->channels, context->instance);
-	freerdp_channels_free(context->channels);
+	if (context->channels)
+	{
+		freerdp_channels_disconnect(context->channels, context->instance);
+		freerdp_channels_close(context->channels, context->instance);
+		freerdp_channels_free(context->channels);
+	}
+
 	context->channels = freerdp_channels_new(context->instance);
-	WINPR_ASSERT(context->channels);
+	if (!context->channels)
+		return FALSE;
+
+	freerdp_channels_register_instance(context->channels, context->instance);
 
 	BOOL rc = TRUE;
 	IFCALLRET(context->instance->LoadChannels, rc, context->instance);

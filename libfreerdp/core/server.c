@@ -26,6 +26,7 @@
 #include <string.h>
 #include <stdint.h>
 
+#include <winpr/atexit.h>
 #include <winpr/wtypes.h>
 #include <winpr/crt.h>
 #include <winpr/synch.h>
@@ -63,8 +64,11 @@ typedef struct
 	UINT32 offset;
 } wtsChannelMessage;
 
+static const DWORD g_err_oom = WINPR_CXX_COMPAT_CAST(DWORD, E_OUTOFMEMORY);
+
 static DWORD g_SessionId = 1;
-static wHashTable* g_ServerHandles = NULL;
+static wHashTable* g_ServerHandles = nullptr;
+static INIT_ONCE g_HandleInitializer = INIT_ONCE_STATIC_INIT;
 
 static rdpPeerChannel* wts_get_dvc_channel_by_id(WTSVirtualChannelManager* vcm, UINT32 ChannelId)
 {
@@ -74,8 +78,8 @@ static rdpPeerChannel* wts_get_dvc_channel_by_id(WTSVirtualChannelManager* vcm, 
 
 static BOOL wts_queue_receive_data(rdpPeerChannel* channel, const BYTE* Buffer, UINT32 Length)
 {
-	BYTE* buffer = NULL;
-	wtsChannelMessage* messageCtx = NULL;
+	BYTE* buffer = nullptr;
+	wtsChannelMessage* messageCtx = nullptr;
 
 	WINPR_ASSERT(channel);
 	messageCtx = (wtsChannelMessage*)malloc(sizeof(wtsChannelMessage) + Length);
@@ -89,12 +93,12 @@ static BOOL wts_queue_receive_data(rdpPeerChannel* channel, const BYTE* Buffer, 
 	messageCtx->offset = 0;
 	buffer = (BYTE*)(messageCtx + 1);
 	CopyMemory(buffer, Buffer, Length);
-	return MessageQueue_Post(channel->queue, messageCtx, 0, NULL, NULL);
+	return MessageQueue_Post(channel->queue, messageCtx, 0, nullptr, nullptr);
 }
 
 static BOOL wts_queue_send_item(rdpPeerChannel* channel, BYTE* Buffer, UINT32 Length)
 {
-	BYTE* buffer = NULL;
+	BYTE* buffer = nullptr;
 	UINT32 length = 0;
 
 	WINPR_ASSERT(channel);
@@ -219,7 +223,7 @@ static BOOL wts_read_drdynvc_data_first(rdpPeerChannel* channel, wStream* s, int
 	if (length > channel->dvc_total_length)
 		return FALSE;
 
-	Stream_SetPosition(channel->receiveData, 0);
+	Stream_ResetPosition(channel->receiveData);
 
 	if (!Stream_EnsureRemainingCapacity(channel->receiveData, channel->dvc_total_length))
 		return FALSE;
@@ -276,7 +280,7 @@ static BOOL wts_read_drdynvc_pdu(rdpPeerChannel* channel)
 	UINT8 Sp = 0;
 	UINT8 cbChId = 0;
 	UINT32 ChannelId = 0;
-	rdpPeerChannel* dvc = NULL;
+	rdpPeerChannel* dvc = nullptr;
 
 	WINPR_ASSERT(channel);
 	WINPR_ASSERT(channel->vcm);
@@ -286,7 +290,7 @@ static BOOL wts_read_drdynvc_pdu(rdpPeerChannel* channel)
 	if ((length < 1) || (length > UINT32_MAX))
 		return FALSE;
 
-	Stream_SetPosition(channel->receiveData, 0);
+	Stream_ResetPosition(channel->receiveData);
 	const UINT8 value = Stream_Get_UINT8(channel->receiveData);
 	length--;
 	Cmd = (value & 0xf0) >> 4;
@@ -414,14 +418,11 @@ static int wts_write_variable_uint(wStream* s, UINT32 val)
 
 static void wts_write_drdynvc_header(wStream* s, BYTE Cmd, UINT32 ChannelId)
 {
-	BYTE* bm = NULL;
-	int cbChId = 0;
-
 	WINPR_ASSERT(s);
 
-	Stream_GetPointer(s, bm);
+	BYTE* bm = Stream_PointerAs(s, BYTE);
 	Stream_Seek_UINT8(s);
-	cbChId = wts_write_variable_uint(s, ChannelId);
+	const int cbChId = wts_write_variable_uint(s, ChannelId);
 	*bm = (((Cmd & 0x0F) << 4) | cbChId) & 0xFF;
 }
 
@@ -455,7 +456,7 @@ static BOOL WTSProcessChannelData(rdpPeerChannel* channel, UINT16 channelId, con
 
 	if (flags & CHANNEL_FLAG_FIRST)
 	{
-		Stream_SetPosition(channel->receiveData, 0);
+		Stream_ResetPosition(channel->receiveData);
 	}
 
 	if (!Stream_EnsureRemainingCapacity(channel->receiveData, size))
@@ -484,7 +485,7 @@ static BOOL WTSProcessChannelData(rdpPeerChannel* channel, UINT16 channelId, con
 				                             (UINT32)pos);
 		}
 
-		Stream_SetPosition(channel->receiveData, 0);
+		Stream_ResetPosition(channel->receiveData);
 	}
 
 	return ret;
@@ -493,7 +494,7 @@ static BOOL WTSProcessChannelData(rdpPeerChannel* channel, UINT16 channelId, con
 static BOOL WTSReceiveChannelData(freerdp_peer* client, UINT16 channelId, const BYTE* data,
                                   size_t size, UINT32 flags, size_t totalSize)
 {
-	rdpMcs* mcs = NULL;
+	rdpMcs* mcs = nullptr;
 
 	WINPR_ASSERT(client);
 	WINPR_ASSERT(client->context);
@@ -522,7 +523,7 @@ static BOOL WTSReceiveChannelData(freerdp_peer* client, UINT16 channelId, const 
 #if defined(WITH_FREERDP_DEPRECATED)
 void WTSVirtualChannelManagerGetFileDescriptor(HANDLE hServer, void** fds, int* fds_count)
 {
-	void* fd = NULL;
+	void* fd = nullptr;
 	WTSVirtualChannelManager* vcm = (WTSVirtualChannelManager*)hServer;
 	WINPR_ASSERT(vcm);
 	WINPR_ASSERT(fds);
@@ -562,7 +563,7 @@ BOOL WTSVirtualChannelManagerOpen(HANDLE hServer)
 
 	if (vcm->drdynvc_state == DRDYNVC_STATE_NONE)
 	{
-		rdpPeerChannel* channel = NULL;
+		rdpPeerChannel* channel = nullptr;
 
 		/* Initialize drdynvc channel once and only once. */
 		vcm->drdynvc_state = DRDYNVC_STATE_INITIALIZED;
@@ -571,8 +572,8 @@ BOOL WTSVirtualChannelManagerOpen(HANDLE hServer)
 
 		if (channel)
 		{
-			BYTE capaBuffer[12] = { 0 };
-			wStream staticS = { 0 };
+			BYTE capaBuffer[12] = WINPR_C_ARRAY_INIT;
+			wStream staticS = WINPR_C_ARRAY_INIT;
 			wStream* s = Stream_StaticInit(&staticS, capaBuffer, sizeof(capaBuffer));
 
 			vcm->drdynvc_channel = channel;
@@ -596,9 +597,9 @@ BOOL WTSVirtualChannelManagerOpen(HANDLE hServer)
 
 BOOL WTSVirtualChannelManagerCheckFileDescriptorEx(HANDLE hServer, BOOL autoOpen)
 {
-	wMessage message = { 0 };
+	wMessage message = WINPR_C_ARRAY_INIT;
 	BOOL status = TRUE;
-	WTSVirtualChannelManager* vcm = NULL;
+	WTSVirtualChannelManager* vcm = nullptr;
 
 	if (!hServer || hServer == INVALID_HANDLE_VALUE)
 		return FALSE;
@@ -613,7 +614,7 @@ BOOL WTSVirtualChannelManagerCheckFileDescriptorEx(HANDLE hServer, BOOL autoOpen
 
 	while (MessageQueue_Peek(vcm->queue, &message, TRUE))
 	{
-		BYTE* buffer = NULL;
+		BYTE* buffer = nullptr;
 		UINT32 length = 0;
 		UINT16 channelId = 0;
 		channelId = (UINT16)(UINT_PTR)message.context;
@@ -651,7 +652,7 @@ HANDLE WTSVirtualChannelManagerGetEventHandle(HANDLE hServer)
 static rdpMcsChannel* wts_get_joined_channel_by_name(rdpMcs* mcs, const char* channel_name)
 {
 	if (!mcs || !channel_name || !strnlen(channel_name, CHANNEL_NAME_LEN + 1))
-		return NULL;
+		return nullptr;
 
 	for (UINT32 index = 0; index < mcs->channelCount; index++)
 	{
@@ -663,13 +664,13 @@ static rdpMcsChannel* wts_get_joined_channel_by_name(rdpMcs* mcs, const char* ch
 		}
 	}
 
-	return NULL;
+	return nullptr;
 }
 
 static rdpMcsChannel* wts_get_joined_channel_by_id(rdpMcs* mcs, const UINT16 channel_id)
 {
 	if (!mcs || !channel_id)
-		return NULL;
+		return nullptr;
 
 	WINPR_ASSERT(mcs->channels);
 	for (UINT32 index = 0; index < mcs->channelCount; index++)
@@ -682,7 +683,7 @@ static rdpMcsChannel* wts_get_joined_channel_by_id(rdpMcs* mcs, const UINT16 cha
 		}
 	}
 
-	return NULL;
+	return nullptr;
 }
 
 BOOL WTSIsChannelJoinedByName(freerdp_peer* client, const char* channel_name)
@@ -690,17 +691,15 @@ BOOL WTSIsChannelJoinedByName(freerdp_peer* client, const char* channel_name)
 	if (!client || !client->context || !client->context->rdp)
 		return FALSE;
 
-	return wts_get_joined_channel_by_name(client->context->rdp->mcs, channel_name) == NULL ? FALSE
-	                                                                                       : TRUE;
+	return (wts_get_joined_channel_by_name(client->context->rdp->mcs, channel_name) != nullptr);
 }
 
-BOOL WTSIsChannelJoinedById(freerdp_peer* client, const UINT16 channel_id)
+BOOL WTSIsChannelJoinedById(freerdp_peer* client, UINT16 channel_id)
 {
 	if (!client || !client->context || !client->context->rdp)
 		return FALSE;
 
-	return wts_get_joined_channel_by_id(client->context->rdp->mcs, channel_id) == NULL ? FALSE
-	                                                                                   : TRUE;
+	return (wts_get_joined_channel_by_id(client->context->rdp->mcs, channel_id) != nullptr);
 }
 
 BOOL WTSVirtualChannelManagerIsChannelJoined(HANDLE hServer, const char* name)
@@ -710,7 +709,7 @@ BOOL WTSVirtualChannelManagerIsChannelJoined(HANDLE hServer, const char* name)
 	if (!vcm || !vcm->rdp)
 		return FALSE;
 
-	return wts_get_joined_channel_by_name(vcm->rdp->mcs, name) == NULL ? FALSE : TRUE;
+	return (wts_get_joined_channel_by_name(vcm->rdp->mcs, name) != nullptr);
 }
 
 BYTE WTSVirtualChannelManagerGetDrdynvcState(HANDLE hServer)
@@ -733,7 +732,7 @@ void WTSVirtualChannelManagerSetDVCCreationCallback(HANDLE hServer, psDVCCreatio
 
 UINT16 WTSChannelGetId(freerdp_peer* client, const char* channel_name)
 {
-	rdpMcsChannel* channel = NULL;
+	rdpMcsChannel* channel = nullptr;
 
 	WINPR_ASSERT(channel_name);
 	if (!client || !client->context || !client->context->rdp)
@@ -758,7 +757,7 @@ UINT32 WTSChannelGetIdByHandle(HANDLE hChannelHandle)
 
 BOOL WTSChannelSetHandleByName(freerdp_peer* client, const char* channel_name, void* handle)
 {
-	rdpMcsChannel* channel = NULL;
+	rdpMcsChannel* channel = nullptr;
 
 	WINPR_ASSERT(channel_name);
 	if (!client || !client->context || !client->context->rdp)
@@ -773,9 +772,9 @@ BOOL WTSChannelSetHandleByName(freerdp_peer* client, const char* channel_name, v
 	return TRUE;
 }
 
-BOOL WTSChannelSetHandleById(freerdp_peer* client, const UINT16 channel_id, void* handle)
+BOOL WTSChannelSetHandleById(freerdp_peer* client, UINT16 channel_id, void* handle)
 {
-	rdpMcsChannel* channel = NULL;
+	rdpMcsChannel* channel = nullptr;
 
 	if (!client || !client->context || !client->context->rdp)
 		return FALSE;
@@ -791,57 +790,57 @@ BOOL WTSChannelSetHandleById(freerdp_peer* client, const UINT16 channel_id, void
 
 void* WTSChannelGetHandleByName(freerdp_peer* client, const char* channel_name)
 {
-	rdpMcsChannel* channel = NULL;
+	rdpMcsChannel* channel = nullptr;
 
 	WINPR_ASSERT(channel_name);
 	if (!client || !client->context || !client->context->rdp)
-		return NULL;
+		return nullptr;
 
 	channel = wts_get_joined_channel_by_name(client->context->rdp->mcs, channel_name);
 
 	if (!channel)
-		return NULL;
+		return nullptr;
 
 	return channel->handle;
 }
 
-void* WTSChannelGetHandleById(freerdp_peer* client, const UINT16 channel_id)
+void* WTSChannelGetHandleById(freerdp_peer* client, UINT16 channel_id)
 {
-	rdpMcsChannel* channel = NULL;
+	rdpMcsChannel* channel = nullptr;
 
 	if (!client || !client->context || !client->context->rdp)
-		return NULL;
+		return nullptr;
 
 	channel = wts_get_joined_channel_by_id(client->context->rdp->mcs, channel_id);
 
 	if (!channel)
-		return NULL;
+		return nullptr;
 
 	return channel->handle;
 }
 
 const char* WTSChannelGetName(freerdp_peer* client, UINT16 channel_id)
 {
-	rdpMcsChannel* channel = NULL;
+	rdpMcsChannel* channel = nullptr;
 
 	if (!client || !client->context || !client->context->rdp)
-		return NULL;
+		return nullptr;
 
 	channel = wts_get_joined_channel_by_id(client->context->rdp->mcs, channel_id);
 
 	if (!channel)
-		return NULL;
+		return nullptr;
 
 	return (const char*)channel->Name;
 }
 
 char** WTSGetAcceptedChannelNames(freerdp_peer* client, size_t* count)
 {
-	rdpMcs* mcs = NULL;
-	char** names = NULL;
+	rdpMcs* mcs = nullptr;
+	char** names = nullptr;
 
 	if (!client || !client->context || !count)
-		return NULL;
+		return nullptr;
 
 	WINPR_ASSERT(client->context->rdp);
 	mcs = client->context->rdp->mcs;
@@ -850,7 +849,7 @@ char** WTSGetAcceptedChannelNames(freerdp_peer* client, size_t* count)
 
 	names = (char**)calloc(mcs->channelCount, sizeof(char*));
 	if (!names)
-		return NULL;
+		return nullptr;
 
 	for (UINT32 index = 0; index < mcs->channelCount; index++)
 	{
@@ -863,7 +862,7 @@ char** WTSGetAcceptedChannelNames(freerdp_peer* client, size_t* count)
 
 INT64 WTSChannelGetOptions(freerdp_peer* client, UINT16 channel_id)
 {
-	rdpMcsChannel* channel = NULL;
+	rdpMcsChannel* channel = nullptr;
 
 	if (!client || !client->context || !client->context->rdp)
 		return -1;
@@ -876,63 +875,91 @@ INT64 WTSChannelGetOptions(freerdp_peer* client, UINT16 channel_id)
 	return (INT64)channel->options;
 }
 
-BOOL WINAPI FreeRDP_WTSStartRemoteControlSessionW(LPWSTR pTargetServerName, ULONG TargetLogonId,
-                                                  BYTE HotkeyVk, USHORT HotkeyModifiers)
+BOOL WINAPI FreeRDP_WTSStartRemoteControlSessionW(WINPR_ATTR_UNUSED LPWSTR pTargetServerName,
+                                                  WINPR_ATTR_UNUSED ULONG TargetLogonId,
+                                                  WINPR_ATTR_UNUSED BYTE HotkeyVk,
+                                                  WINPR_ATTR_UNUSED USHORT HotkeyModifiers)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSStartRemoteControlSessionA(LPSTR pTargetServerName, ULONG TargetLogonId,
-                                                  BYTE HotkeyVk, USHORT HotkeyModifiers)
+BOOL WINAPI FreeRDP_WTSStartRemoteControlSessionA(WINPR_ATTR_UNUSED LPSTR pTargetServerName,
+                                                  WINPR_ATTR_UNUSED ULONG TargetLogonId,
+                                                  WINPR_ATTR_UNUSED BYTE HotkeyVk,
+                                                  WINPR_ATTR_UNUSED USHORT HotkeyModifiers)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSStartRemoteControlSessionExW(LPWSTR pTargetServerName, ULONG TargetLogonId,
-                                                    BYTE HotkeyVk, USHORT HotkeyModifiers,
-                                                    DWORD flags)
+BOOL WINAPI FreeRDP_WTSStartRemoteControlSessionExW(WINPR_ATTR_UNUSED LPWSTR pTargetServerName,
+                                                    WINPR_ATTR_UNUSED ULONG TargetLogonId,
+                                                    WINPR_ATTR_UNUSED BYTE HotkeyVk,
+                                                    WINPR_ATTR_UNUSED USHORT HotkeyModifiers,
+                                                    WINPR_ATTR_UNUSED DWORD flags)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSStartRemoteControlSessionExA(LPSTR pTargetServerName, ULONG TargetLogonId,
-                                                    BYTE HotkeyVk, USHORT HotkeyModifiers,
-                                                    DWORD flags)
+BOOL WINAPI FreeRDP_WTSStartRemoteControlSessionExA(WINPR_ATTR_UNUSED LPSTR pTargetServerName,
+                                                    WINPR_ATTR_UNUSED ULONG TargetLogonId,
+                                                    WINPR_ATTR_UNUSED BYTE HotkeyVk,
+                                                    WINPR_ATTR_UNUSED USHORT HotkeyModifiers,
+                                                    WINPR_ATTR_UNUSED DWORD flags)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSStopRemoteControlSession(ULONG LogonId)
+BOOL WINAPI FreeRDP_WTSStopRemoteControlSession(WINPR_ATTR_UNUSED ULONG LogonId)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSConnectSessionW(ULONG LogonId, ULONG TargetLogonId, PWSTR pPassword,
-                                       BOOL bWait)
+BOOL WINAPI FreeRDP_WTSConnectSessionW(WINPR_ATTR_UNUSED ULONG LogonId,
+                                       WINPR_ATTR_UNUSED ULONG TargetLogonId,
+                                       WINPR_ATTR_UNUSED PWSTR pPassword,
+                                       WINPR_ATTR_UNUSED BOOL bWait)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSConnectSessionA(ULONG LogonId, ULONG TargetLogonId, PSTR pPassword,
-                                       BOOL bWait)
+BOOL WINAPI FreeRDP_WTSConnectSessionA(WINPR_ATTR_UNUSED ULONG LogonId,
+                                       WINPR_ATTR_UNUSED ULONG TargetLogonId,
+                                       WINPR_ATTR_UNUSED PSTR pPassword,
+                                       WINPR_ATTR_UNUSED BOOL bWait)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSEnumerateServersW(LPWSTR pDomainName, DWORD Reserved, DWORD Version,
-                                         PWTS_SERVER_INFOW* ppServerInfo, DWORD* pCount)
+BOOL WINAPI FreeRDP_WTSEnumerateServersW(WINPR_ATTR_UNUSED LPWSTR pDomainName,
+                                         WINPR_ATTR_UNUSED DWORD Reserved,
+                                         WINPR_ATTR_UNUSED DWORD Version,
+                                         WINPR_ATTR_UNUSED PWTS_SERVER_INFOW* ppServerInfo,
+                                         WINPR_ATTR_UNUSED DWORD* pCount)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSEnumerateServersA(LPSTR pDomainName, DWORD Reserved, DWORD Version,
-                                         PWTS_SERVER_INFOA* ppServerInfo, DWORD* pCount)
+BOOL WINAPI FreeRDP_WTSEnumerateServersA(WINPR_ATTR_UNUSED LPSTR pDomainName,
+                                         WINPR_ATTR_UNUSED DWORD Reserved,
+                                         WINPR_ATTR_UNUSED DWORD Version,
+                                         WINPR_ATTR_UNUSED PWTS_SERVER_INFOA* ppServerInfo,
+                                         WINPR_ATTR_UNUSED DWORD* pCount)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-HANDLE WINAPI FreeRDP_WTSOpenServerW(LPWSTR pServerName)
+HANDLE WINAPI FreeRDP_WTSOpenServerW(WINPR_ATTR_UNUSED LPWSTR pServerName)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return INVALID_HANDLE_VALUE;
 }
 
@@ -973,20 +1000,64 @@ static UINT32 channelId_Hash(const void* key)
 	return *v;
 }
 
+static void clearHandles(void)
+{
+	HashTable_Free(g_ServerHandles);
+	g_ServerHandles = nullptr;
+}
+
+static BOOL CALLBACK initializeHandles(WINPR_ATTR_UNUSED PINIT_ONCE once,
+                                       WINPR_ATTR_UNUSED PVOID param,
+                                       WINPR_ATTR_UNUSED PVOID* context)
+{
+	WINPR_ASSERT(g_ServerHandles == nullptr);
+	g_ServerHandles = HashTable_New(TRUE);
+	(void)winpr_atexit(clearHandles);
+	return g_ServerHandles != nullptr;
+}
+
+static void wtsCloseVCM(WTSVirtualChannelManager* vcm, bool closeDrdynvc)
+{
+	WINPR_ASSERT(vcm);
+
+	HashTable_Lock(g_ServerHandles);
+
+/* clang analyzer does not like the check for INVALID_HANDLE_VALUE and considers the path not taken,
+ * leading to false positives on memory leaks. */
+#ifdef __clang_analyzer__
+	const BOOL valid = vcm != nullptr;
+#else
+	const BOOL valid = (vcm != nullptr) && (vcm != INVALID_HANDLE_VALUE);
+#endif
+	if (valid)
+	{
+		HashTable_Remove(g_ServerHandles, (void*)(UINT_PTR)vcm->SessionId);
+
+		HashTable_Free(vcm->dynamicVirtualChannels);
+
+		if (vcm->drdynvc_channel)
+		{
+			if (closeDrdynvc)
+				(void)WTSVirtualChannelClose(vcm->drdynvc_channel);
+			vcm->drdynvc_channel = nullptr;
+		}
+
+		MessageQueue_Free(vcm->queue);
+		free(vcm);
+	}
+	HashTable_Unlock(g_ServerHandles);
+}
+
 HANDLE WINAPI FreeRDP_WTSOpenServerA(LPSTR pServerName)
 {
-	rdpContext* context = NULL;
-	freerdp_peer* client = NULL;
-	WTSVirtualChannelManager* vcm = NULL;
-	HANDLE hServer = INVALID_HANDLE_VALUE;
-	wObject queueCallbacks = { 0 };
+	wObject queueCallbacks = WINPR_C_ARRAY_INIT;
 
-	context = (rdpContext*)pServerName;
+	rdpContext* context = (rdpContext*)pServerName;
 
 	if (!context)
 		return INVALID_HANDLE_VALUE;
 
-	client = context->peer;
+	freerdp_peer* client = context->peer;
 
 	if (!client)
 	{
@@ -994,40 +1065,32 @@ HANDLE WINAPI FreeRDP_WTSOpenServerA(LPSTR pServerName)
 		return INVALID_HANDLE_VALUE;
 	}
 
-	vcm = (WTSVirtualChannelManager*)calloc(1, sizeof(WTSVirtualChannelManager));
+	if (!InitOnceExecuteOnce(&g_HandleInitializer, initializeHandles, nullptr, nullptr))
+		return INVALID_HANDLE_VALUE;
+
+	WTSVirtualChannelManager* vcm =
+	    (WTSVirtualChannelManager*)calloc(1, sizeof(WTSVirtualChannelManager));
 
 	if (!vcm)
-		goto error_vcm_alloc;
+		goto fail;
 
 	vcm->client = client;
 	vcm->rdp = context->rdp;
-	vcm->SessionId = g_SessionId++;
-
-	if (!g_ServerHandles)
-	{
-		g_ServerHandles = HashTable_New(TRUE);
-
-		if (!g_ServerHandles)
-			goto error_free;
-	}
-
-	if (!HashTable_Insert(g_ServerHandles, (void*)(UINT_PTR)vcm->SessionId, (void*)vcm))
-		goto error_free;
 
 	queueCallbacks.fnObjectFree = wts_virtual_channel_manager_free_message;
 	vcm->queue = MessageQueue_New(&queueCallbacks);
 
 	if (!vcm->queue)
-		goto error_queue;
+		goto fail;
 
 	vcm->dvc_channel_id_seq = 0;
 	vcm->dynamicVirtualChannels = HashTable_New(TRUE);
 
 	if (!vcm->dynamicVirtualChannels)
-		goto error_dynamicVirtualChannels;
+		goto fail;
 
 	if (!HashTable_SetHashFunction(vcm->dynamicVirtualChannels, channelId_Hash))
-		goto error_hashFunction;
+		goto fail;
 
 	{
 		wObject* obj = HashTable_ValueObject(vcm->dynamicVirtualChannels);
@@ -1038,24 +1101,28 @@ HANDLE WINAPI FreeRDP_WTSOpenServerA(LPSTR pServerName)
 		obj->fnObjectEquals = dynChannelMatch;
 	}
 	client->ReceiveChannelData = WTSReceiveChannelData;
-	hServer = (HANDLE)vcm;
+	{
+		HashTable_Lock(g_ServerHandles);
+		vcm->SessionId = g_SessionId++;
+		const BOOL rc =
+		    HashTable_Insert(g_ServerHandles, (void*)(UINT_PTR)vcm->SessionId, (void*)vcm);
+		HashTable_Unlock(g_ServerHandles);
+		if (!rc)
+			goto fail;
+	}
+
+	HANDLE hServer = (HANDLE)vcm;
 	return hServer;
 
-error_hashFunction:
-	HashTable_Free(vcm->dynamicVirtualChannels);
-error_dynamicVirtualChannels:
-	MessageQueue_Free(vcm->queue);
-error_queue:
-	HashTable_Remove(g_ServerHandles, (void*)(UINT_PTR)vcm->SessionId);
-error_free:
-	free(vcm);
-error_vcm_alloc:
+fail:
+	wtsCloseVCM(vcm, false);
 	SetLastError(ERROR_NOT_ENOUGH_MEMORY);
 	return INVALID_HANDLE_VALUE;
 }
 
-HANDLE WINAPI FreeRDP_WTSOpenServerExW(LPWSTR pServerName)
+HANDLE WINAPI FreeRDP_WTSOpenServerExW(WINPR_ATTR_UNUSED LPWSTR pServerName)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return INVALID_HANDLE_VALUE;
 }
 
@@ -1066,80 +1133,94 @@ HANDLE WINAPI FreeRDP_WTSOpenServerExA(LPSTR pServerName)
 
 VOID WINAPI FreeRDP_WTSCloseServer(HANDLE hServer)
 {
-	WTSVirtualChannelManager* vcm = NULL;
-	vcm = (WTSVirtualChannelManager*)hServer;
-
-	if (vcm && (vcm != INVALID_HANDLE_VALUE))
-	{
-		HashTable_Remove(g_ServerHandles, (void*)(UINT_PTR)vcm->SessionId);
-
-		HashTable_Free(vcm->dynamicVirtualChannels);
-
-		if (vcm->drdynvc_channel)
-		{
-			(void)WTSVirtualChannelClose(vcm->drdynvc_channel);
-			vcm->drdynvc_channel = NULL;
-		}
-
-		MessageQueue_Free(vcm->queue);
-		free(vcm);
-	}
+	WTSVirtualChannelManager* vcm = (WTSVirtualChannelManager*)hServer;
+	wtsCloseVCM(vcm, true);
 }
 
-BOOL WINAPI FreeRDP_WTSEnumerateSessionsW(HANDLE hServer, DWORD Reserved, DWORD Version,
-                                          PWTS_SESSION_INFOW* ppSessionInfo, DWORD* pCount)
+BOOL WINAPI FreeRDP_WTSEnumerateSessionsW(WINPR_ATTR_UNUSED HANDLE hServer,
+                                          WINPR_ATTR_UNUSED DWORD Reserved,
+                                          WINPR_ATTR_UNUSED DWORD Version,
+                                          WINPR_ATTR_UNUSED PWTS_SESSION_INFOW* ppSessionInfo,
+                                          WINPR_ATTR_UNUSED DWORD* pCount)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSEnumerateSessionsA(HANDLE hServer, DWORD Reserved, DWORD Version,
-                                          PWTS_SESSION_INFOA* ppSessionInfo, DWORD* pCount)
+BOOL WINAPI FreeRDP_WTSEnumerateSessionsA(WINPR_ATTR_UNUSED HANDLE hServer,
+                                          WINPR_ATTR_UNUSED DWORD Reserved,
+                                          WINPR_ATTR_UNUSED DWORD Version,
+                                          WINPR_ATTR_UNUSED PWTS_SESSION_INFOA* ppSessionInfo,
+                                          WINPR_ATTR_UNUSED DWORD* pCount)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSEnumerateSessionsExW(HANDLE hServer, DWORD* pLevel, DWORD Filter,
-                                            PWTS_SESSION_INFO_1W* ppSessionInfo, DWORD* pCount)
+BOOL WINAPI FreeRDP_WTSEnumerateSessionsExW(WINPR_ATTR_UNUSED HANDLE hServer,
+                                            WINPR_ATTR_UNUSED DWORD* pLevel,
+                                            WINPR_ATTR_UNUSED DWORD Filter,
+                                            WINPR_ATTR_UNUSED PWTS_SESSION_INFO_1W* ppSessionInfo,
+                                            WINPR_ATTR_UNUSED DWORD* pCount)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSEnumerateSessionsExA(HANDLE hServer, DWORD* pLevel, DWORD Filter,
-                                            PWTS_SESSION_INFO_1A* ppSessionInfo, DWORD* pCount)
+BOOL WINAPI FreeRDP_WTSEnumerateSessionsExA(WINPR_ATTR_UNUSED HANDLE hServer,
+                                            WINPR_ATTR_UNUSED DWORD* pLevel,
+                                            WINPR_ATTR_UNUSED DWORD Filter,
+                                            WINPR_ATTR_UNUSED PWTS_SESSION_INFO_1A* ppSessionInfo,
+                                            WINPR_ATTR_UNUSED DWORD* pCount)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSEnumerateProcessesW(HANDLE hServer, DWORD Reserved, DWORD Version,
-                                           PWTS_PROCESS_INFOW* ppProcessInfo, DWORD* pCount)
+BOOL WINAPI FreeRDP_WTSEnumerateProcessesW(WINPR_ATTR_UNUSED HANDLE hServer,
+                                           WINPR_ATTR_UNUSED DWORD Reserved,
+                                           WINPR_ATTR_UNUSED DWORD Version,
+                                           WINPR_ATTR_UNUSED PWTS_PROCESS_INFOW* ppProcessInfo,
+                                           WINPR_ATTR_UNUSED DWORD* pCount)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSEnumerateProcessesA(HANDLE hServer, DWORD Reserved, DWORD Version,
-                                           PWTS_PROCESS_INFOA* ppProcessInfo, DWORD* pCount)
+BOOL WINAPI FreeRDP_WTSEnumerateProcessesA(WINPR_ATTR_UNUSED HANDLE hServer,
+                                           WINPR_ATTR_UNUSED DWORD Reserved,
+                                           WINPR_ATTR_UNUSED DWORD Version,
+                                           WINPR_ATTR_UNUSED PWTS_PROCESS_INFOA* ppProcessInfo,
+                                           WINPR_ATTR_UNUSED DWORD* pCount)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSTerminateProcess(HANDLE hServer, DWORD ProcessId, DWORD ExitCode)
+BOOL WINAPI FreeRDP_WTSTerminateProcess(WINPR_ATTR_UNUSED HANDLE hServer,
+                                        WINPR_ATTR_UNUSED DWORD ProcessId,
+                                        WINPR_ATTR_UNUSED DWORD ExitCode)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSQuerySessionInformationW(HANDLE hServer, DWORD SessionId,
-                                                WTS_INFO_CLASS WTSInfoClass, LPWSTR* ppBuffer,
-                                                DWORD* pBytesReturned)
+BOOL WINAPI FreeRDP_WTSQuerySessionInformationW(WINPR_ATTR_UNUSED HANDLE hServer,
+                                                WINPR_ATTR_UNUSED DWORD SessionId,
+                                                WINPR_ATTR_UNUSED WTS_INFO_CLASS WTSInfoClass,
+                                                WINPR_ATTR_UNUSED LPWSTR* ppBuffer,
+                                                WINPR_ATTR_UNUSED DWORD* pBytesReturned)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSQuerySessionInformationA(HANDLE hServer, DWORD SessionId,
+BOOL WINAPI FreeRDP_WTSQuerySessionInformationA(HANDLE hServer, WINPR_ATTR_UNUSED DWORD SessionId,
                                                 WTS_INFO_CLASS WTSInfoClass, LPSTR* ppBuffer,
                                                 DWORD* pBytesReturned)
 {
 	DWORD BytesReturned = 0;
-	WTSVirtualChannelManager* vcm = NULL;
+	WTSVirtualChannelManager* vcm = nullptr;
 	vcm = (WTSVirtualChannelManager*)hServer;
 
 	if (!vcm)
@@ -1147,13 +1228,13 @@ BOOL WINAPI FreeRDP_WTSQuerySessionInformationA(HANDLE hServer, DWORD SessionId,
 
 	if (WTSInfoClass == WTSSessionId)
 	{
-		ULONG* pBuffer = NULL;
+		ULONG* pBuffer = nullptr;
 		BytesReturned = sizeof(ULONG);
 		pBuffer = (ULONG*)malloc(sizeof(BytesReturned));
 
 		if (!pBuffer)
 		{
-			SetLastError(E_OUTOFMEMORY);
+			SetLastError(g_err_oom);
 			return FALSE;
 		}
 
@@ -1166,65 +1247,96 @@ BOOL WINAPI FreeRDP_WTSQuerySessionInformationA(HANDLE hServer, DWORD SessionId,
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSQueryUserConfigW(LPWSTR pServerName, LPWSTR pUserName,
-                                        WTS_CONFIG_CLASS WTSConfigClass, LPWSTR* ppBuffer,
-                                        DWORD* pBytesReturned)
+BOOL WINAPI FreeRDP_WTSQueryUserConfigW(WINPR_ATTR_UNUSED LPWSTR pServerName,
+                                        WINPR_ATTR_UNUSED LPWSTR pUserName,
+                                        WINPR_ATTR_UNUSED WTS_CONFIG_CLASS WTSConfigClass,
+                                        WINPR_ATTR_UNUSED LPWSTR* ppBuffer,
+                                        WINPR_ATTR_UNUSED DWORD* pBytesReturned)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSQueryUserConfigA(LPSTR pServerName, LPSTR pUserName,
-                                        WTS_CONFIG_CLASS WTSConfigClass, LPSTR* ppBuffer,
-                                        DWORD* pBytesReturned)
+BOOL WINAPI FreeRDP_WTSQueryUserConfigA(WINPR_ATTR_UNUSED LPSTR pServerName,
+                                        WINPR_ATTR_UNUSED LPSTR pUserName,
+                                        WINPR_ATTR_UNUSED WTS_CONFIG_CLASS WTSConfigClass,
+                                        WINPR_ATTR_UNUSED LPSTR* ppBuffer,
+                                        WINPR_ATTR_UNUSED DWORD* pBytesReturned)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSSetUserConfigW(LPWSTR pServerName, LPWSTR pUserName,
-                                      WTS_CONFIG_CLASS WTSConfigClass, LPWSTR pBuffer,
-                                      DWORD DataLength)
+BOOL WINAPI FreeRDP_WTSSetUserConfigW(WINPR_ATTR_UNUSED LPWSTR pServerName,
+                                      WINPR_ATTR_UNUSED LPWSTR pUserName,
+                                      WINPR_ATTR_UNUSED WTS_CONFIG_CLASS WTSConfigClass,
+                                      WINPR_ATTR_UNUSED LPWSTR pBuffer,
+                                      WINPR_ATTR_UNUSED DWORD DataLength)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSSetUserConfigA(LPSTR pServerName, LPSTR pUserName,
-                                      WTS_CONFIG_CLASS WTSConfigClass, LPSTR pBuffer,
-                                      DWORD DataLength)
+BOOL WINAPI FreeRDP_WTSSetUserConfigA(WINPR_ATTR_UNUSED LPSTR pServerName,
+                                      WINPR_ATTR_UNUSED LPSTR pUserName,
+                                      WINPR_ATTR_UNUSED WTS_CONFIG_CLASS WTSConfigClass,
+                                      WINPR_ATTR_UNUSED LPSTR pBuffer,
+                                      WINPR_ATTR_UNUSED DWORD DataLength)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSSendMessageW(HANDLE hServer, DWORD SessionId, LPWSTR pTitle,
-                                    DWORD TitleLength, LPWSTR pMessage, DWORD MessageLength,
-                                    DWORD Style, DWORD Timeout, DWORD* pResponse, BOOL bWait)
+BOOL WINAPI
+FreeRDP_WTSSendMessageW(WINPR_ATTR_UNUSED HANDLE hServer, WINPR_ATTR_UNUSED DWORD SessionId,
+                        WINPR_ATTR_UNUSED LPWSTR pTitle, WINPR_ATTR_UNUSED DWORD TitleLength,
+                        WINPR_ATTR_UNUSED LPWSTR pMessage, WINPR_ATTR_UNUSED DWORD MessageLength,
+                        WINPR_ATTR_UNUSED DWORD Style, WINPR_ATTR_UNUSED DWORD Timeout,
+                        WINPR_ATTR_UNUSED DWORD* pResponse, WINPR_ATTR_UNUSED BOOL bWait)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSSendMessageA(HANDLE hServer, DWORD SessionId, LPSTR pTitle,
-                                    DWORD TitleLength, LPSTR pMessage, DWORD MessageLength,
-                                    DWORD Style, DWORD Timeout, DWORD* pResponse, BOOL bWait)
+BOOL WINAPI
+FreeRDP_WTSSendMessageA(WINPR_ATTR_UNUSED HANDLE hServer, WINPR_ATTR_UNUSED DWORD SessionId,
+                        WINPR_ATTR_UNUSED LPSTR pTitle, WINPR_ATTR_UNUSED DWORD TitleLength,
+                        WINPR_ATTR_UNUSED LPSTR pMessage, WINPR_ATTR_UNUSED DWORD MessageLength,
+                        WINPR_ATTR_UNUSED DWORD Style, WINPR_ATTR_UNUSED DWORD Timeout,
+                        WINPR_ATTR_UNUSED DWORD* pResponse, WINPR_ATTR_UNUSED BOOL bWait)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSDisconnectSession(HANDLE hServer, DWORD SessionId, BOOL bWait)
+BOOL WINAPI FreeRDP_WTSDisconnectSession(WINPR_ATTR_UNUSED HANDLE hServer,
+                                         WINPR_ATTR_UNUSED DWORD SessionId,
+                                         WINPR_ATTR_UNUSED BOOL bWait)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSLogoffSession(HANDLE hServer, DWORD SessionId, BOOL bWait)
+BOOL WINAPI FreeRDP_WTSLogoffSession(WINPR_ATTR_UNUSED HANDLE hServer,
+                                     WINPR_ATTR_UNUSED DWORD SessionId,
+                                     WINPR_ATTR_UNUSED BOOL bWait)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSShutdownSystem(HANDLE hServer, DWORD ShutdownFlag)
+BOOL WINAPI FreeRDP_WTSShutdownSystem(WINPR_ATTR_UNUSED HANDLE hServer,
+                                      WINPR_ATTR_UNUSED DWORD ShutdownFlag)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSWaitSystemEvent(HANDLE hServer, DWORD EventMask, DWORD* pEventFlags)
+BOOL WINAPI FreeRDP_WTSWaitSystemEvent(WINPR_ATTR_UNUSED HANDLE hServer,
+                                       WINPR_ATTR_UNUSED DWORD EventMask,
+                                       WINPR_ATTR_UNUSED DWORD* pEventFlags)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
@@ -1235,14 +1347,14 @@ static void peer_channel_queue_free_message(void* obj)
 		return;
 
 	free(msg->context);
-	msg->context = NULL;
+	msg->context = nullptr;
 }
 
 static rdpPeerChannel* channel_new(WTSVirtualChannelManager* vcm, freerdp_peer* client,
                                    UINT32 ChannelId, UINT16 index, UINT16 type, size_t chunkSize,
                                    const char* name)
 {
-	wObject queueCallbacks = { 0 };
+	wObject queueCallbacks = WINPR_C_ARRAY_INIT;
 	queueCallbacks.fnObjectFree = peer_channel_queue_free_message;
 
 	rdpPeerChannel* channel =
@@ -1262,25 +1374,26 @@ static rdpPeerChannel* channel_new(WTSVirtualChannelManager* vcm, freerdp_peer* 
 	return channel;
 fail:
 	channel_free(channel);
-	return NULL;
+	return nullptr;
 }
 
-HANDLE WINAPI FreeRDP_WTSVirtualChannelOpen(HANDLE hServer, DWORD SessionId, LPSTR pVirtualName)
+HANDLE WINAPI FreeRDP_WTSVirtualChannelOpen(HANDLE hServer, WINPR_ATTR_UNUSED DWORD SessionId,
+                                            LPSTR pVirtualName)
 {
 	size_t length = 0;
-	rdpMcs* mcs = NULL;
-	rdpMcsChannel* joined_channel = NULL;
-	freerdp_peer* client = NULL;
-	rdpPeerChannel* channel = NULL;
-	WTSVirtualChannelManager* vcm = NULL;
-	HANDLE hChannelHandle = NULL;
-	rdpContext* context = NULL;
+	rdpMcs* mcs = nullptr;
+	rdpMcsChannel* joined_channel = nullptr;
+	freerdp_peer* client = nullptr;
+	rdpPeerChannel* channel = nullptr;
+	WTSVirtualChannelManager* vcm = nullptr;
+	HANDLE hChannelHandle = nullptr;
+	rdpContext* context = nullptr;
 	vcm = (WTSVirtualChannelManager*)hServer;
 
 	if (!vcm)
 	{
 		SetLastError(ERROR_INVALID_DATA);
-		return NULL;
+		return nullptr;
 	}
 
 	client = vcm->client;
@@ -1299,7 +1412,7 @@ HANDLE WINAPI FreeRDP_WTSVirtualChannelOpen(HANDLE hServer, DWORD SessionId, LPS
 	if (length > CHANNEL_NAME_LEN)
 	{
 		SetLastError(ERROR_NOT_FOUND);
-		return NULL;
+		return nullptr;
 	}
 
 	UINT32 index = 0;
@@ -1316,7 +1429,7 @@ HANDLE WINAPI FreeRDP_WTSVirtualChannelOpen(HANDLE hServer, DWORD SessionId, LPS
 	if (!joined_channel)
 	{
 		SetLastError(ERROR_NOT_FOUND);
-		return NULL;
+		return nullptr;
 	}
 
 	channel = (rdpPeerChannel*)joined_channel->handle;
@@ -1341,35 +1454,39 @@ HANDLE WINAPI FreeRDP_WTSVirtualChannelOpen(HANDLE hServer, DWORD SessionId, LPS
 fail:
 	channel_free(channel);
 	SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-	return NULL;
+	return nullptr;
 }
 
 HANDLE WINAPI FreeRDP_WTSVirtualChannelOpenEx(DWORD SessionId, LPSTR pVirtualName, DWORD flags)
 {
-	wStream* s = NULL;
-	rdpMcs* mcs = NULL;
+	wStream* s = nullptr;
+	rdpPeerChannel* channel = nullptr;
 	BOOL joined = FALSE;
-	freerdp_peer* client = NULL;
-	rdpPeerChannel* channel = NULL;
 	ULONG written = 0;
-	WTSVirtualChannelManager* vcm = NULL;
 
 	if (SessionId == WTS_CURRENT_SESSION)
-		return NULL;
+		return nullptr;
 
-	vcm = (WTSVirtualChannelManager*)HashTable_GetItemValue(g_ServerHandles,
-	                                                        (void*)(UINT_PTR)SessionId);
+	HashTable_Lock(g_ServerHandles);
+	WTSVirtualChannelManager* vcm = (WTSVirtualChannelManager*)HashTable_GetItemValue(
+	    g_ServerHandles, (void*)(UINT_PTR)SessionId);
 
 	if (!vcm)
-		return NULL;
+		goto end;
 
 	if (!(flags & WTS_CHANNEL_OPTION_DYNAMIC))
 	{
+		HashTable_Unlock(g_ServerHandles);
 		return FreeRDP_WTSVirtualChannelOpen((HANDLE)vcm, SessionId, pVirtualName);
 	}
 
-	client = vcm->client;
-	mcs = client->context->rdp->mcs;
+	freerdp_peer* client = vcm->client;
+	WINPR_ASSERT(client);
+	WINPR_ASSERT(client->context);
+	WINPR_ASSERT(client->context->rdp);
+
+	rdpMcs* mcs = client->context->rdp->mcs;
+	WINPR_ASSERT(mcs);
 
 	for (UINT32 index = 0; index < mcs->channelCount; index++)
 	{
@@ -1385,13 +1502,13 @@ HANDLE WINAPI FreeRDP_WTSVirtualChannelOpenEx(DWORD SessionId, LPSTR pVirtualNam
 	if (!joined)
 	{
 		SetLastError(ERROR_NOT_FOUND);
-		return NULL;
+		goto end;
 	}
 
 	if (!vcm->drdynvc_channel || (vcm->drdynvc_state != DRDYNVC_STATE_READY))
 	{
 		SetLastError(ERROR_NOT_READY);
-		return NULL;
+		goto end;
 	}
 
 	WINPR_ASSERT(client);
@@ -1405,7 +1522,7 @@ HANDLE WINAPI FreeRDP_WTSVirtualChannelOpenEx(DWORD SessionId, LPSTR pVirtualNam
 	if (!channel)
 	{
 		SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-		return NULL;
+		goto end;
 	}
 
 	const LONG hdl = InterlockedIncrement(&vcm->dvc_channel_id_seq);
@@ -1414,10 +1531,10 @@ HANDLE WINAPI FreeRDP_WTSVirtualChannelOpenEx(DWORD SessionId, LPSTR pVirtualNam
 	if (!HashTable_Insert(vcm->dynamicVirtualChannels, &channel->channelId, channel))
 	{
 		channel_free(channel);
-		channel = NULL;
+		channel = nullptr;
 		goto fail;
 	}
-	s = Stream_New(NULL, 64);
+	s = Stream_New(nullptr, 64);
 
 	if (!s)
 		goto fail;
@@ -1425,27 +1542,33 @@ HANDLE WINAPI FreeRDP_WTSVirtualChannelOpenEx(DWORD SessionId, LPSTR pVirtualNam
 	if (!wts_write_drdynvc_create_request(s, channel->channelId, pVirtualName))
 		goto fail;
 
-	const size_t pos = Stream_GetPosition(s);
-	WINPR_ASSERT(pos <= UINT32_MAX);
-	if (!WTSVirtualChannelWrite(vcm->drdynvc_channel, Stream_BufferAs(s, char), (UINT32)pos,
-	                            &written))
-		goto fail;
+	{
+		const size_t pos = Stream_GetPosition(s);
+		WINPR_ASSERT(pos <= UINT32_MAX);
+		if (!WTSVirtualChannelWrite(vcm->drdynvc_channel, Stream_BufferAs(s, char), (UINT32)pos,
+		                            &written))
+			goto fail;
+	}
 
+end:
 	Stream_Free(s, TRUE);
+	HashTable_Unlock(g_ServerHandles);
 	return channel;
+
 fail:
 	Stream_Free(s, TRUE);
 	if (channel)
 		HashTable_Remove(vcm->dynamicVirtualChannels, &channel->channelId);
+	HashTable_Unlock(g_ServerHandles);
 
 	SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-	return NULL;
+	return nullptr;
 }
 
 BOOL WINAPI FreeRDP_WTSVirtualChannelClose(HANDLE hChannelHandle)
 {
-	wStream* s = NULL;
-	rdpMcs* mcs = NULL;
+	wStream* s = nullptr;
+	rdpMcs* mcs = nullptr;
 
 	rdpPeerChannel* channel = (rdpPeerChannel*)hChannelHandle;
 	BOOL ret = TRUE;
@@ -1467,7 +1590,7 @@ BOOL WINAPI FreeRDP_WTSVirtualChannelClose(HANDLE hChannelHandle)
 				rdpMcsChannel* cur = &mcs->channels[channel->index];
 				rdpPeerChannel* peerChannel = (rdpPeerChannel*)cur->handle;
 				channel_free(peerChannel);
-				cur->handle = NULL;
+				cur->handle = nullptr;
 			}
 		}
 		else
@@ -1475,7 +1598,7 @@ BOOL WINAPI FreeRDP_WTSVirtualChannelClose(HANDLE hChannelHandle)
 			if (channel->dvc_open_state == DVC_OPEN_STATE_SUCCEEDED)
 			{
 				ULONG written = 0;
-				s = Stream_New(NULL, 8);
+				s = Stream_New(nullptr, 8);
 
 				if (!s)
 				{
@@ -1500,12 +1623,12 @@ BOOL WINAPI FreeRDP_WTSVirtualChannelClose(HANDLE hChannelHandle)
 	return ret;
 }
 
-BOOL WINAPI FreeRDP_WTSVirtualChannelRead(HANDLE hChannelHandle, ULONG TimeOut, PCHAR Buffer,
-                                          ULONG BufferSize, PULONG pBytesRead)
+BOOL WINAPI FreeRDP_WTSVirtualChannelRead(HANDLE hChannelHandle, WINPR_ATTR_UNUSED ULONG TimeOut,
+                                          PCHAR Buffer, ULONG BufferSize, PULONG pBytesRead)
 {
-	BYTE* buffer = NULL;
-	wMessage message = { 0 };
-	wtsChannelMessage* messageCtx = NULL;
+	BYTE* buffer = nullptr;
+	wMessage message = WINPR_C_ARRAY_INIT;
+	wtsChannelMessage* messageCtx = nullptr;
 	rdpPeerChannel* channel = (rdpPeerChannel*)hChannelHandle;
 
 	WINPR_ASSERT(channel);
@@ -1519,13 +1642,13 @@ BOOL WINAPI FreeRDP_WTSVirtualChannelRead(HANDLE hChannelHandle, ULONG TimeOut, 
 
 	messageCtx = message.context;
 
-	if (messageCtx == NULL)
+	if (messageCtx == nullptr)
 		return FALSE;
 
 	buffer = (BYTE*)(messageCtx + 1);
 	*pBytesRead = messageCtx->length - messageCtx->offset;
 
-	if (Buffer == NULL || BufferSize == 0)
+	if (Buffer == nullptr || BufferSize == 0)
 	{
 		return TRUE;
 	}
@@ -1538,22 +1661,24 @@ BOOL WINAPI FreeRDP_WTSVirtualChannelRead(HANDLE hChannelHandle, ULONG TimeOut, 
 
 	if (messageCtx->offset >= messageCtx->length)
 	{
-		(void)MessageQueue_Peek(channel->queue, &message, TRUE);
+		const int rc = MessageQueue_Peek(channel->queue, &message, TRUE);
 		peer_channel_queue_free_message(&message);
+		if (rc < 0)
+			return FALSE;
 	}
 
 	return TRUE;
 }
 
-BOOL WINAPI FreeRDP_WTSVirtualChannelWrite(HANDLE hChannelHandle, PCHAR Buffer, ULONG Length,
+BOOL WINAPI FreeRDP_WTSVirtualChannelWrite(HANDLE hChannelHandle, PCHAR Buffer, ULONG uLength,
                                            PULONG pBytesWritten)
 {
-	wStream* s = NULL;
+	wStream* s = nullptr;
 	int cbLen = 0;
 	int cbChId = 0;
 	int first = 0;
-	BYTE* buffer = NULL;
-	UINT32 totalWritten = 0;
+	BYTE* buffer = nullptr;
+	size_t totalWritten = 0;
 	rdpPeerChannel* channel = (rdpPeerChannel*)hChannelHandle;
 	BOOL ret = FALSE;
 
@@ -1564,18 +1689,17 @@ BOOL WINAPI FreeRDP_WTSVirtualChannelWrite(HANDLE hChannelHandle, PCHAR Buffer, 
 	WINPR_ASSERT(channel->vcm);
 	if (channel->channelType == RDP_PEER_CHANNEL_TYPE_SVC)
 	{
-		const ULONG length = Length;
-		buffer = (BYTE*)malloc(length);
+		buffer = (BYTE*)malloc(uLength);
 
 		if (!buffer)
 		{
-			SetLastError(E_OUTOFMEMORY);
+			SetLastError(g_err_oom);
 			goto fail;
 		}
 
-		CopyMemory(buffer, Buffer, length);
-		totalWritten = Length;
-		if (!wts_queue_send_item(channel, buffer, length))
+		CopyMemory(buffer, Buffer, uLength);
+		totalWritten = uLength;
+		if (!wts_queue_send_item(channel, buffer, uLength))
 			goto fail;
 	}
 	else if (!channel->vcm->drdynvc_channel || (channel->vcm->drdynvc_state != DRDYNVC_STATE_READY))
@@ -1585,20 +1709,17 @@ BOOL WINAPI FreeRDP_WTSVirtualChannelWrite(HANDLE hChannelHandle, PCHAR Buffer, 
 	}
 	else
 	{
-		rdpContext* context = NULL;
-
 		first = TRUE;
-		WINPR_ASSERT(channel->client);
-		context = channel->client->context;
-		WINPR_ASSERT(context);
+
+		size_t Length = uLength;
 		while (Length > 0)
 		{
-			s = Stream_New(NULL, DVC_MAX_DATA_PDU_SIZE);
+			s = Stream_New(nullptr, DVC_MAX_DATA_PDU_SIZE);
 
 			if (!s)
 			{
 				WLog_ERR(TAG, "Stream_New failed!");
-				SetLastError(E_OUTOFMEMORY);
+				SetLastError(g_err_oom);
 				goto fail;
 			}
 
@@ -1608,7 +1729,7 @@ BOOL WINAPI FreeRDP_WTSVirtualChannelWrite(HANDLE hChannelHandle, PCHAR Buffer, 
 
 			if (first && (Length > Stream_GetRemainingLength(s)))
 			{
-				cbLen = wts_write_variable_uint(s, Length);
+				cbLen = wts_write_variable_uint(s, WINPR_ASSERTING_INT_CAST(uint32_t, Length));
 				buffer[0] = ((DATA_FIRST_PDU << 4) | (cbLen << 2) | cbChId) & 0xFF;
 			}
 			else
@@ -1636,7 +1757,7 @@ BOOL WINAPI FreeRDP_WTSVirtualChannelWrite(HANDLE hChannelHandle, PCHAR Buffer, 
 	}
 
 	if (pBytesWritten)
-		*pBytesWritten = totalWritten;
+		*pBytesWritten = WINPR_ASSERTING_INT_CAST(uint32_t, totalWritten);
 
 	ret = TRUE;
 fail:
@@ -1644,23 +1765,25 @@ fail:
 	return ret;
 }
 
-BOOL WINAPI FreeRDP_WTSVirtualChannelPurgeInput(HANDLE hChannelHandle)
+BOOL WINAPI FreeRDP_WTSVirtualChannelPurgeInput(WINPR_ATTR_UNUSED HANDLE hChannelHandle)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return TRUE;
 }
 
-BOOL WINAPI FreeRDP_WTSVirtualChannelPurgeOutput(HANDLE hChannelHandle)
+BOOL WINAPI FreeRDP_WTSVirtualChannelPurgeOutput(WINPR_ATTR_UNUSED HANDLE hChannelHandle)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return TRUE;
 }
 
 BOOL WINAPI FreeRDP_WTSVirtualChannelQuery(HANDLE hChannelHandle, WTS_VIRTUAL_CLASS WtsVirtualClass,
                                            PVOID* ppBuffer, DWORD* pBytesReturned)
 {
-	void* pfd = NULL;
+	void* pfd = nullptr;
 	BOOL bval = 0;
-	void* fds[10] = { 0 };
-	HANDLE hEvent = NULL;
+	void* fds[10] = WINPR_C_ARRAY_INIT;
+	HANDLE hEvent = nullptr;
 	int fds_count = 0;
 	BOOL status = FALSE;
 	rdpPeerChannel* channel = (rdpPeerChannel*)hChannelHandle;
@@ -1683,7 +1806,7 @@ BOOL WINAPI FreeRDP_WTSVirtualChannelQuery(HANDLE hChannelHandle, WTS_VIRTUAL_CL
 
 			if (!*ppBuffer)
 			{
-				SetLastError(E_OUTOFMEMORY);
+				SetLastError(g_err_oom);
 			}
 			else
 			{
@@ -1701,7 +1824,7 @@ BOOL WINAPI FreeRDP_WTSVirtualChannelQuery(HANDLE hChannelHandle, WTS_VIRTUAL_CL
 
 			if (!*ppBuffer)
 			{
-				SetLastError(E_OUTOFMEMORY);
+				SetLastError(g_err_oom);
 			}
 			else
 			{
@@ -1733,7 +1856,7 @@ BOOL WINAPI FreeRDP_WTSVirtualChannelQuery(HANDLE hChannelHandle, WTS_VIRTUAL_CL
 						break;
 
 					default:
-						*ppBuffer = NULL;
+						*ppBuffer = nullptr;
 						*pBytesReturned = 0;
 						return FALSE;
 				}
@@ -1743,7 +1866,7 @@ BOOL WINAPI FreeRDP_WTSVirtualChannelQuery(HANDLE hChannelHandle, WTS_VIRTUAL_CL
 
 			if (!*ppBuffer)
 			{
-				SetLastError(E_OUTOFMEMORY);
+				SetLastError(g_err_oom);
 				status = FALSE;
 			}
 			else
@@ -1761,7 +1884,7 @@ BOOL WINAPI FreeRDP_WTSVirtualChannelQuery(HANDLE hChannelHandle, WTS_VIRTUAL_CL
 			*ppBuffer = malloc(sizeof(value));
 			if (!*ppBuffer)
 			{
-				SetLastError(E_OUTOFMEMORY);
+				SetLastError(g_err_oom);
 				status = FALSE;
 			}
 			else
@@ -1783,152 +1906,215 @@ VOID WINAPI FreeRDP_WTSFreeMemory(PVOID pMemory)
 	free(pMemory);
 }
 
-BOOL WINAPI FreeRDP_WTSFreeMemoryExW(WTS_TYPE_CLASS WTSTypeClass, PVOID pMemory,
-                                     ULONG NumberOfEntries)
+BOOL WINAPI FreeRDP_WTSFreeMemoryExW(WINPR_ATTR_UNUSED WTS_TYPE_CLASS WTSTypeClass,
+                                     WINPR_ATTR_UNUSED PVOID pMemory,
+                                     WINPR_ATTR_UNUSED ULONG NumberOfEntries)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSFreeMemoryExA(WTS_TYPE_CLASS WTSTypeClass, PVOID pMemory,
-                                     ULONG NumberOfEntries)
+BOOL WINAPI FreeRDP_WTSFreeMemoryExA(WINPR_ATTR_UNUSED WTS_TYPE_CLASS WTSTypeClass,
+                                     WINPR_ATTR_UNUSED PVOID pMemory,
+                                     WINPR_ATTR_UNUSED ULONG NumberOfEntries)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSRegisterSessionNotification(HWND hWnd, DWORD dwFlags)
+BOOL WINAPI FreeRDP_WTSRegisterSessionNotification(WINPR_ATTR_UNUSED HWND hWnd,
+                                                   WINPR_ATTR_UNUSED DWORD dwFlags)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSUnRegisterSessionNotification(HWND hWnd)
+BOOL WINAPI FreeRDP_WTSUnRegisterSessionNotification(WINPR_ATTR_UNUSED HWND hWnd)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSRegisterSessionNotificationEx(HANDLE hServer, HWND hWnd, DWORD dwFlags)
+BOOL WINAPI FreeRDP_WTSRegisterSessionNotificationEx(WINPR_ATTR_UNUSED HANDLE hServer,
+                                                     WINPR_ATTR_UNUSED HWND hWnd,
+                                                     WINPR_ATTR_UNUSED DWORD dwFlags)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSUnRegisterSessionNotificationEx(HANDLE hServer, HWND hWnd)
+BOOL WINAPI FreeRDP_WTSUnRegisterSessionNotificationEx(WINPR_ATTR_UNUSED HANDLE hServer,
+                                                       WINPR_ATTR_UNUSED HWND hWnd)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSQueryUserToken(ULONG SessionId, PHANDLE phToken)
+BOOL WINAPI FreeRDP_WTSQueryUserToken(WINPR_ATTR_UNUSED ULONG SessionId,
+                                      WINPR_ATTR_UNUSED PHANDLE phToken)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSEnumerateProcessesExW(HANDLE hServer, DWORD* pLevel, DWORD SessionId,
-                                             LPWSTR* ppProcessInfo, DWORD* pCount)
+BOOL WINAPI FreeRDP_WTSEnumerateProcessesExW(WINPR_ATTR_UNUSED HANDLE hServer,
+                                             WINPR_ATTR_UNUSED DWORD* pLevel,
+                                             WINPR_ATTR_UNUSED DWORD SessionId,
+                                             WINPR_ATTR_UNUSED LPWSTR* ppProcessInfo,
+                                             WINPR_ATTR_UNUSED DWORD* pCount)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSEnumerateProcessesExA(HANDLE hServer, DWORD* pLevel, DWORD SessionId,
-                                             LPSTR* ppProcessInfo, DWORD* pCount)
+BOOL WINAPI FreeRDP_WTSEnumerateProcessesExA(WINPR_ATTR_UNUSED HANDLE hServer,
+                                             WINPR_ATTR_UNUSED DWORD* pLevel,
+                                             WINPR_ATTR_UNUSED DWORD SessionId,
+                                             WINPR_ATTR_UNUSED LPSTR* ppProcessInfo,
+                                             WINPR_ATTR_UNUSED DWORD* pCount)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSEnumerateListenersW(HANDLE hServer, PVOID pReserved, DWORD Reserved,
-                                           PWTSLISTENERNAMEW pListeners, DWORD* pCount)
+BOOL WINAPI FreeRDP_WTSEnumerateListenersW(WINPR_ATTR_UNUSED HANDLE hServer,
+                                           WINPR_ATTR_UNUSED PVOID pReserved,
+                                           WINPR_ATTR_UNUSED DWORD Reserved,
+                                           WINPR_ATTR_UNUSED PWTSLISTENERNAMEW pListeners,
+                                           WINPR_ATTR_UNUSED DWORD* pCount)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSEnumerateListenersA(HANDLE hServer, PVOID pReserved, DWORD Reserved,
-                                           PWTSLISTENERNAMEA pListeners, DWORD* pCount)
+BOOL WINAPI FreeRDP_WTSEnumerateListenersA(WINPR_ATTR_UNUSED HANDLE hServer,
+                                           WINPR_ATTR_UNUSED PVOID pReserved,
+                                           WINPR_ATTR_UNUSED DWORD Reserved,
+                                           WINPR_ATTR_UNUSED PWTSLISTENERNAMEA pListeners,
+                                           WINPR_ATTR_UNUSED DWORD* pCount)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSQueryListenerConfigW(HANDLE hServer, PVOID pReserved, DWORD Reserved,
-                                            LPWSTR pListenerName, PWTSLISTENERCONFIGW pBuffer)
+BOOL WINAPI FreeRDP_WTSQueryListenerConfigW(WINPR_ATTR_UNUSED HANDLE hServer,
+                                            WINPR_ATTR_UNUSED PVOID pReserved,
+                                            WINPR_ATTR_UNUSED DWORD Reserved,
+                                            WINPR_ATTR_UNUSED LPWSTR pListenerName,
+                                            WINPR_ATTR_UNUSED PWTSLISTENERCONFIGW pBuffer)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSQueryListenerConfigA(HANDLE hServer, PVOID pReserved, DWORD Reserved,
-                                            LPSTR pListenerName, PWTSLISTENERCONFIGA pBuffer)
+BOOL WINAPI FreeRDP_WTSQueryListenerConfigA(WINPR_ATTR_UNUSED HANDLE hServer,
+                                            WINPR_ATTR_UNUSED PVOID pReserved,
+                                            WINPR_ATTR_UNUSED DWORD Reserved,
+                                            WINPR_ATTR_UNUSED LPSTR pListenerName,
+                                            WINPR_ATTR_UNUSED PWTSLISTENERCONFIGA pBuffer)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSCreateListenerW(HANDLE hServer, PVOID pReserved, DWORD Reserved,
-                                       LPWSTR pListenerName, PWTSLISTENERCONFIGW pBuffer,
-                                       DWORD flag)
+BOOL WINAPI FreeRDP_WTSCreateListenerW(WINPR_ATTR_UNUSED HANDLE hServer,
+                                       WINPR_ATTR_UNUSED PVOID pReserved,
+                                       WINPR_ATTR_UNUSED DWORD Reserved,
+                                       WINPR_ATTR_UNUSED LPWSTR pListenerName,
+                                       WINPR_ATTR_UNUSED PWTSLISTENERCONFIGW pBuffer,
+                                       WINPR_ATTR_UNUSED DWORD flag)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSCreateListenerA(HANDLE hServer, PVOID pReserved, DWORD Reserved,
-                                       LPSTR pListenerName, PWTSLISTENERCONFIGA pBuffer, DWORD flag)
+BOOL WINAPI FreeRDP_WTSCreateListenerA(WINPR_ATTR_UNUSED HANDLE hServer,
+                                       WINPR_ATTR_UNUSED PVOID pReserved,
+                                       WINPR_ATTR_UNUSED DWORD Reserved,
+                                       WINPR_ATTR_UNUSED LPSTR pListenerName,
+                                       WINPR_ATTR_UNUSED PWTSLISTENERCONFIGA pBuffer,
+                                       WINPR_ATTR_UNUSED DWORD flag)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSSetListenerSecurityW(HANDLE hServer, PVOID pReserved, DWORD Reserved,
-                                            LPWSTR pListenerName,
-                                            SECURITY_INFORMATION SecurityInformation,
-                                            PSECURITY_DESCRIPTOR pSecurityDescriptor)
+BOOL WINAPI FreeRDP_WTSSetListenerSecurityW(
+    WINPR_ATTR_UNUSED HANDLE hServer, WINPR_ATTR_UNUSED PVOID pReserved,
+    WINPR_ATTR_UNUSED DWORD Reserved, WINPR_ATTR_UNUSED LPWSTR pListenerName,
+    WINPR_ATTR_UNUSED SECURITY_INFORMATION SecurityInformation,
+    WINPR_ATTR_UNUSED PSECURITY_DESCRIPTOR pSecurityDescriptor)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSSetListenerSecurityA(HANDLE hServer, PVOID pReserved, DWORD Reserved,
-                                            LPSTR pListenerName,
-                                            SECURITY_INFORMATION SecurityInformation,
-                                            PSECURITY_DESCRIPTOR pSecurityDescriptor)
+BOOL WINAPI FreeRDP_WTSSetListenerSecurityA(
+    WINPR_ATTR_UNUSED HANDLE hServer, WINPR_ATTR_UNUSED PVOID pReserved,
+    WINPR_ATTR_UNUSED DWORD Reserved, WINPR_ATTR_UNUSED LPSTR pListenerName,
+    WINPR_ATTR_UNUSED SECURITY_INFORMATION SecurityInformation,
+    WINPR_ATTR_UNUSED PSECURITY_DESCRIPTOR pSecurityDescriptor)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSGetListenerSecurityW(HANDLE hServer, PVOID pReserved, DWORD Reserved,
-                                            LPWSTR pListenerName,
-                                            SECURITY_INFORMATION SecurityInformation,
-                                            PSECURITY_DESCRIPTOR pSecurityDescriptor, DWORD nLength,
-                                            LPDWORD lpnLengthNeeded)
+BOOL WINAPI FreeRDP_WTSGetListenerSecurityW(
+    WINPR_ATTR_UNUSED HANDLE hServer, WINPR_ATTR_UNUSED PVOID pReserved,
+    WINPR_ATTR_UNUSED DWORD Reserved, WINPR_ATTR_UNUSED LPWSTR pListenerName,
+    WINPR_ATTR_UNUSED SECURITY_INFORMATION SecurityInformation,
+    WINPR_ATTR_UNUSED PSECURITY_DESCRIPTOR pSecurityDescriptor, WINPR_ATTR_UNUSED DWORD nLength,
+    WINPR_ATTR_UNUSED LPDWORD lpnLengthNeeded)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSGetListenerSecurityA(HANDLE hServer, PVOID pReserved, DWORD Reserved,
-                                            LPSTR pListenerName,
-                                            SECURITY_INFORMATION SecurityInformation,
-                                            PSECURITY_DESCRIPTOR pSecurityDescriptor, DWORD nLength,
-                                            LPDWORD lpnLengthNeeded)
+BOOL WINAPI FreeRDP_WTSGetListenerSecurityA(
+    WINPR_ATTR_UNUSED HANDLE hServer, WINPR_ATTR_UNUSED PVOID pReserved,
+    WINPR_ATTR_UNUSED DWORD Reserved, WINPR_ATTR_UNUSED LPSTR pListenerName,
+    WINPR_ATTR_UNUSED SECURITY_INFORMATION SecurityInformation,
+    WINPR_ATTR_UNUSED PSECURITY_DESCRIPTOR pSecurityDescriptor, WINPR_ATTR_UNUSED DWORD nLength,
+    WINPR_ATTR_UNUSED LPDWORD lpnLengthNeeded)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL CDECL FreeRDP_WTSEnableChildSessions(BOOL bEnable)
+BOOL CDECL FreeRDP_WTSEnableChildSessions(WINPR_ATTR_UNUSED BOOL bEnable)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL CDECL FreeRDP_WTSIsChildSessionsEnabled(PBOOL pbEnabled)
+BOOL CDECL FreeRDP_WTSIsChildSessionsEnabled(WINPR_ATTR_UNUSED PBOOL pbEnabled)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL CDECL FreeRDP_WTSGetChildSessionId(PULONG pSessionId)
+BOOL CDECL FreeRDP_WTSGetChildSessionId(WINPR_ATTR_UNUSED PULONG pSessionId)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
 DWORD WINAPI FreeRDP_WTSGetActiveConsoleSessionId(void)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return 0xFFFFFFFF;
 }
-BOOL WINAPI FreeRDP_WTSLogoffUser(HANDLE hServer)
+BOOL WINAPI FreeRDP_WTSLogoffUser(WINPR_ATTR_UNUSED HANDLE hServer)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
-BOOL WINAPI FreeRDP_WTSLogonUser(HANDLE hServer, LPCSTR username, LPCSTR password, LPCSTR domain)
+BOOL WINAPI FreeRDP_WTSLogonUser(WINPR_ATTR_UNUSED HANDLE hServer,
+                                 WINPR_ATTR_UNUSED LPCSTR username,
+                                 WINPR_ATTR_UNUSED LPCSTR password, WINPR_ATTR_UNUSED LPCSTR domain)
 {
+	WLog_ERR("TODO", "TODO: implement");
 	return FALSE;
 }
 
@@ -1948,11 +2134,11 @@ rdpPeerChannel* server_channel_common_new(freerdp_peer* client, UINT16 index, UI
 {
 	rdpPeerChannel* channel = (rdpPeerChannel*)calloc(1, sizeof(rdpPeerChannel));
 	if (!channel)
-		return NULL;
+		return nullptr;
 
 	InitializeCriticalSection(&channel->writeLock);
 
-	channel->receiveData = Stream_New(NULL, chunkSize);
+	channel->receiveData = Stream_New(nullptr, chunkSize);
 	if (!channel->receiveData)
 		goto fail;
 
@@ -1970,5 +2156,5 @@ fail:
 	WINPR_PRAGMA_DIAG_IGNORED_MISMATCHED_DEALLOC
 	server_channel_common_free(channel);
 	WINPR_PRAGMA_DIAG_POP
-	return NULL;
+	return nullptr;
 }

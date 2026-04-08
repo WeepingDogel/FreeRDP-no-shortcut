@@ -59,7 +59,7 @@ public class LibFreeRDP
 			}
 			catch (UnsatisfiedLinkError e)
 			{
-				Log.e(TAG, "Failed to load library " + lib + ": " + e.toString());
+				Log.e(TAG, "Failed to load library " + lib + ": " + e);
 				success = false;
 				break;
 			}
@@ -111,7 +111,7 @@ public class LibFreeRDP
 		}
 		catch (UnsatisfiedLinkError e)
 		{
-			Log.e(TAG, "Failed to load library: " + e.toString());
+			Log.e(TAG, "Failed to load library: " + e);
 			throw e;
 		}
 	}
@@ -260,7 +260,7 @@ public class LibFreeRDP
 		String hostname = bookmark.<ManualBookmark>get().getHostname();
 
 		args.add("/v:" + hostname);
-		args.add("/port:" + String.valueOf(port));
+		args.add("/port:" + port);
 
 		arg = bookmark.getUsername();
 		if (!arg.isEmpty())
@@ -280,7 +280,7 @@ public class LibFreeRDP
 
 		args.add(
 		    String.format("/size:%dx%d", screenSettings.getWidth(), screenSettings.getHeight()));
-		args.add("/bpp:" + String.valueOf(screenSettings.getColors()));
+		args.add("/bpp:" + screenSettings.getColors());
 
 		if (advanced.getConsoleMode())
 		{
@@ -311,16 +311,19 @@ public class LibFreeRDP
 		if (flags.getRemoteFX())
 		{
 			args.add("/rfx");
+			args.add("/network:auto");
 		}
 
 		if (flags.getGfx())
 		{
 			args.add("/gfx");
+			args.add("/network:auto");
 		}
 
 		if (flags.getH264() && mHasH264)
 		{
 			args.add("/gfx:AVC444");
+			args.add("/network:auto");
 		}
 
 		args.add(addFlag("wallpaper", flags.getWallpaper()));
@@ -358,29 +361,32 @@ public class LibFreeRDP
 			ManualBookmark.GatewaySettings gateway =
 			    bookmark.<ManualBookmark>get().getGatewaySettings();
 
-			args.add(String.format("/g:%s:%d", gateway.getHostname(), gateway.getPort()));
+			StringBuilder carg = new StringBuilder();
+			carg.append(
+			    String.format("/gateway:g:%s:%d", gateway.getHostname(), gateway.getPort()));
 
 			arg = gateway.getUsername();
 			if (!arg.isEmpty())
 			{
-				args.add("/gu:" + arg);
+				carg.append(",u:" + arg);
 			}
 			arg = gateway.getDomain();
 			if (!arg.isEmpty())
 			{
-				args.add("/gd:" + arg);
+				carg.append(",d:" + arg);
 			}
 			arg = gateway.getPassword();
 			if (!arg.isEmpty())
 			{
-				args.add("/gp:" + arg);
+				carg.append(",p:" + arg);
 			}
+			args.add(carg.toString());
 		}
 
 		/* 0 ... local
 		   1 ... remote
 		   2 ... disable */
-		args.add("/audio-mode:" + String.valueOf(advanced.getRedirectSound()));
+		args.add("/audio-mode:" + advanced.getRedirectSound());
 		if (advanced.getRedirectSound() == 0)
 		{
 			args.add("/sound");
@@ -420,7 +426,7 @@ public class LibFreeRDP
 		int port = openUri.getPort();
 		if (hostname != null)
 		{
-			hostname = hostname + ((port == -1) ? "" : (":" + String.valueOf(port)));
+			hostname = hostname + ((port == -1) ? "" : (":" + port));
 			args.add("/v:" + hostname);
 		}
 
@@ -636,7 +642,8 @@ public class LibFreeRDP
 		return freerdp_get_version();
 	}
 
-	public static interface EventListener {
+	public interface EventListener
+	{
 		void OnPreConnect(long instance);
 
 		void OnConnectionSuccess(long instance);
@@ -648,7 +655,8 @@ public class LibFreeRDP
 		void OnDisconnected(long instance);
 	}
 
-	public static interface UIEventListener {
+	public interface UIEventListener
+	{
 		void OnSettingsChanged(int width, int height, int bpp);
 
 		boolean OnAuthenticate(StringBuilder username, StringBuilder domain,

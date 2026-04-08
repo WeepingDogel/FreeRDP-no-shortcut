@@ -26,24 +26,7 @@ option(WITH_JPEG "Use JPEG decoding." OFF)
 
 include(CompilerDetect)
 
-if(NOT WIN32)
-  cmake_dependent_option(
-    WITH_VALGRIND_MEMCHECK "Compile with valgrind helpers." OFF
-    "NOT WITH_SANITIZE_ADDRESS; NOT WITH_SANITIZE_MEMORY; NOT WITH_SANITIZE_THREAD" OFF
-  )
-  cmake_dependent_option(
-    WITH_SANITIZE_ADDRESS "Compile with gcc/clang address sanitizer." OFF
-    "NOT WITH_VALGRIND_MEMCHECK; NOT WITH_SANITIZE_MEMORY; NOT WITH_SANITIZE_THREAD" OFF
-  )
-  cmake_dependent_option(
-    WITH_SANITIZE_MEMORY "Compile with gcc/clang memory sanitizer." OFF
-    "NOT WITH_VALGRIND_MEMCHECK; NOT WITH_SANITIZE_ADDRESS; NOT WITH_SANITIZE_THREAD" OFF
-  )
-  cmake_dependent_option(
-    WITH_SANITIZE_THREAD "Compile with gcc/clang thread sanitizer." OFF
-    "NOT WITH_VALGRIND_MEMCHECK; NOT WITH_SANITIZE_ADDRESS; NOT WITH_SANITIZE_MEMORY" OFF
-  )
-else()
+if(WIN32)
   if(NOT UWP)
     option(WITH_MEDIA_FOUNDATION "Enable H264 media foundation decoder." OFF)
   endif()
@@ -54,9 +37,14 @@ if(WIN32 AND NOT UWP)
   option(WITH_WIN8 "Use Windows 8 libraries" OFF)
 endif()
 
+option(BUILD_BENCHMARK "Build benchmark tools (for debugging and development only)" OFF)
 option(BUILD_TESTING "Build unit tests (compatible with packaging)" OFF)
 cmake_dependent_option(
   BUILD_TESTING_INTERNAL "Build unit tests (CI only, not for packaging!)" OFF "NOT BUILD_TESTING" OFF
+)
+cmake_dependent_option(
+  BUILD_TESTING_NO_H264 "Skip building h264 unit tests (no implementation during packaging)" OFF
+  "BUILD_TESTING OR BUILD_TESTING_INTERNAL" OFF
 )
 cmake_dependent_option(TESTS_WTSAPI_EXTRA "Build extra WTSAPI tests (interactive)" OFF "BUILD_TESTING_INTERNAL" OFF)
 cmake_dependent_option(BUILD_COMM_TESTS "Build comm related tests (require comm port)" OFF "BUILD_TESTING_INTERNAL" OFF)
@@ -65,7 +53,7 @@ option(WITH_SAMPLE "Build sample code" ON)
 
 option(WITH_CLIENT_COMMON "Build client common library" ON)
 cmake_dependent_option(WITH_CLIENT "Build client binaries" ON "WITH_CLIENT_COMMON" OFF)
-cmake_dependent_option(WITH_CLIENT_SDL "[experimental] Build SDL client " ON "WITH_CLIENT" OFF)
+cmake_dependent_option(WITH_CLIENT_SDL "Build SDL client " ON "WITH_CLIENT" OFF)
 
 option(WITH_SERVER "Build server binaries" ON)
 
@@ -111,7 +99,6 @@ option(WITH_DEBUG_CAPABILITIES "Print capability negotiation debug messages." ${
 option(WITH_DEBUG_CHANNELS "Print channel manager debug messages." ${DEFAULT_DEBUG_OPTION})
 option(WITH_DEBUG_CLIPRDR "Print clipboard redirection debug messages" ${DEFAULT_DEBUG_OPTION})
 option(WITH_DEBUG_CODECS "Print codec debug messages" ${DEFAULT_DEBUG_OPTION})
-option(WITH_DEBUG_RDPGFX "Print RDPGFX debug messages" ${DEFAULT_DEBUG_OPTION})
 option(WITH_DEBUG_DVC "Print dynamic virtual channel debug messages." ${DEFAULT_DEBUG_OPTION})
 cmake_dependent_option(
   WITH_DEBUG_TSMF "Print TSMF virtual channel debug messages." ${DEFAULT_DEBUG_OPTION} "CHANNEL_TSMF" OFF
@@ -145,9 +132,6 @@ option(WITH_DEBUG_SVC "Print static virtual channel debug messages." ${DEFAULT_D
 option(WITH_DEBUG_TRANSPORT "Print transport debug messages." ${DEFAULT_DEBUG_OPTION})
 option(WITH_DEBUG_TIMEZONE "Print timezone debug messages." ${DEFAULT_DEBUG_OPTION})
 option(WITH_DEBUG_WND "Print window order debug messages" ${DEFAULT_DEBUG_OPTION})
-option(WITH_DEBUG_X11_LOCAL_MOVESIZE "Print X11 Client local movesize debug messages" ${DEFAULT_DEBUG_OPTION})
-option(WITH_DEBUG_X11 "Print X11 Client debug messages" ${DEFAULT_DEBUG_OPTION})
-option(WITH_DEBUG_XV "Print XVideo debug messages" ${DEFAULT_DEBUG_OPTION})
 option(WITH_DEBUG_RINGBUFFER "Enable Ringbuffer debug messages" ${DEFAULT_DEBUG_OPTION})
 
 option(WITH_DEBUG_SYMBOLS "Pack debug symbols to installer" OFF)
@@ -156,12 +140,20 @@ option(WITH_CLANG_FORMAT "Detect clang-format. run 'cmake --build . --target cla
 
 option(WITH_DSP_EXPERIMENTAL "Enable experimental sound encoder/decoder formats" OFF)
 
+option(WITH_GFX_AV1 "[experimental,unstable ABI/API] Enable AV1 support for GFX channel encoding/decoding" OFF)
 option(WITH_FFMPEG "Enable FFMPEG for audio/video encoding/decoding" ON)
 cmake_dependent_option(WITH_DSP_FFMPEG "Use FFMPEG for audio encoding/decoding" ON "WITH_FFMPEG" OFF)
 cmake_dependent_option(WITH_VIDEO_FFMPEG "Use FFMPEG for video encoding/decoding" ON "WITH_FFMPEG" OFF)
-cmake_dependent_option(WITH_VAAPI "Use FFMPEG VAAPI" OFF "WITH_VIDEO_FFMPEG" OFF)
+cmake_dependent_option(WITH_VAAPI "[experimental] Use FFMPEG VAAPI" OFF "WITH_VIDEO_FFMPEG" OFF)
+cmake_dependent_option(
+  WITH_VAAPI_H264_ENCODING "[experimental] Use FFMPEG VAAPI hardware H264 encoding" ON "WITH_VIDEO_FFMPEG" OFF
+)
+if(WITH_VAAPI_H264_ENCODING)
+  include(WarnExperimental)
+  warn_experimental("VAAPI H264 encoding" "-DWITH_VAAPI_H264_ENCODING=OFF")
 
-option(USE_VERSION_FROM_GIT_TAG "Extract FreeRDP version from git tag." ON)
+  add_definitions("-DWITH_VAAPI_H264_ENCODING")
+endif()
 
 option(WITH_CAIRO "Use CAIRO image library for screen resizing" OFF)
 option(WITH_SWSCALE "Use SWScale image library for screen resizing" ON)

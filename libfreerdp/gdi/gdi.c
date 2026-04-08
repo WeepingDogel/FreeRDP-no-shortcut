@@ -31,6 +31,7 @@
 #include <freerdp/api.h>
 #include <freerdp/log.h>
 #include <freerdp/freerdp.h>
+#include <freerdp/codecs.h>
 
 #include <freerdp/gdi/gdi.h>
 #include <freerdp/gdi/dc.h>
@@ -325,14 +326,15 @@ static const BYTE GDI_BS_HATCHED_PATTERNS[] = {
 };
 
 #define gdi_rop3_code_checked(code) gdi_rop3_code_checked_int((code), __FILE__, __func__, __LINE__)
-static inline DWORD gdi_rop3_code_checked_int(UINT32 code, const char* file, const char* fkt,
-                                              size_t line)
+static inline DWORD gdi_rop3_code_checked_int(UINT32 code, WINPR_ATTR_UNUSED const char* file,
+                                              WINPR_ATTR_UNUSED const char* fkt,
+                                              WINPR_ATTR_UNUSED size_t line)
 {
 	WINPR_ASSERT_AT(code <= UINT8_MAX, file, fkt, line);
 	return gdi_rop3_code((UINT8)code);
 }
 
-BOOL gdi_decode_color(rdpGdi* gdi, const UINT32 srcColor, UINT32* color, UINT32* format)
+BOOL gdi_decode_color(rdpGdi* gdi, UINT32 srcColor, UINT32* color, UINT32* format)
 {
 	UINT32 SrcFormat = 0;
 
@@ -433,8 +435,7 @@ UINT32 gdi_get_pixel_format(UINT32 bitsPerPixel)
 
 gdiBitmap* gdi_bitmap_new_ex(rdpGdi* gdi, int width, int height, int bpp, BYTE* data)
 {
-	gdiBitmap* bitmap = NULL;
-	bitmap = (gdiBitmap*)calloc(1, sizeof(gdiBitmap));
+	gdiBitmap* bitmap = (gdiBitmap*)calloc(1, sizeof(gdiBitmap));
 
 	if (!bitmap)
 		goto fail_bitmap;
@@ -458,14 +459,14 @@ gdiBitmap* gdi_bitmap_new_ex(rdpGdi* gdi, int width, int height, int bpp, BYTE* 
 		goto fail_bitmap_bitmap;
 
 	gdi_SelectObject(bitmap->hdc, (HGDIOBJECT)bitmap->bitmap);
-	bitmap->org_bitmap = NULL;
+	bitmap->org_bitmap = nullptr;
 	return bitmap;
 fail_bitmap_bitmap:
 	gdi_DeleteDC(bitmap->hdc);
 fail_hdc:
 	free(bitmap);
 fail_bitmap:
-	return NULL;
+	return nullptr;
 }
 
 void gdi_bitmap_free_ex(gdiBitmap* bitmap)
@@ -486,8 +487,10 @@ BOOL gdi_bitmap_update(rdpContext* context, const BITMAP_UPDATE* bitmapUpdate)
 		WLog_ERR(TAG,
 		         "Invalid arguments: context=%p, bitmapUpdate=%p, context->gdi=%p, "
 		         "context->codecs=%p",
-		         context, bitmapUpdate, context ? context->gdi : NULL,
-		         context ? context->codecs : NULL);
+		         WINPR_CXX_COMPAT_CAST(const void*, context),
+		         WINPR_CXX_COMPAT_CAST(const void*, bitmapUpdate),
+		         WINPR_CXX_COMPAT_CAST(const void*, context ? context->gdi : nullptr),
+		         WINPR_CXX_COMPAT_CAST(const void*, context ? context->codecs : nullptr));
 		return FALSE;
 	}
 
@@ -533,12 +536,13 @@ BOOL gdi_bitmap_update(rdpContext* context, const BITMAP_UPDATE* bitmapUpdate)
 
 static BOOL gdi_palette_update(rdpContext* context, const PALETTE_UPDATE* palette)
 {
-	rdpGdi* gdi = NULL;
-
 	if (!context || !palette)
 		return FALSE;
 
-	gdi = context->gdi;
+	rdpGdi* gdi = context->gdi;
+	if (!gdi)
+		return FALSE;
+
 	gdi->palette.format = gdi->dstFormat;
 
 	for (UINT32 index = 0; index < palette->number; index++)
@@ -553,57 +557,59 @@ static BOOL gdi_palette_update(rdpContext* context, const PALETTE_UPDATE* palett
 
 static BOOL gdi_set_bounds(rdpContext* context, const rdpBounds* bounds)
 {
-	rdpGdi* gdi = NULL;
-
 	if (!context)
 		return FALSE;
 
-	gdi = context->gdi;
+	rdpGdi* gdi = context->gdi;
+	if (!gdi || !gdi->drawing)
+		return FALSE;
 
 	if (bounds)
-	{
-		gdi_SetClipRgn(gdi->drawing->hdc, bounds->left, bounds->top,
-		               bounds->right - bounds->left + 1, bounds->bottom - bounds->top + 1);
-	}
-	else
-		gdi_SetNullClipRgn(gdi->drawing->hdc);
+		return gdi_SetClipRgn(gdi->drawing->hdc, bounds->left, bounds->top,
+		                      bounds->right - bounds->left + 1, bounds->bottom - bounds->top + 1);
 
-	return TRUE;
+	return gdi_SetNullClipRgn(gdi->drawing->hdc);
 }
 
 static BOOL gdi_dstblt(rdpContext* context, const DSTBLT_ORDER* dstblt)
 {
-	rdpGdi* gdi = NULL;
-
 	if (!context || !dstblt)
 		return FALSE;
 
-	gdi = context->gdi;
+	rdpGdi* gdi = context->gdi;
+	if (!gdi || !gdi->drawing)
+		return FALSE;
 	return gdi_BitBlt(gdi->drawing->hdc, dstblt->nLeftRect, dstblt->nTopRect, dstblt->nWidth,
-	                  dstblt->nHeight, NULL, 0, 0, gdi_rop3_code_checked(dstblt->bRop),
+	                  dstblt->nHeight, nullptr, 0, 0, gdi_rop3_code_checked(dstblt->bRop),
 	                  &gdi->palette);
 }
 
 static BOOL gdi_patblt(rdpContext* context, PATBLT_ORDER* patblt)
 {
+	WINPR_ASSERT(context);
+	WINPR_ASSERT(patblt);
+
 	const rdpBrush* brush = &patblt->brush;
 	UINT32 foreColor = 0;
 	UINT32 backColor = 0;
 	UINT32 originalColor = 0;
-	HGDI_BRUSH originalBrush = NULL;
-	HGDI_BRUSH hbrush = NULL;
+	HGDI_BRUSH originalBrush = nullptr;
+	HGDI_BRUSH hbrush = nullptr;
 	rdpGdi* gdi = context->gdi;
 	BOOL ret = FALSE;
 	const DWORD rop = gdi_rop3_code_checked(patblt->bRop);
 	INT32 nXSrc = 0;
 	INT32 nYSrc = 0;
 	BYTE data[8 * 8 * 4];
-	HGDI_BITMAP hBmp = NULL;
+	HGDI_BITMAP hBmp = nullptr;
 
-	if (!gdi_decode_color(gdi, patblt->foreColor, &foreColor, NULL))
+	if (!gdi || !gdi->drawing || !gdi->drawing->hdc)
 		return FALSE;
 
-	if (!gdi_decode_color(gdi, patblt->backColor, &backColor, NULL))
+	if (!gdi_decode_color(gdi, patblt->foreColor, &foreColor, nullptr))
+		return FALSE;
+
+	if (!gdi_decode_color(gdi, patblt->backColor, &backColor, nullptr))
 		return FALSE;
 
 	originalColor = gdi_SetTextColor(gdi->drawing->hdc, foreColor);
@@ -617,14 +623,14 @@ static BOOL gdi_patblt(rdpContext* context, PATBLT_ORDER* patblt)
 
 		case GDI_BS_HATCHED:
 		{
-			const BYTE* hatched = NULL;
+			const BYTE* hatched = nullptr;
 			hatched = GDI_BS_HATCHED_PATTERNS + (8ULL * brush->hatch);
 
 			if (!freerdp_image_copy_from_monochrome(data, gdi->drawing->hdc->format, 0, 0, 0, 8, 8,
 			                                        hatched, backColor, foreColor, &gdi->palette))
 				goto out_error;
 
-			hBmp = gdi_CreateBitmapEx(8, 8, gdi->drawing->hdc->format, 0, data, NULL);
+			hBmp = gdi_CreateBitmapEx(8, 8, gdi->drawing->hdc->format, 0, data, nullptr);
 
 			if (!hBmp)
 				goto out_error;
@@ -660,7 +666,7 @@ static BOOL gdi_patblt(rdpContext* context, PATBLT_ORDER* patblt)
 					goto out_error;
 			}
 
-			hBmp = gdi_CreateBitmapEx(8, 8, gdi->drawing->hdc->format, 0, data, NULL);
+			hBmp = gdi_CreateBitmapEx(8, 8, gdi->drawing->hdc->format, 0, data, nullptr);
 
 			if (!hBmp)
 				goto out_error;
@@ -693,12 +699,13 @@ out_error:
 
 static BOOL gdi_scrblt(rdpContext* context, const SCRBLT_ORDER* scrblt)
 {
-	rdpGdi* gdi = NULL;
-
 	if (!context || !context->gdi)
 		return FALSE;
 
-	gdi = context->gdi;
+	rdpGdi* gdi = context->gdi;
+	if (!gdi->drawing || !gdi->primary)
+		return FALSE;
+
 	return gdi_BitBlt(gdi->drawing->hdc, scrblt->nLeftRect, scrblt->nTopRect, scrblt->nWidth,
 	                  scrblt->nHeight, gdi->primary->hdc, scrblt->nXSrc, scrblt->nYSrc,
 	                  gdi_rop3_code_checked(scrblt->bRop), &gdi->palette);
@@ -706,8 +713,11 @@ static BOOL gdi_scrblt(rdpContext* context, const SCRBLT_ORDER* scrblt)
 
 static BOOL gdi_opaque_rect(rdpContext* context, const OPAQUE_RECT_ORDER* opaque_rect)
 {
+	WINPR_ASSERT(context);
+	WINPR_ASSERT(opaque_rect);
+
 	GDI_RECT rect;
-	HGDI_BRUSH hBrush = NULL;
+	HGDI_BRUSH hBrush = nullptr;
 	UINT32 brush_color = 0;
 	rdpGdi* gdi = context->gdi;
 	BOOL ret = 0;
@@ -715,10 +725,16 @@ static BOOL gdi_opaque_rect(rdpContext* context, const OPAQUE_RECT_ORDER* opaque
 	INT32 y = opaque_rect->nTopRect;
 	INT32 w = opaque_rect->nWidth;
 	INT32 h = opaque_rect->nHeight;
-	gdi_ClipCoords(gdi->drawing->hdc, &x, &y, &w, &h, NULL, NULL);
-	gdi_CRgnToRect(x, y, w, h, &rect);
+	if (!gdi || !gdi->drawing)
+		return FALSE;
 
-	if (!gdi_decode_color(gdi, opaque_rect->color, &brush_color, NULL))
+	/* older windows servers tend to send empty rectangles.
+	 * ignore these
+	 */
+	if (!gdi_CRgnToRect(x, y, w, h, &rect))
+		return TRUE;
+
+	if (!gdi_decode_color(gdi, opaque_rect->color, &brush_color, nullptr))
 		return FALSE;
 
 	if (!(hBrush = gdi_CreateSolidBrush(brush_color)))
@@ -732,16 +748,21 @@ static BOOL gdi_opaque_rect(rdpContext* context, const OPAQUE_RECT_ORDER* opaque
 static BOOL gdi_multi_opaque_rect(rdpContext* context,
                                   const MULTI_OPAQUE_RECT_ORDER* multi_opaque_rect)
 {
-	GDI_RECT rect;
-	HGDI_BRUSH hBrush = NULL;
+	WINPR_ASSERT(context);
+	WINPR_ASSERT(multi_opaque_rect);
+
+	GDI_RECT rect = WINPR_C_ARRAY_INIT;
 	UINT32 brush_color = 0;
 	rdpGdi* gdi = context->gdi;
 	BOOL ret = TRUE;
 
-	if (!gdi_decode_color(gdi, multi_opaque_rect->color, &brush_color, NULL))
+	if (!gdi || !gdi->drawing)
 		return FALSE;
 
-	hBrush = gdi_CreateSolidBrush(brush_color);
+	if (!gdi_decode_color(gdi, multi_opaque_rect->color, &brush_color, nullptr))
+		return FALSE;
+
+	HGDI_BRUSH hBrush = gdi_CreateSolidBrush(brush_color);
 
 	if (!hBrush)
 		return FALSE;
@@ -749,12 +770,17 @@ static BOOL gdi_multi_opaque_rect(rdpContext* context,
 	for (UINT32 i = 0; i < multi_opaque_rect->numRectangles; i++)
 	{
 		const DELTA_RECT* rectangle = &multi_opaque_rect->rectangles[i];
-		INT32 x = rectangle->left;
-		INT32 y = rectangle->top;
-		INT32 w = rectangle->width;
-		INT32 h = rectangle->height;
-		gdi_ClipCoords(gdi->drawing->hdc, &x, &y, &w, &h, NULL, NULL);
-		gdi_CRgnToRect(x, y, w, h, &rect);
+		const INT32 x = rectangle->left;
+		const INT32 y = rectangle->top;
+		const INT32 w = rectangle->width;
+		const INT32 h = rectangle->height;
+
+		/* older windows servers tend to send empty rectangles.
+		 * ignore these
+		 */
+		if (!gdi_CRgnToRect(x, y, w, h, &rect))
+			continue;
+
 		ret = gdi_FillRect(gdi->drawing->hdc, &rect, hBrush);
 
 		if (!ret)
@@ -767,81 +793,92 @@ static BOOL gdi_multi_opaque_rect(rdpContext* context,
 
 static BOOL gdi_line_to(rdpContext* context, const LINE_TO_ORDER* lineTo)
 {
+	BOOL rc = FALSE;
 	UINT32 color = 0;
-	HGDI_PEN hPen = NULL;
+	WINPR_ASSERT(context);
+	WINPR_ASSERT(lineTo);
+
 	rdpGdi* gdi = context->gdi;
-	INT32 xStart = lineTo->nXStart;
-	INT32 yStart = lineTo->nYStart;
-	INT32 xEnd = lineTo->nXEnd;
-	INT32 yEnd = lineTo->nYEnd;
-	INT32 w = 0;
-	INT32 h = 0;
-	gdi_ClipCoords(gdi->drawing->hdc, &xStart, &yStart, &w, &h, NULL, NULL);
-	gdi_ClipCoords(gdi->drawing->hdc, &xEnd, &yEnd, &w, &h, NULL, NULL);
-
-	if (!gdi_decode_color(gdi, lineTo->penColor, &color, NULL))
+	if (!gdi || !gdi->drawing || !gdi->drawing->hdc)
 		return FALSE;
 
-	if (!(hPen = gdi_CreatePen(lineTo->penStyle, lineTo->penWidth, color, gdi->drawing->hdc->format,
-	                           &gdi->palette)))
+	if (!gdi_decode_color(gdi, lineTo->penColor, &color, nullptr))
 		return FALSE;
+
+	HGDI_PEN hPen = gdi_CreatePen(lineTo->penStyle, lineTo->penWidth, color,
+	                              gdi->drawing->hdc->format, &gdi->palette);
+	if (!hPen)
+		return FALSE;
+
+	WINPR_ASSERT(gdi->drawing);
 
 	gdi_SelectObject(gdi->drawing->hdc, (HGDIOBJECT)hPen);
 	gdi_SetROP2(gdi->drawing->hdc, WINPR_ASSERTING_INT_CAST(int32_t, lineTo->bRop2));
-	gdi_MoveToEx(gdi->drawing->hdc, lineTo->nXStart, lineTo->nYStart, NULL);
-	gdi_LineTo(gdi->drawing->hdc, lineTo->nXEnd, lineTo->nYEnd);
+	if (!gdi_MoveToEx(gdi->drawing->hdc, lineTo->nXStart, lineTo->nYStart, nullptr))
+		goto fail;
+	if (!gdi_LineTo(gdi->drawing->hdc, lineTo->nXEnd, lineTo->nYEnd))
+		goto fail;
+
+	rc = TRUE;
+fail:
 	gdi_DeleteObject((HGDIOBJECT)hPen);
-	return TRUE;
+	return rc;
 }
 
 static BOOL gdi_polyline(rdpContext* context, const POLYLINE_ORDER* polyline)
 {
-	INT32 x = 0;
-	INT32 y = 0;
-	UINT32 color = 0;
-	HGDI_PEN hPen = NULL;
-	DELTA_POINT* points = NULL;
-	rdpGdi* gdi = context->gdi;
-	INT32 w = 0;
-	INT32 h = 0;
+	BOOL rc = FALSE;
+	WINPR_ASSERT(context);
+	WINPR_ASSERT(polyline);
 
-	if (!gdi_decode_color(gdi, polyline->penColor, &color, NULL))
+	rdpGdi* gdi = context->gdi;
+	if (!gdi || !gdi->drawing || !gdi->drawing->hdc)
 		return FALSE;
 
-	if (!(hPen = gdi_CreatePen(GDI_PS_SOLID, 1, color, gdi->drawing->hdc->format, &gdi->palette)))
+	UINT32 color = 0;
+	if (!gdi_decode_color(gdi, polyline->penColor, &color, nullptr))
+		return FALSE;
+
+	WINPR_ASSERT(gdi->drawing);
+	WINPR_ASSERT(gdi->drawing->hdc);
+
+	HGDI_PEN hPen = gdi_CreatePen(GDI_PS_SOLID, 1, color, gdi->drawing->hdc->format, &gdi->palette);
+	if (!hPen)
 		return FALSE;
 
 	gdi_SelectObject(gdi->drawing->hdc, (HGDIOBJECT)hPen);
 	gdi_SetROP2(gdi->drawing->hdc, WINPR_ASSERTING_INT_CAST(int32_t, polyline->bRop2));
-	x = polyline->xStart;
-	y = polyline->yStart;
-	gdi_ClipCoords(gdi->drawing->hdc, &x, &y, &w, &h, NULL, NULL);
-	gdi_MoveToEx(gdi->drawing->hdc, x, y, NULL);
-	points = polyline->points;
+	INT32 x = polyline->xStart;
+	INT32 y = polyline->yStart;
+	if (!gdi_MoveToEx(gdi->drawing->hdc, x, y, nullptr))
+		goto fail;
+	DELTA_POINT* points = polyline->points;
 
 	for (UINT32 i = 0; i < polyline->numDeltaEntries; i++)
 	{
 		x += points[i].x;
 		y += points[i].y;
-		gdi_ClipCoords(gdi->drawing->hdc, &x, &y, &w, &h, NULL, NULL);
-		gdi_LineTo(gdi->drawing->hdc, x, y);
-		gdi_MoveToEx(gdi->drawing->hdc, x, y, NULL);
+		if (!gdi_LineTo(gdi->drawing->hdc, x, y))
+			goto fail;
+		if (!gdi_MoveToEx(gdi->drawing->hdc, x, y, nullptr))
+			goto fail;
 	}
 
+	rc = TRUE;
+fail:
 	gdi_DeleteObject((HGDIOBJECT)hPen);
-	return TRUE;
+	return rc;
 }
 
 static BOOL gdi_memblt(rdpContext* context, MEMBLT_ORDER* memblt)
 {
-	gdiBitmap* bitmap = NULL;
-	rdpGdi* gdi = NULL;
-
-	if (!context || !memblt || !context->gdi || !memblt->bitmap)
+	if (!context || !memblt || !memblt->bitmap)
 		return FALSE;
 
-	bitmap = (gdiBitmap*)memblt->bitmap;
-	gdi = context->gdi;
+	gdiBitmap* bitmap = (gdiBitmap*)memblt->bitmap;
+	rdpGdi* gdi = context->gdi;
+	if (!gdi || !gdi->drawing)
+		return FALSE;
 	return gdi_BitBlt(gdi->drawing->hdc, memblt->nLeftRect, memblt->nTopRect, memblt->nWidth,
 	                  memblt->nHeight, bitmap->hdc, memblt->nXSrc, memblt->nYSrc,
 	                  gdi_rop3_code_checked(memblt->bRop), &gdi->palette);
@@ -849,8 +886,14 @@ static BOOL gdi_memblt(rdpContext* context, MEMBLT_ORDER* memblt)
 
 static BOOL gdi_mem3blt(rdpContext* context, MEM3BLT_ORDER* mem3blt)
 {
-	HGDI_BRUSH originalBrush = NULL;
+	WINPR_ASSERT(context);
+	WINPR_ASSERT(mem3blt);
+
+	HGDI_BRUSH originalBrush = nullptr;
 	rdpGdi* gdi = context->gdi;
+	if (!gdi || !gdi->drawing)
+		return FALSE;
+
 	BOOL ret = TRUE;
 	const rdpBrush* brush = &mem3blt->brush;
 	gdiBitmap* bitmap = (gdiBitmap*)mem3blt->bitmap;
@@ -858,10 +901,10 @@ static BOOL gdi_mem3blt(rdpContext* context, MEM3BLT_ORDER* mem3blt)
 	UINT32 backColor = 0;
 	UINT32 originalColor = 0;
 
-	if (!gdi_decode_color(gdi, mem3blt->foreColor, &foreColor, NULL))
+	if (!gdi_decode_color(gdi, mem3blt->foreColor, &foreColor, nullptr))
 		return FALSE;
 
-	if (!gdi_decode_color(gdi, mem3blt->backColor, &backColor, NULL))
+	if (!gdi_decode_color(gdi, mem3blt->backColor, &backColor, nullptr))
 		return FALSE;
 
 	originalColor = gdi_SetTextColor(gdi->drawing->hdc, foreColor);
@@ -887,7 +930,7 @@ static BOOL gdi_mem3blt(rdpContext* context, MEM3BLT_ORDER* mem3blt)
 
 		case GDI_BS_PATTERN:
 		{
-			HGDI_BITMAP hBmp = NULL;
+			HGDI_BITMAP hBmp = nullptr;
 			UINT32 brushFormat = 0;
 			BYTE* data = (BYTE*)winpr_aligned_malloc(
 			    8ULL * 8ULL * FreeRDPGetBytesPerPixel(gdi->drawing->hdc->format), 16);
@@ -969,31 +1012,36 @@ out_fail:
 	return ret;
 }
 
-static BOOL gdi_polygon_sc(rdpContext* context, const POLYGON_SC_ORDER* polygon_sc)
+static BOOL gdi_polygon_sc(WINPR_ATTR_UNUSED rdpContext* context,
+                           WINPR_ATTR_UNUSED const POLYGON_SC_ORDER* polygon_sc)
 {
 	WLog_WARN(TAG, "not implemented");
 	return FALSE;
 }
 
-static BOOL gdi_polygon_cb(rdpContext* context, POLYGON_CB_ORDER* polygon_cb)
+static BOOL gdi_polygon_cb(WINPR_ATTR_UNUSED rdpContext* context,
+                           WINPR_ATTR_UNUSED POLYGON_CB_ORDER* polygon_cb)
 {
 	WLog_WARN(TAG, "not implemented");
 	return FALSE;
 }
 
-static BOOL gdi_ellipse_sc(rdpContext* context, const ELLIPSE_SC_ORDER* ellipse_sc)
+static BOOL gdi_ellipse_sc(WINPR_ATTR_UNUSED rdpContext* context,
+                           WINPR_ATTR_UNUSED const ELLIPSE_SC_ORDER* ellipse_sc)
 {
 	WLog_WARN(TAG, "not implemented");
 	return FALSE;
 }
 
-static BOOL gdi_ellipse_cb(rdpContext* context, const ELLIPSE_CB_ORDER* ellipse_cb)
+static BOOL gdi_ellipse_cb(WINPR_ATTR_UNUSED rdpContext* context,
+                           WINPR_ATTR_UNUSED const ELLIPSE_CB_ORDER* ellipse_cb)
 {
 	WLog_WARN(TAG, "not implemented");
 	return FALSE;
 }
 
-static BOOL gdi_frame_marker(rdpContext* context, const FRAME_MARKER_ORDER* frameMarker)
+static BOOL gdi_frame_marker(WINPR_ATTR_UNUSED rdpContext* context,
+                             WINPR_ATTR_UNUSED const FRAME_MARKER_ORDER* frameMarker)
 {
 	return TRUE;
 }
@@ -1001,6 +1049,11 @@ static BOOL gdi_frame_marker(rdpContext* context, const FRAME_MARKER_ORDER* fram
 static BOOL gdi_surface_frame_marker(rdpContext* context,
                                      const SURFACE_FRAME_MARKER* surfaceFrameMarker)
 {
+	WINPR_ASSERT(context);
+	WINPR_ASSERT(context->gdi);
+	WINPR_ASSERT(context->update);
+	WINPR_ASSERT(surfaceFrameMarker);
+
 	WLog_Print(context->gdi->log, WLOG_DEBUG, "frameId %" PRIu32 " frameAction %" PRIu32 "",
 	           surfaceFrameMarker->frameId, surfaceFrameMarker->frameAction);
 
@@ -1012,8 +1065,9 @@ static BOOL gdi_surface_frame_marker(rdpContext* context,
 		case SURFACECMD_FRAMEACTION_END:
 			if (freerdp_settings_get_uint32(context->settings, FreeRDP_FrameAcknowledge) > 0)
 			{
-				IFCALL(context->update->SurfaceFrameAcknowledge, context,
-				       surfaceFrameMarker->frameId);
+				if (!IFCALLRESULT(TRUE, context->update->SurfaceFrameAcknowledge, context,
+				                  surfaceFrameMarker->frameId))
+					return FALSE;
 			}
 
 			break;
@@ -1026,6 +1080,10 @@ static BOOL gdi_surface_frame_marker(rdpContext* context,
 
 static BOOL intersect_rect(const rdpGdi* gdi, const SURFACE_BITS_COMMAND* cmd, RECTANGLE_16* prect)
 {
+	WINPR_ASSERT(gdi);
+	WINPR_ASSERT(cmd);
+	WINPR_ASSERT(prect);
+
 	const UINT32 w = (const UINT32)gdi->width;
 	const UINT32 h = (const UINT32)gdi->height;
 
@@ -1058,24 +1116,25 @@ static BOOL gdi_surface_bits(rdpContext* context, const SURFACE_BITS_COMMAND* cm
 {
 	BOOL result = FALSE;
 	DWORD format = 0;
-	rdpGdi* gdi = NULL;
 	size_t size = 0;
 	REGION16 region;
-	RECTANGLE_16 cmdRect = { 0 };
-	UINT32 nbRects = 0;
-	const RECTANGLE_16* rects = NULL;
+	RECTANGLE_16 cmdRect = WINPR_C_ARRAY_INIT;
 
 	if (!context || !cmd)
 		return FALSE;
 
-	gdi = context->gdi;
-	WLog_Print(
-	    gdi->log, WLOG_DEBUG,
-	    "destLeft %" PRIu32 " destTop %" PRIu32 " destRight %" PRIu32 " destBottom %" PRIu32 " "
-	    "bpp %" PRIu8 " flags %" PRIx8 " codecID %" PRIu16 " width %" PRIu16 " height %" PRIu16
-	    " length %" PRIu32 "",
-	    cmd->destLeft, cmd->destTop, cmd->destRight, cmd->destBottom, cmd->bmp.bpp, cmd->bmp.flags,
-	    cmd->bmp.codecID, cmd->bmp.width, cmd->bmp.height, cmd->bmp.bitmapDataLength);
+	rdpGdi* gdi = context->gdi;
+	if (!gdi)
+		return FALSE;
+
+	WLog_Print(gdi->log, WLOG_DEBUG,
+	           "destLeft %" PRIu32 " destTop %" PRIu32 " destRight %" PRIu32 " destBottom %" PRIu32
+	           " "
+	           "bpp %" PRIu8 " flags %" PRIx8 " codecID %s [0x%04" PRIu16 "] width %" PRIu16
+	           " height %" PRIu16 " length %" PRIu32 "",
+	           cmd->destLeft, cmd->destTop, cmd->destRight, cmd->destBottom, cmd->bmp.bpp,
+	           cmd->bmp.flags, freerdp_codec_id_to_str(cmd->bmp.codecID), cmd->bmp.codecID,
+	           cmd->bmp.width, cmd->bmp.height, cmd->bmp.bitmapDataLength);
 	region16_init(&region);
 
 	if (!intersect_rect(gdi, cmd, &cmdRect))
@@ -1102,14 +1161,16 @@ static BOOL gdi_surface_bits(rdpContext* context, const SURFACE_BITS_COMMAND* cm
 			if (!nsc_process_message(
 			        context->codecs->nsc, cmd->bmp.bpp, cmd->bmp.width, cmd->bmp.height,
 			        cmd->bmp.bitmapData, cmd->bmp.bitmapDataLength, gdi->primary_buffer, format,
-			        gdi->stride, cmdRect.left, cmdRect.top, cmdRect.right - cmdRect.left,
-			        cmdRect.bottom - cmdRect.top, FREERDP_FLIP_VERTICAL))
+			        gdi->stride, cmdRect.left, cmdRect.top,
+			        WINPR_ASSERTING_INT_CAST(UINT32, gdi->width),
+			        WINPR_ASSERTING_INT_CAST(UINT32, gdi->height), FREERDP_FLIP_VERTICAL))
 			{
 				WLog_ERR(TAG, "Failed to process NSCodec message");
 				goto out;
 			}
 
-			region16_union_rect(&region, &region, &cmdRect);
+			if (!region16_union_rect(&region, &region, &cmdRect))
+				goto out;
 			break;
 
 		case RDP_CODEC_ID_NONE:
@@ -1131,7 +1192,8 @@ static BOOL gdi_surface_bits(rdpContext* context, const SURFACE_BITS_COMMAND* cm
 				goto out;
 			}
 
-			region16_union_rect(&region, &region, &cmdRect);
+			if (!region16_union_rect(&region, &region, &cmdRect))
+				goto out;
 			break;
 
 		default:
@@ -1139,26 +1201,38 @@ static BOOL gdi_surface_bits(rdpContext* context, const SURFACE_BITS_COMMAND* cm
 			break;
 	}
 
-	if (!(rects = region16_rects(&region, &nbRects)))
-		goto out;
-
-	for (UINT32 i = 0; i < nbRects; i++)
 	{
-		UINT32 left = rects[i].left;
-		UINT32 top = rects[i].top;
-		UINT32 width = rects[i].right - rects[i].left;
-		UINT32 height = rects[i].bottom - rects[i].top;
-
-		if (!gdi_InvalidateRegion(gdi->primary->hdc, WINPR_ASSERTING_INT_CAST(int32_t, left),
-		                          WINPR_ASSERTING_INT_CAST(int32_t, top),
-		                          WINPR_ASSERTING_INT_CAST(int32_t, width),
-		                          WINPR_ASSERTING_INT_CAST(int32_t, height)))
-		{
-			WLog_ERR(TAG, "Failed to update invalid region");
+		UINT32 nbRects = 0;
+		const RECTANGLE_16* rects = region16_rects(&region, &nbRects);
+		if (!rects && (nbRects > 0))
 			goto out;
+
+		if (nbRects == 0)
+		{
+			const int32_t w = cmdRect.right - cmdRect.left;
+			const int32_t h = cmdRect.bottom - cmdRect.top;
+			if (!gdi_InvalidateRegion(gdi->primary->hdc, cmdRect.left, cmdRect.top, w, h))
+				goto out;
+		}
+		for (UINT32 i = 0; i < nbRects; i++)
+		{
+			const RECTANGLE_16* rect = &rects[i];
+
+			UINT32 left = rect->left;
+			UINT32 top = rect->top;
+			UINT32 width = rect->right - rect->left;
+			UINT32 height = rect->bottom - rect->top;
+
+			if (!gdi_InvalidateRegion(gdi->primary->hdc, WINPR_ASSERTING_INT_CAST(int32_t, left),
+			                          WINPR_ASSERTING_INT_CAST(int32_t, top),
+			                          WINPR_ASSERTING_INT_CAST(int32_t, width),
+			                          WINPR_ASSERTING_INT_CAST(int32_t, height)))
+			{
+				WLog_ERR(TAG, "Failed to update invalid region");
+				goto out;
+			}
 		}
 	}
-
 	result = TRUE;
 out:
 	region16_uninit(&region);
@@ -1172,16 +1246,13 @@ out:
 
 static void gdi_register_update_callbacks(rdpUpdate* update)
 {
-	rdpPrimaryUpdate* primary = NULL;
-	const rdpSettings* settings = NULL;
-
 	WINPR_ASSERT(update);
 	WINPR_ASSERT(update->context);
 
-	settings = update->context->settings;
+	const rdpSettings* settings = update->context->settings;
 	WINPR_ASSERT(settings);
 
-	primary = update->primary;
+	rdpPrimaryUpdate* primary = update->primary;
 	WINPR_ASSERT(primary);
 
 	if (freerdp_settings_get_bool(settings, FreeRDP_DeactivateClientDecoding))
@@ -1192,20 +1263,20 @@ static void gdi_register_update_callbacks(rdpUpdate* update)
 	primary->PatBlt = gdi_patblt;
 	primary->ScrBlt = gdi_scrblt;
 	primary->OpaqueRect = gdi_opaque_rect;
-	primary->DrawNineGrid = NULL;
-	primary->MultiDstBlt = NULL;
-	primary->MultiPatBlt = NULL;
-	primary->MultiScrBlt = NULL;
+	primary->DrawNineGrid = nullptr;
+	primary->MultiDstBlt = nullptr;
+	primary->MultiPatBlt = nullptr;
+	primary->MultiScrBlt = nullptr;
 	primary->MultiOpaqueRect = gdi_multi_opaque_rect;
-	primary->MultiDrawNineGrid = NULL;
+	primary->MultiDrawNineGrid = nullptr;
 	primary->LineTo = gdi_line_to;
 	primary->Polyline = gdi_polyline;
 	primary->MemBlt = gdi_memblt;
 	primary->Mem3Blt = gdi_mem3blt;
-	primary->SaveBitmap = NULL;
-	primary->GlyphIndex = NULL;
-	primary->FastIndex = NULL;
-	primary->FastGlyph = NULL;
+	primary->SaveBitmap = nullptr;
+	primary->GlyphIndex = nullptr;
+	primary->FastIndex = nullptr;
+	primary->FastGlyph = nullptr;
 	primary->PolygonSC = gdi_polygon_sc;
 	primary->PolygonCB = gdi_polygon_cb;
 	primary->EllipseSC = gdi_ellipse_sc;
@@ -1259,7 +1330,7 @@ static BOOL gdi_init_primary(rdpGdi* gdi, UINT32 stride, UINT32 format, BYTE* bu
 
 	gdi->stride = gdi->primary->bitmap->scanline;
 	gdi_SelectObject(gdi->primary->hdc, (HGDIOBJECT)gdi->primary->bitmap);
-	gdi->primary->org_bitmap = NULL;
+	gdi->primary->org_bitmap = nullptr;
 	gdi->primary_buffer = gdi->primary->bitmap->data;
 
 	if (!(gdi->primary->hdc->hwnd = (HGDI_WND)calloc(1, sizeof(GDI_WND))))
@@ -1272,7 +1343,7 @@ static BOOL gdi_init_primary(rdpGdi* gdi, UINT32 stride, UINT32 format, BYTE* bu
 	gdi->primary->hdc->hwnd->count = 32;
 
 	if (!(gdi->primary->hdc->hwnd->cinvalid =
-	          (HGDI_RGN)calloc(gdi->primary->hdc->hwnd->count, sizeof(GDI_RGN))))
+	          (GDI_RGN*)calloc(gdi->primary->hdc->hwnd->count, sizeof(GDI_RGN))))
 		goto fail_hwnd;
 
 	gdi->primary->hdc->hwnd->ninvalid = 0;
@@ -1288,7 +1359,7 @@ fail_bitmap:
 	gdi_DeleteDC(gdi->primary->hdc);
 fail_hdc:
 	free(gdi->primary);
-	gdi->primary = NULL;
+	gdi->primary = nullptr;
 fail_primary:
 	rdp_update_unlock(gdi->context->update);
 	return FALSE;
@@ -1296,7 +1367,7 @@ fail_primary:
 
 BOOL gdi_resize(rdpGdi* gdi, UINT32 width, UINT32 height)
 {
-	return gdi_resize_ex(gdi, width, height, 0, 0, NULL, NULL);
+	return gdi_resize_ex(gdi, width, height, 0, 0, nullptr, nullptr);
 }
 
 BOOL gdi_resize_ex(rdpGdi* gdi, UINT32 width, UINT32 height, UINT32 stride, UINT32 format,
@@ -1321,13 +1392,13 @@ BOOL gdi_resize_ex(rdpGdi* gdi, UINT32 width, UINT32 height, UINT32 stride, UINT
 	rdp_update_lock(gdi->context->update);
 
 	if (gdi->drawing == gdi->primary)
-		gdi->drawing = NULL;
+		gdi->drawing = nullptr;
 
 	gdi->width = (INT32)width;
 	gdi->height = (INT32)height;
 	gdi_bitmap_free_ex(gdi->primary);
-	gdi->primary = NULL;
-	gdi->primary_buffer = NULL;
+	gdi->primary = nullptr;
+	gdi->primary_buffer = nullptr;
 	return gdi_init_primary(gdi, stride, format, buffer, pfree, TRUE);
 }
 
@@ -1340,7 +1411,7 @@ BOOL gdi_resize_ex(rdpGdi* gdi, UINT32 width, UINT32 height, UINT32 stride, UINT
  */
 BOOL gdi_init(freerdp* instance, UINT32 format)
 {
-	return gdi_init_ex(instance, format, 0, NULL, winpr_aligned_free);
+	return gdi_init_ex(instance, format, 0, nullptr, winpr_aligned_free);
 }
 
 /**
@@ -1357,9 +1428,9 @@ BOOL gdi_init(freerdp* instance, UINT32 format)
 BOOL gdi_init_ex(freerdp* instance, UINT32 format, UINT32 stride, BYTE* buffer,
                  void (*pfree)(void*))
 {
-	rdpContext* context = NULL;
+	rdpContext* context = nullptr;
 	UINT32 SrcFormat = 0;
-	rdpGdi* gdi = NULL;
+	rdpGdi* gdi = nullptr;
 
 	WINPR_ASSERT(instance);
 
@@ -1422,8 +1493,8 @@ fail:
 
 void gdi_free(freerdp* instance)
 {
-	rdpGdi* gdi = NULL;
-	rdpContext* context = NULL;
+	rdpGdi* gdi = nullptr;
+	rdpContext* context = nullptr;
 
 	if (!instance || !instance->context)
 		return;
@@ -1439,31 +1510,35 @@ void gdi_free(freerdp* instance)
 
 	context = instance->context;
 	cache_free(context->cache);
-	context->cache = NULL;
-	instance->context->gdi = (rdpGdi*)NULL;
+	context->cache = nullptr;
+	instance->context->gdi = (rdpGdi*)nullptr;
 }
 
 BOOL gdi_send_suppress_output(rdpGdi* gdi, BOOL suppress)
 {
-	RECTANGLE_16 rect;
-	rdpSettings* settings = NULL;
-	rdpUpdate* update = NULL;
-
-	if (!gdi || !gdi->context->settings || !gdi->context->update)
+	if (!gdi || !gdi->context)
 		return FALSE;
 
 	if (gdi->suppressOutput == suppress)
 		return TRUE;
 
 	gdi->suppressOutput = suppress;
-	settings = gdi->context->settings;
-	update = gdi->context->update;
-	rect.left = 0;
-	rect.top = 0;
+
+	rdpContext* context = gdi->context;
+	rdpSettings* settings = context->settings;
+	WINPR_ASSERT(settings);
+
+	rdpUpdate* update = context->update;
+	WINPR_ASSERT(update);
 
 	const UINT32 w = freerdp_settings_get_uint32(settings, FreeRDP_DesktopWidth);
 	const UINT32 h = freerdp_settings_get_uint32(settings, FreeRDP_DesktopHeight);
-	rect.right = WINPR_ASSERTING_INT_CAST(UINT16, w);
-	rect.bottom = WINPR_ASSERTING_INT_CAST(UINT16, h);
-	return update->SuppressOutput(gdi->context, !suppress, &rect);
+
+	const RECTANGLE_16 rect = { .left = 0,
+		                        .top = 0,
+		                        .right = WINPR_ASSERTING_INT_CAST(UINT16, w),
+		                        .bottom = WINPR_ASSERTING_INT_CAST(UINT16, h) };
+
+	WINPR_ASSERT(update->SuppressOutput);
+	return update->SuppressOutput(context, !suppress, &rect);
 }

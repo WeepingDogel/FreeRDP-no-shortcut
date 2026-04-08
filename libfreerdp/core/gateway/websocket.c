@@ -42,7 +42,7 @@ BOOL websocket_context_mask_and_send(BIO* bio, wStream* sPacket, wStream* sDataP
                                      UINT32 maskingKey)
 {
 	const size_t len = Stream_Length(sDataPacket);
-	Stream_SetPosition(sDataPacket, 0);
+	Stream_ResetPosition(sDataPacket);
 
 	if (!Stream_EnsureRemainingCapacity(sPacket, len))
 		return FALSE;
@@ -71,17 +71,14 @@ BOOL websocket_context_mask_and_send(BIO* bio, wStream* sPacket, wStream* sDataP
 	const int status = websocket_write_all(bio, Stream_Buffer(sPacket), size);
 	Stream_Free(sPacket, TRUE);
 
-	if ((status < 0) || ((size_t)status != size))
-		return FALSE;
-
-	return TRUE;
+	return !((status < 0) || ((size_t)status != size));
 }
 
 wStream* websocket_context_packet_new(size_t len, WEBSOCKET_OPCODE opcode, UINT32* pMaskingKey)
 {
 	WINPR_ASSERT(pMaskingKey);
 	if (len > INT_MAX)
-		return NULL;
+		return nullptr;
 
 	size_t fullLen = 0;
 	if (len < 126)
@@ -91,12 +88,13 @@ wStream* websocket_context_packet_new(size_t len, WEBSOCKET_OPCODE opcode, UINT3
 	else
 		fullLen = len + 14; /* 2 byte "mini header" + 8 byte length + 4 byte masking key */
 
-	wStream* sWS = Stream_New(NULL, fullLen);
-	if (!sWS)
-		return NULL;
-
 	UINT32 maskingKey = 0;
-	winpr_RAND(&maskingKey, sizeof(maskingKey));
+	if (winpr_RAND(&maskingKey, sizeof(maskingKey)) < 0)
+		return nullptr;
+
+	wStream* sWS = Stream_New(nullptr, fullLen);
+	if (!sWS)
+		return nullptr;
 
 	Stream_Write_UINT8(sWS, (UINT8)(WEBSOCKET_FIN_BIT | opcode));
 	if (len < 126)
@@ -187,7 +185,7 @@ int websocket_context_write(websocket_context* context, BIO* bio, const BYTE* bu
 	if (isize < 0)
 		return -1;
 
-	wStream sbuffer = { 0 };
+	wStream sbuffer = WINPR_C_ARRAY_INIT;
 	wStream* s = Stream_StaticConstInit(&sbuffer, buf, (size_t)isize);
 	if (!websocket_context_write_wstream(context, bio, s, opcode))
 		return -2;
@@ -275,7 +273,7 @@ static BOOL websocket_reply_pong(BIO* bio, websocket_context* context, wStream* 
 	if (Stream_GetPosition(s) != 0)
 		return websocket_context_write_wstream(context, bio, s, WebsocketPongOpcode);
 
-	return websocket_reply_close(bio, context, NULL);
+	return websocket_reply_close(bio, context, nullptr);
 }
 
 static int websocket_handle_payload(BIO* bio, BYTE* pBuffer, size_t size,
@@ -310,7 +308,7 @@ static int websocket_handle_payload(BIO* bio, BYTE* pBuffer, size_t size,
 			if (encodingContext->payloadLength == 0)
 			{
 				websocket_reply_pong(bio, encodingContext, encodingContext->responseStreamBuffer);
-				Stream_SetPosition(encodingContext->responseStreamBuffer, 0);
+				Stream_ResetPosition(encodingContext->responseStreamBuffer);
 			}
 		}
 		break;
@@ -320,7 +318,7 @@ static int websocket_handle_payload(BIO* bio, BYTE* pBuffer, size_t size,
 			if (status < 0)
 				return status;
 			/* We don´t care about pong response data, discard. */
-			Stream_SetPosition(encodingContext->responseStreamBuffer, 0);
+			Stream_ResetPosition(encodingContext->responseStreamBuffer);
 		}
 		break;
 		case WebsocketCloseOpcode:
@@ -333,7 +331,7 @@ static int websocket_handle_payload(BIO* bio, BYTE* pBuffer, size_t size,
 			{
 				websocket_reply_close(bio, encodingContext, encodingContext->responseStreamBuffer);
 				encodingContext->closeSent = TRUE;
-				Stream_SetPosition(encodingContext->responseStreamBuffer, 0);
+				Stream_ResetPosition(encodingContext->responseStreamBuffer);
 			}
 		}
 		break;
@@ -343,7 +341,7 @@ static int websocket_handle_payload(BIO* bio, BYTE* pBuffer, size_t size,
 			status = websocket_read_wstream(bio, encodingContext);
 			if (status < 0)
 				return status;
-			Stream_SetPosition(encodingContext->responseStreamBuffer, 0);
+			Stream_ResetPosition(encodingContext->responseStreamBuffer);
 			break;
 	}
 	/* return how many bytes have been written to pBuffer.
@@ -354,7 +352,7 @@ static int websocket_handle_payload(BIO* bio, BYTE* pBuffer, size_t size,
 int websocket_context_read(websocket_context* encodingContext, BIO* bio, BYTE* pBuffer, size_t size)
 {
 	int status = 0;
-	int effectiveDataLen = 0;
+	size_t effectiveDataLen = 0;
 
 	WINPR_ASSERT(bio);
 	WINPR_ASSERT(pBuffer);
@@ -366,12 +364,13 @@ int websocket_context_read(websocket_context* encodingContext, BIO* bio, BYTE* p
 		{
 			case WebsocketStateOpcodeAndFin:
 			{
-				BYTE buffer[1] = { 0 };
+				BYTE buffer[1] = WINPR_C_ARRAY_INIT;
 
 				ERR_clear_error();
 				status = BIO_read(bio, (char*)buffer, sizeof(buffer));
 				if (status <= 0)
-					return (effectiveDataLen > 0 ? effectiveDataLen : status);
+					return (effectiveDataLen > 0 ? WINPR_ASSERTING_INT_CAST(int, effectiveDataLen)
+					                             : status);
 
 				encodingContext->opcode = buffer[0];
 				if (((encodingContext->opcode & 0xf) != WebsocketContinuationOpcode) &&
@@ -382,12 +381,13 @@ int websocket_context_read(websocket_context* encodingContext, BIO* bio, BYTE* p
 			break;
 			case WebsocketStateLengthAndMasking:
 			{
-				BYTE buffer[1] = { 0 };
+				BYTE buffer[1] = WINPR_C_ARRAY_INIT;
 
 				ERR_clear_error();
 				status = BIO_read(bio, (char*)buffer, sizeof(buffer));
 				if (status <= 0)
-					return (effectiveDataLen > 0 ? effectiveDataLen : status);
+					return (effectiveDataLen > 0 ? WINPR_ASSERTING_INT_CAST(int, effectiveDataLen)
+					                             : status);
 
 				encodingContext->masking = ((buffer[0] & WEBSOCKET_MASK_BIT) == WEBSOCKET_MASK_BIT);
 				encodingContext->lengthAndMaskPosition = 0;
@@ -408,7 +408,7 @@ int websocket_context_read(websocket_context* encodingContext, BIO* bio, BYTE* p
 			case WebsocketStateShortLength:
 			case WebsocketStateLongLength:
 			{
-				BYTE buffer[1] = { 0 };
+				BYTE buffer[1] = WINPR_C_ARRAY_INIT;
 				const BYTE lenLength =
 				    (encodingContext->state == WebsocketStateShortLength ? 2 : 8);
 				while (encodingContext->lengthAndMaskPosition < lenLength)
@@ -416,11 +416,15 @@ int websocket_context_read(websocket_context* encodingContext, BIO* bio, BYTE* p
 					ERR_clear_error();
 					status = BIO_read(bio, (char*)buffer, sizeof(buffer));
 					if (status <= 0)
-						return (effectiveDataLen > 0 ? effectiveDataLen : status);
-
+						return (effectiveDataLen > 0
+						            ? WINPR_ASSERTING_INT_CAST(int, effectiveDataLen)
+						            : status);
+					if (status > UINT8_MAX)
+						return -1;
 					encodingContext->payloadLength =
 					    (encodingContext->payloadLength) << 8 | buffer[0];
-					encodingContext->lengthAndMaskPosition += status;
+					encodingContext->lengthAndMaskPosition +=
+					    WINPR_ASSERTING_INT_CAST(BYTE, status);
 				}
 				encodingContext->state =
 				    (encodingContext->masking ? WebSocketStateMaskingKey : WebSocketStatePayload);
@@ -436,12 +440,13 @@ int websocket_context_read(websocket_context* encodingContext, BIO* bio, BYTE* p
 			{
 				status = websocket_handle_payload(bio, pBuffer, size, encodingContext);
 				if (status < 0)
-					return (effectiveDataLen > 0 ? effectiveDataLen : status);
+					return (effectiveDataLen > 0 ? WINPR_ASSERTING_INT_CAST(int, effectiveDataLen)
+					                             : status);
 
-				effectiveDataLen += status;
+				effectiveDataLen += WINPR_ASSERTING_INT_CAST(size_t, status);
 
-				if ((size_t)status >= size)
-					return effectiveDataLen;
+				if (WINPR_ASSERTING_INT_CAST(size_t, status) >= size)
+					return WINPR_ASSERTING_INT_CAST(int, effectiveDataLen);
 				pBuffer += status;
 				size -= WINPR_ASSERTING_INT_CAST(size_t, status);
 			}
@@ -459,7 +464,7 @@ websocket_context* websocket_context_new(void)
 	if (!context)
 		goto fail;
 
-	context->responseStreamBuffer = Stream_New(NULL, 1024);
+	context->responseStreamBuffer = Stream_New(nullptr, 1024);
 	if (!context->responseStreamBuffer)
 		goto fail;
 
@@ -469,7 +474,7 @@ websocket_context* websocket_context_new(void)
 	return context;
 fail:
 	websocket_context_free(context);
-	return NULL;
+	return nullptr;
 }
 
 void websocket_context_free(websocket_context* context)

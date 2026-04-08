@@ -27,16 +27,24 @@ set(${MODULE_PREFIX}_SRCS
     pcap.c
     profiler.c
     ringbuffer.c
+    platform_signal.h
     signal.c
     string.c
     gfx.c
     drdynvc.c
     smartcard_operations.c
+    smartcard_pack.h
     smartcard_pack.c
     smartcard_call.c
     stopwatch.c
     http.c
 )
+
+if(WIN32)
+  list(APPEND ${MODULE_PREFIX}_SRCS signal_win32.c)
+else()
+  list(APPEND ${MODULE_PREFIX}_SRCS signal_posix.c)
+endif()
 
 freerdp_module_add(${${MODULE_PREFIX}_SRCS})
 
@@ -52,6 +60,7 @@ check_library_exists(m pow "" HAVE_LIB_M)
 
 if(HAVE_LIB_M)
   freerdp_library_add(m)
+  freerdp_pc_add_library_private("m")
 endif()
 
 if(BUILD_TESTING_INTERNAL OR BUILD_TESTING)

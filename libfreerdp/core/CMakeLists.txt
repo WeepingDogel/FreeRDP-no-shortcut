@@ -149,6 +149,8 @@ set(${MODULE_PREFIX}_SRCS
     rdstls.h
     aad.c
     aad.h
+    timer.c
+    timer.h
 )
 
 set(${MODULE_PREFIX}_SRCS ${${MODULE_PREFIX}_SRCS} ${${MODULE_PREFIX}_GATEWAY_SRCS})
@@ -161,6 +163,7 @@ if(WIN32)
 endif()
 
 freerdp_library_add(${OPENSSL_LIBRARIES})
+freerdp_pc_add_requires_private("libssl")
 
 if(BUILD_TESTING_INTERNAL OR BUILD_TESTING)
   add_subdirectory(test)

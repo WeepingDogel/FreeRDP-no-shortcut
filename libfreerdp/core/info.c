@@ -37,8 +37,8 @@
 
 #define TAG FREERDP_TAG("core.info")
 
-#define logonInfoV2Size (2 + 4 + 4 + 4 + 4)
-#define logonInfoV2ReservedSize 558
+#define logonInfoV2Size (2u + 4u + 4u + 4u + 4u)
+#define logonInfoV2ReservedSize 558u
 #define logonInfoV2TotalSize (logonInfoV2Size + logonInfoV2ReservedSize)
 
 static const char* INFO_TYPE_LOGON_STRINGS[4] = { "Logon Info V1", "Logon Info V2",
@@ -78,9 +78,9 @@ static BOOL rdp_read_info_null_string(rdpSettings* settings, FreeRDP_Settings_Ke
                                       const char* what, UINT32 flags, wStream* s, size_t cbLen,
                                       size_t max)
 {
-	const BOOL unicode = (flags & INFO_UNICODE) ? TRUE : FALSE;
+	const BOOL unicode = (flags & INFO_UNICODE) != 0;
 
-	if (!freerdp_settings_set_string(settings, id, NULL))
+	if (!freerdp_settings_set_string(settings, id, nullptr))
 		return FALSE;
 
 	if (!Stream_CheckAndLogRequiredLength(TAG, s, (size_t)(cbLen)))
@@ -119,13 +119,13 @@ static BOOL rdp_read_info_null_string(rdpSettings* settings, FreeRDP_Settings_Ke
 
 static char* rdp_info_package_flags_description(UINT32 flags)
 {
-	char* result = NULL;
+	char* result = nullptr;
 	size_t maximum_size = 1 + MAX_LABEL_LENGTH * ARRAYSIZE(info_flags);
 
 	result = calloc(maximum_size, sizeof(char));
 
 	if (!result)
-		return 0;
+		return nullptr;
 
 	for (size_t i = 0; i < ARRAYSIZE(info_flags); i++)
 	{
@@ -141,10 +141,10 @@ static char* rdp_info_package_flags_description(UINT32 flags)
 
 static BOOL rdp_compute_client_auto_reconnect_cookie(rdpRdp* rdp)
 {
-	BYTE ClientRandom[CLIENT_RANDOM_LENGTH] = { 0 };
-	BYTE AutoReconnectRandom[32] = { 0 };
-	ARC_SC_PRIVATE_PACKET* serverCookie = NULL;
-	ARC_CS_PRIVATE_PACKET* clientCookie = NULL;
+	BYTE ClientRandom[CLIENT_RANDOM_LENGTH] = WINPR_C_ARRAY_INIT;
+	BYTE AutoReconnectRandom[32] = WINPR_C_ARRAY_INIT;
+	ARC_SC_PRIVATE_PACKET* serverCookie = nullptr;
+	ARC_CS_PRIVATE_PACKET* clientCookie = nullptr;
 
 	WINPR_ASSERT(rdp);
 	rdpSettings* settings = rdp->settings;
@@ -178,8 +178,8 @@ static BOOL rdp_compute_client_auto_reconnect_cookie(rdpRdp* rdp)
 
 static BOOL rdp_read_server_auto_reconnect_cookie(rdpRdp* rdp, wStream* s, logon_info_ex* info)
 {
-	BYTE* p = NULL;
-	ARC_SC_PRIVATE_PACKET* autoReconnectCookie = NULL;
+	BYTE* p = nullptr;
+	ARC_SC_PRIVATE_PACKET* autoReconnectCookie = nullptr;
 	rdpSettings* settings = rdp->settings;
 	autoReconnectCookie = settings->ServerAutoReconnectCookie;
 
@@ -212,7 +212,7 @@ static BOOL rdp_read_server_auto_reconnect_cookie(rdpRdp* rdp, wStream* s, logon
 
 	if ((settings->PrintReconnectCookie))
 	{
-		char* base64 = NULL;
+		char* base64 = nullptr;
 		base64 = crypto_base64_encode((BYTE*)autoReconnectCookie, sizeof(ARC_SC_PRIVATE_PACKET));
 		WLog_INFO(TAG, "Reconnect-cookie: %s", base64);
 		free(base64);
@@ -228,7 +228,7 @@ static BOOL rdp_read_server_auto_reconnect_cookie(rdpRdp* rdp, wStream* s, logon
 
 static BOOL rdp_read_client_auto_reconnect_cookie(rdpRdp* rdp, wStream* s)
 {
-	ARC_CS_PRIVATE_PACKET* autoReconnectCookie = NULL;
+	ARC_CS_PRIVATE_PACKET* autoReconnectCookie = nullptr;
 	rdpSettings* settings = rdp->settings;
 	autoReconnectCookie = settings->ClientAutoReconnectCookie;
 
@@ -249,9 +249,9 @@ static BOOL rdp_read_client_auto_reconnect_cookie(rdpRdp* rdp, wStream* s)
 
 static BOOL rdp_write_client_auto_reconnect_cookie(rdpRdp* rdp, wStream* s)
 {
-	BYTE* p = NULL;
-	ARC_CS_PRIVATE_PACKET* autoReconnectCookie = NULL;
-	rdpSettings* settings = NULL;
+	BYTE* p = nullptr;
+	ARC_CS_PRIVATE_PACKET* autoReconnectCookie = nullptr;
+	rdpSettings* settings = nullptr;
 
 	WINPR_ASSERT(rdp);
 
@@ -289,7 +289,7 @@ static BOOL rdp_write_client_auto_reconnect_cookie(rdpRdp* rdp, wStream* s)
 static size_t rdp_get_client_address_max_size(const rdpRdp* rdp)
 {
 	UINT32 version = 0;
-	rdpSettings* settings = NULL;
+	rdpSettings* settings = nullptr;
 
 	WINPR_ASSERT(rdp);
 
@@ -325,7 +325,7 @@ static BOOL rdp_read_extended_info_packet(rdpRdp* rdp, wStream* s)
 	Stream_Read_UINT16(s, clientAddressFamily); /* clientAddressFamily (2 bytes) */
 	Stream_Read_UINT16(s, cbClientAddress);     /* cbClientAddress (2 bytes) */
 
-	settings->IPv6Enabled = (clientAddressFamily == ADDRESS_FAMILY_INET6 ? TRUE : FALSE);
+	settings->IPv6Enabled = ((clientAddressFamily == ADDRESS_FAMILY_INET6));
 
 	if (!rdp_read_info_null_string(settings, FreeRDP_ClientAddress, "cbClientAddress", INFO_UNICODE,
 	                               s, cbClientAddress, rdp_get_client_address_max_size(rdp)))
@@ -436,7 +436,7 @@ static BOOL rdp_read_extended_info_packet(rdpRdp* rdp, wStream* s)
 		{
 			WLog_WARN(TAG,
 			          "[MS-RDPBCGR] 2.2.1.11.1.1.1 Extended Info Packet "
-			          "(TS_EXTENDED_INFO_PACKET)::dynamicDaylightTimeDisabled value %" PRIu16
+			          "(TS_EXTENDED_INFO_PACKET)::dynamicDaylightTimeDisabled value %d"
 			          " not allowed in [0,1]",
 			          settings->DynamicDaylightTimeDisabled);
 			return FALSE;
@@ -465,7 +465,7 @@ static BOOL rdp_write_extended_info_packet(rdpRdp* rdp, wStream* s)
 	BOOL ret = FALSE;
 	size_t cbClientAddress = 0;
 	const size_t cbClientAddressMax = rdp_get_client_address_max_size(rdp);
-	WCHAR* clientDir = NULL;
+	WCHAR* clientDir = nullptr;
 	size_t cbClientDir = 0;
 	const size_t cbClientDirMax = 512;
 	UINT16 cbAutoReconnectCookie = 0;
@@ -536,7 +536,7 @@ static BOOL rdp_write_extended_info_packet(rdpRdp* rdp, wStream* s)
 	if (!Stream_EnsureRemainingCapacity(s, 4ull + cbClientAddress + 2ull + cbClientDir))
 		goto fail;
 
-	Stream_Write_UINT16(s, clientAddressFamily); /* clientAddressFamily (2 bytes) */
+	Stream_Write_UINT16(s, clientAddressFamily);     /* clientAddressFamily (2 bytes) */
 	Stream_Write_UINT16(s, (UINT16)cbClientAddress); /* cbClientAddress (2 bytes) */
 
 	Stream_Write(s, clientAddress, cbClientAddress); /* clientAddress */
@@ -600,10 +600,10 @@ static BOOL rdp_read_info_string(rdpSettings* settings, FreeRDP_Settings_Keys_St
 		BYTE b[2];
 	} terminator;
 
-	const BOOL unicode = (flags & INFO_UNICODE) ? TRUE : FALSE;
+	const BOOL unicode = (flags & INFO_UNICODE) != 0;
 	const size_t nullSize = unicode ? sizeof(WCHAR) : sizeof(CHAR);
 
-	if (!freerdp_settings_set_string(settings, id, NULL))
+	if (!freerdp_settings_set_string(settings, id, nullptr))
 		return FALSE;
 
 	if (!Stream_CheckAndLogRequiredLength(TAG, s, (size_t)(cbLenNonNull + nullSize)))
@@ -644,7 +644,9 @@ static BOOL rdp_read_info_string(rdpSettings* settings, FreeRDP_Settings_Keys_St
 	if (terminator.w != L'\0')
 	{
 		WLog_ERR(TAG, "protocol error: Domain must be null terminated");
-		(void)freerdp_settings_set_string(settings, id, NULL);
+		if (!freerdp_settings_set_string(settings, id, nullptr))
+			WLog_ERR(TAG, "freerdp_settings_set_string(settings, id=%d, nullptr) failed", id);
+
 		return FALSE;
 	}
 
@@ -668,23 +670,23 @@ static BOOL rdp_read_info_packet(rdpRdp* rdp, wStream* s, UINT16 tpktlength)
 	UINT32 CompressionLevel = 0;
 	rdpSettings* settings = rdp->settings;
 
-	if (!Stream_CheckAndLogRequiredLength(TAG, s, 18))
+	if (!Stream_CheckAndLogRequiredLengthWLog(rdp->log, s, 18))
 		return FALSE;
 
 	Stream_Read_UINT32(s, settings->KeyboardCodePage); /* CodePage (4 bytes ) */
 	Stream_Read_UINT32(s, flags);                      /* flags (4 bytes) */
-	settings->AudioCapture = ((flags & INFO_AUDIOCAPTURE) ? TRUE : FALSE);
-	settings->AudioPlayback = ((flags & INFO_NOAUDIOPLAYBACK) ? FALSE : TRUE);
-	settings->AutoLogonEnabled = ((flags & INFO_AUTOLOGON) ? TRUE : FALSE);
-	settings->RemoteApplicationMode = ((flags & INFO_RAIL) ? TRUE : FALSE);
-	settings->HiDefRemoteApp = ((flags & INFO_HIDEF_RAIL_SUPPORTED) ? TRUE : FALSE);
-	settings->RemoteConsoleAudio = ((flags & INFO_REMOTECONSOLEAUDIO) ? TRUE : FALSE);
-	settings->CompressionEnabled = ((flags & INFO_COMPRESSION) ? TRUE : FALSE);
-	settings->LogonNotify = ((flags & INFO_LOGONNOTIFY) ? TRUE : FALSE);
-	settings->MouseHasWheel = ((flags & INFO_MOUSE_HAS_WHEEL) ? TRUE : FALSE);
-	settings->DisableCtrlAltDel = ((flags & INFO_DISABLECTRLALTDEL) ? TRUE : FALSE);
-	settings->ForceEncryptedCsPdu = ((flags & INFO_FORCE_ENCRYPTED_CS_PDU) ? TRUE : FALSE);
-	settings->PasswordIsSmartcardPin = ((flags & INFO_PASSWORD_IS_SC_PIN) ? TRUE : FALSE);
+	settings->AudioCapture = ((flags & INFO_AUDIOCAPTURE) != 0);
+	settings->AudioPlayback = (!(flags & INFO_NOAUDIOPLAYBACK));
+	settings->AutoLogonEnabled = ((flags & INFO_AUTOLOGON) != 0);
+	settings->RemoteApplicationMode = ((flags & INFO_RAIL) != 0);
+	settings->HiDefRemoteApp = ((flags & INFO_HIDEF_RAIL_SUPPORTED) != 0);
+	settings->RemoteConsoleAudio = ((flags & INFO_REMOTECONSOLEAUDIO) != 0);
+	settings->CompressionEnabled = ((flags & INFO_COMPRESSION) != 0);
+	settings->LogonNotify = ((flags & INFO_LOGONNOTIFY) != 0);
+	settings->MouseHasWheel = ((flags & INFO_MOUSE_HAS_WHEEL) != 0);
+	settings->DisableCtrlAltDel = ((flags & INFO_DISABLECTRLALTDEL) != 0);
+	settings->ForceEncryptedCsPdu = ((flags & INFO_FORCE_ENCRYPTED_CS_PDU) != 0);
+	settings->PasswordIsSmartcardPin = ((flags & INFO_PASSWORD_IS_SC_PIN) != 0);
 
 	if (flags & INFO_COMPRESSION)
 	{
@@ -730,7 +732,7 @@ static BOOL rdp_read_info_packet(rdpRdp* rdp, wStream* s, UINT16 tpktlength)
 	}
 
 	const size_t xrem = Stream_GetRemainingLength(s);
-	if (!tpkt_ensure_stream_consumed(s, tpktlength))
+	if (!tpkt_ensure_stream_consumed(rdp->log, s, tpktlength))
 		Stream_Seek(s, xrem);
 	return TRUE;
 }
@@ -744,18 +746,18 @@ static BOOL rdp_write_info_packet(rdpRdp* rdp, wStream* s)
 {
 	BOOL ret = FALSE;
 	UINT32 flags = 0;
-	WCHAR* domainW = NULL;
+	WCHAR* domainW = nullptr;
 	size_t cbDomain = 0;
-	WCHAR* userNameW = NULL;
+	WCHAR* userNameW = nullptr;
 	size_t cbUserName = 0;
-	WCHAR* passwordW = NULL;
+	WCHAR* passwordW = nullptr;
 	size_t cbPassword = 0;
-	WCHAR* alternateShellW = NULL;
+	WCHAR* alternateShellW = nullptr;
 	size_t cbAlternateShell = 0;
-	WCHAR* workingDirW = NULL;
+	WCHAR* workingDirW = nullptr;
 	size_t cbWorkingDir = 0;
 	BOOL usedPasswordCookie = FALSE;
-	rdpSettings* settings = NULL;
+	rdpSettings* settings = nullptr;
 
 	WINPR_ASSERT(rdp);
 	settings = rdp->settings;
@@ -786,7 +788,10 @@ static BOOL rdp_write_info_packet(rdpRdp* rdp, wStream* s)
 	if (settings->RemoteApplicationMode)
 	{
 		if (settings->HiDefRemoteApp)
-			flags |= INFO_HIDEF_RAIL_SUPPORTED;
+		{
+			if (settings->RdpVersion >= RDP_VERSION_5_PLUS)
+				flags |= INFO_HIDEF_RAIL_SUPPORTED;
+		}
 
 		flags |= INFO_RAIL;
 	}
@@ -833,74 +838,80 @@ static BOOL rdp_write_info_packet(rdpRdp* rdp, wStream* s)
 	}
 	cbUserName *= sizeof(WCHAR);
 
-	const char* pin = "*";
-	if (!settings->RemoteAssistanceMode)
 	{
-		/* Ignore redirection password if we´re using smartcard and have the pin as password */
-		if (((flags & INFO_PASSWORD_IS_SC_PIN) == 0) && settings->RedirectionPassword &&
-		    (settings->RedirectionPasswordLength > 0))
+		const char* pin = "*";
+		if (!settings->RemoteAssistanceMode)
 		{
-			union
+			/* Ignore redirection password if we´re using smartcard and have the pin as password */
+			if (((flags & INFO_PASSWORD_IS_SC_PIN) == 0) && settings->RedirectionPassword &&
+			    (settings->RedirectionPasswordLength > 0))
 			{
-				BYTE* bp;
-				WCHAR* wp;
-			} ptrconv;
+				union
+				{
+					BYTE* bp;
+					WCHAR* wp;
+				} ptrconv;
 
-			if (settings->RedirectionPasswordLength > UINT16_MAX)
+				if (settings->RedirectionPasswordLength > UINT16_MAX)
+				{
+					WLog_ERR(TAG, "RedirectionPasswordLength > UINT16_MAX");
+					goto fail;
+				}
+				usedPasswordCookie = TRUE;
+
+				ptrconv.bp = settings->RedirectionPassword;
+				passwordW = ptrconv.wp;
+				cbPassword = (UINT16)settings->RedirectionPasswordLength;
+			}
+			else
+				pin = freerdp_settings_get_string(settings, FreeRDP_Password);
+		}
+
+		if (!usedPasswordCookie && pin)
+		{
+			passwordW = ConvertUtf8ToWCharAlloc(pin, &cbPassword);
+			if (cbPassword > UINT16_MAX / sizeof(WCHAR))
 			{
-				WLog_ERR(TAG, "RedirectionPasswordLength > UINT16_MAX");
+				WLog_ERR(TAG, "cbPassword > UINT16_MAX");
 				goto fail;
 			}
-			usedPasswordCookie = TRUE;
-
-			ptrconv.bp = settings->RedirectionPassword;
-			passwordW = ptrconv.wp;
-			cbPassword = (UINT16)settings->RedirectionPasswordLength;
+			cbPassword = (UINT16)cbPassword * sizeof(WCHAR);
 		}
+	}
+
+	{
+		const char* altShell = nullptr;
+		if (!settings->RemoteAssistanceMode)
+			altShell = freerdp_settings_get_string(settings, FreeRDP_AlternateShell);
+		else if (settings->RemoteAssistancePassStub)
+			altShell = "*"; /* This field MUST be filled with "*" */
 		else
-			pin = freerdp_settings_get_string(settings, FreeRDP_Password);
+			altShell = freerdp_settings_get_string(settings, FreeRDP_RemoteAssistancePassword);
+
+		if (altShell && strlen(altShell) > 0)
+		{
+			alternateShellW = ConvertUtf8ToWCharAlloc(altShell, &cbAlternateShell);
+			if (!alternateShellW)
+			{
+				WLog_ERR(TAG, "alternateShellW == nullptr");
+				goto fail;
+			}
+			if (cbAlternateShell > (UINT16_MAX / sizeof(WCHAR)))
+			{
+				WLog_ERR(TAG, "cbAlternateShell > UINT16_MAX");
+				goto fail;
+			}
+			cbAlternateShell = (UINT16)cbAlternateShell * sizeof(WCHAR);
+		}
 	}
 
-	if (!usedPasswordCookie && pin)
 	{
-		passwordW = ConvertUtf8ToWCharAlloc(pin, &cbPassword);
-		if (cbPassword > UINT16_MAX / sizeof(WCHAR))
-		{
-			WLog_ERR(TAG, "cbPassword > UINT16_MAX");
-			goto fail;
-		}
-		cbPassword = (UINT16)cbPassword * sizeof(WCHAR);
+		FreeRDP_Settings_Keys_String inputId = FreeRDP_RemoteAssistanceSessionId;
+		if (!freerdp_settings_get_bool(settings, FreeRDP_RemoteAssistanceMode))
+			inputId = FreeRDP_ShellWorkingDirectory;
+
+		workingDirW = freerdp_settings_get_string_as_utf16(settings, inputId, &cbWorkingDir);
 	}
-
-	const char* altShell = NULL;
-	if (!settings->RemoteAssistanceMode)
-		altShell = freerdp_settings_get_string(settings, FreeRDP_AlternateShell);
-	else if (settings->RemoteAssistancePassStub)
-		altShell = "*"; /* This field MUST be filled with "*" */
-	else
-		altShell = freerdp_settings_get_string(settings, FreeRDP_RemoteAssistancePassword);
-
-	if (altShell && strlen(altShell) > 0)
-	{
-		alternateShellW = ConvertUtf8ToWCharAlloc(altShell, &cbAlternateShell);
-		if (!alternateShellW)
-		{
-			WLog_ERR(TAG, "alternateShellW == NULL");
-			goto fail;
-		}
-		if (cbAlternateShell > (UINT16_MAX / sizeof(WCHAR)))
-		{
-			WLog_ERR(TAG, "cbAlternateShell > UINT16_MAX");
-			goto fail;
-		}
-		cbAlternateShell = (UINT16)cbAlternateShell * sizeof(WCHAR);
-	}
-
-	FreeRDP_Settings_Keys_String inputId = FreeRDP_RemoteAssistanceSessionId;
-	if (!freerdp_settings_get_bool(settings, FreeRDP_RemoteAssistanceMode))
-		inputId = FreeRDP_ShellWorkingDirectory;
-
-	workingDirW = freerdp_settings_get_string_as_utf16(settings, inputId, &cbWorkingDir);
 	if (cbWorkingDir > (UINT16_MAX / sizeof(WCHAR)))
 	{
 		WLog_ERR(TAG, "cbWorkingDir > UINT16_MAX");
@@ -1013,10 +1024,10 @@ BOOL rdp_recv_client_info(rdpRdp* rdp, wStream* s)
 
 BOOL rdp_send_client_info(rdpRdp* rdp)
 {
-	wStream* s = NULL;
+	UINT16 sec_flags = SEC_INFO_PKT;
+	wStream* s = nullptr;
 	WINPR_ASSERT(rdp);
-	rdp->sec_flags |= SEC_INFO_PKT;
-	s = rdp_send_stream_init(rdp);
+	s = rdp_send_stream_init(rdp, &sec_flags);
 
 	if (!s)
 	{
@@ -1029,7 +1040,7 @@ BOOL rdp_send_client_info(rdpRdp* rdp)
 		Stream_Release(s);
 		return FALSE;
 	}
-	return rdp_send(rdp, s, MCS_GLOBAL_CHANNEL_ID);
+	return rdp_send(rdp, s, MCS_GLOBAL_CHANNEL_ID, sec_flags);
 }
 
 static void rdp_free_logon_info(logon_info* info)
@@ -1039,7 +1050,7 @@ static void rdp_free_logon_info(logon_info* info)
 	free(info->domain);
 	free(info->username);
 
-	const logon_info empty = { 0 };
+	const logon_info empty = WINPR_C_ARRAY_INIT;
 	*info = empty;
 }
 
@@ -1047,7 +1058,7 @@ static BOOL rdp_info_read_string(const char* what, wStream* s, size_t size, size
                                  BOOL skipMax, char** dst)
 {
 	WINPR_ASSERT(dst);
-	*dst = NULL;
+	*dst = nullptr;
 
 	if (size == 0)
 	{
@@ -1058,7 +1069,7 @@ static BOOL rdp_info_read_string(const char* what, wStream* s, size_t size, size
 
 	if (((size % sizeof(WCHAR)) != 0) || (size > max))
 	{
-		WLog_ERR(TAG, "protocol error: invalid %s value: %" PRIu32 "", what, size);
+		WLog_ERR(TAG, "protocol error: invalid %s value: %" PRIuz "", what, size);
 		return FALSE;
 	}
 
@@ -1139,7 +1150,7 @@ static BOOL rdp_recv_logon_info_v2(rdpRdp* rdp, wStream* s, logon_info* info)
 	Stream_Read_UINT16(s, Version); /* Version (2 bytes) */
 	if (Version != SAVE_SESSION_PDU_VERSION_ONE)
 	{
-		WLog_WARN(TAG, "LogonInfoV2::Version expected %" PRIu16 " bytes, got %" PRIu16,
+		WLog_WARN(TAG, "LogonInfoV2::Version expected %d bytes, got %" PRIu16,
 		          SAVE_SESSION_PDU_VERSION_ONE, Version);
 		return FALSE;
 	}
@@ -1187,24 +1198,26 @@ static BOOL rdp_recv_logon_info_v2(rdpRdp* rdp, wStream* s, logon_info* info)
 	 * unless it has actual data in it ignore it.
 	 * if there is unexpected data, print a warning and dump the contents
 	 */
-	const size_t rem = Stream_GetRemainingLength(s);
-	if (rem > 0)
 	{
-		BOOL warn = FALSE;
-		const char* str = Stream_ConstPointer(s);
-		for (size_t x = 0; x < rem; x++)
+		const size_t rem = Stream_GetRemainingLength(s);
+		if (rem > 0)
 		{
-			if (str[x] != '\0')
-				warn = TRUE;
-		}
-		if (warn)
-		{
-			WLog_WARN(TAG, "unexpected padding of %" PRIuz " bytes, data not '\0'", rem);
-			winpr_HexDump(TAG, WLOG_TRACE, str, rem);
-		}
+			BOOL warn = FALSE;
+			const char* str = Stream_ConstPointer(s);
+			for (size_t x = 0; x < rem; x++)
+			{
+				if (str[x] != '\0')
+					warn = TRUE;
+			}
+			if (warn)
+			{
+				WLog_WARN(TAG, "unexpected padding of %" PRIuz " bytes, data not '\\0'", rem);
+				winpr_HexDump(TAG, WLOG_TRACE, str, rem);
+			}
 
-		if (!Stream_SafeSeek(s, rem))
-			goto fail;
+			if (!Stream_SafeSeek(s, rem))
+				goto fail;
+		}
 	}
 
 	WLog_DBG(TAG, "LogonInfoV2: SessionId: 0x%08" PRIX32 " UserName: [%s] Domain: [%s]",
@@ -1227,7 +1240,7 @@ static BOOL rdp_recv_logon_plain_notify(rdpRdp* rdp, wStream* s)
 
 static BOOL rdp_recv_logon_error_info(rdpRdp* rdp, wStream* s, logon_info_ex* info)
 {
-	freerdp* instance = NULL;
+	freerdp* instance = nullptr;
 	UINT32 errorNotificationType = 0;
 	UINT32 errorNotificationData = 0;
 
@@ -1246,7 +1259,13 @@ static BOOL rdp_recv_logon_error_info(rdpRdp* rdp, wStream* s, logon_info_ex* in
 	Stream_Read_UINT32(s, errorNotificationData); /* errorNotificationData (4 bytes) */
 	WLog_DBG(TAG, "LogonErrorInfo: Data: 0x%08" PRIX32 " Type: 0x%08" PRIX32 "",
 	         errorNotificationData, errorNotificationType);
-	IFCALL(instance->LogonErrorInfo, instance, errorNotificationData, errorNotificationType);
+	if (instance->LogonErrorInfo)
+	{
+		const int rc =
+		    instance->LogonErrorInfo(instance, errorNotificationData, errorNotificationType);
+		if (rc < 0)
+			return FALSE;
+	}
 	info->ErrorNotificationType = errorNotificationType;
 	info->ErrorNotificationData = errorNotificationData;
 	return TRUE;
@@ -1326,8 +1345,8 @@ BOOL rdp_recv_save_session_info(rdpRdp* rdp, wStream* s)
 {
 	UINT32 infoType = 0;
 	BOOL status = 0;
-	logon_info logonInfo = { 0 };
-	logon_info_ex logonInfoEx = { 0 };
+	logon_info logonInfo = WINPR_C_ARRAY_INIT;
+	logon_info_ex logonInfoEx = WINPR_C_ARRAY_INIT;
 	rdpContext* context = rdp->context;
 	rdpUpdate* update = rdp->context->update;
 
@@ -1360,7 +1379,7 @@ BOOL rdp_recv_save_session_info(rdpRdp* rdp, wStream* s)
 			status = rdp_recv_logon_plain_notify(rdp, s);
 
 			if (status && update->SaveSessionInfo)
-				status = update->SaveSessionInfo(context, infoType, NULL);
+				status = update->SaveSessionInfo(context, infoType, nullptr);
 
 			break;
 
@@ -1436,7 +1455,7 @@ static BOOL rdp_write_logon_info_v1(wStream* s, logon_info* info)
 	return TRUE;
 }
 
-static BOOL rdp_write_logon_info_v2(wStream* s, logon_info* info)
+static BOOL rdp_write_logon_info_v2(wStream* s, const logon_info* info)
 {
 	size_t domainLen = 0;
 	size_t usernameLen = 0;
@@ -1451,11 +1470,14 @@ static BOOL rdp_write_logon_info_v2(wStream* s, logon_info* info)
 	 */
 	Stream_Write_UINT32(s, logonInfoV2Size);
 	Stream_Write_UINT32(s, info->sessionId);
-	domainLen = strnlen(info->domain, UINT32_MAX);
+	if (info->domain)
+		domainLen = strnlen(info->domain, 256); /* lmcons.h UNLEN */
 	if (domainLen >= UINT32_MAX / sizeof(WCHAR))
 		return FALSE;
 	Stream_Write_UINT32(s, (UINT32)(domainLen + 1) * sizeof(WCHAR));
-	usernameLen = strnlen(info->username, UINT32_MAX);
+
+	if (info->username)
+		usernameLen = strnlen(info->username, 256); /* lmcons.h UNLEN */
 	if (usernameLen >= UINT32_MAX / sizeof(WCHAR))
 		return FALSE;
 	Stream_Write_UINT32(s, (UINT32)(usernameLen + 1) * sizeof(WCHAR));
@@ -1522,10 +1544,12 @@ static BOOL rdp_write_logon_info_ex(wStream* s, logon_info_ex* info)
 
 BOOL rdp_send_save_session_info(rdpContext* context, UINT32 type, void* data)
 {
-	wStream* s = NULL;
+	UINT16 sec_flags = 0;
 	BOOL status = 0;
+
+	WINPR_ASSERT(context);
 	rdpRdp* rdp = context->rdp;
-	s = rdp_data_pdu_init(rdp);
+	wStream* s = rdp_data_pdu_init(rdp, &sec_flags);
 
 	if (!s)
 		return FALSE;
@@ -1557,7 +1581,8 @@ BOOL rdp_send_save_session_info(rdpContext* context, UINT32 type, void* data)
 	}
 
 	if (status)
-		status = rdp_send_data_pdu(rdp, s, DATA_PDU_TYPE_SAVE_SESSION_INFO, rdp->mcs->userId);
+		status =
+		    rdp_send_data_pdu(rdp, s, DATA_PDU_TYPE_SAVE_SESSION_INFO, rdp->mcs->userId, sec_flags);
 	else
 		Stream_Release(s);
 
@@ -1566,13 +1591,14 @@ BOOL rdp_send_save_session_info(rdpContext* context, UINT32 type, void* data)
 
 BOOL rdp_send_server_status_info(rdpContext* context, UINT32 status)
 {
-	wStream* s = NULL;
+	UINT16 sec_flags = 0;
+	wStream* s = nullptr;
 	rdpRdp* rdp = context->rdp;
-	s = rdp_data_pdu_init(rdp);
+	s = rdp_data_pdu_init(rdp, &sec_flags);
 
 	if (!s)
 		return FALSE;
 
 	Stream_Write_UINT32(s, status);
-	return rdp_send_data_pdu(rdp, s, DATA_PDU_TYPE_STATUS_INFO, rdp->mcs->userId);
+	return rdp_send_data_pdu(rdp, s, DATA_PDU_TYPE_STATUS_INFO, rdp->mcs->userId, sec_flags);
 }

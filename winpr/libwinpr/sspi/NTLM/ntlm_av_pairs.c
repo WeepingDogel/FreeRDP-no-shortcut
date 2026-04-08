@@ -34,8 +34,10 @@
 
 #include "ntlm_av_pairs.h"
 
+#if defined(WITH_DEBUG_NTLM)
 #include "../../log.h"
 #define TAG WINPR_TAG("sspi.NTLM")
+#endif
 
 static BOOL ntlm_av_pair_get_next_offset(const NTLM_AV_PAIR* pAvPair, size_t size, size_t* pOffset);
 
@@ -49,6 +51,7 @@ static BOOL ntlm_av_pair_check_data(const NTLM_AV_PAIR* pAvPair, size_t cbAvPair
 	return cbAvPair >= offset;
 }
 
+#ifdef WITH_DEBUG_NTLM
 static const char* get_av_pair_string(UINT16 pair)
 {
 	switch (pair)
@@ -79,17 +82,18 @@ static const char* get_av_pair_string(UINT16 pair)
 			return "UNKNOWN";
 	}
 }
+#endif
 
 static BOOL ntlm_av_pair_check(const NTLM_AV_PAIR* pAvPair, size_t cbAvPair);
 static NTLM_AV_PAIR* ntlm_av_pair_next(NTLM_AV_PAIR* pAvPairList, size_t* pcbAvPairList);
 
-static INLINE void ntlm_av_pair_set_id(NTLM_AV_PAIR* pAvPair, UINT16 id)
+static inline void ntlm_av_pair_set_id(NTLM_AV_PAIR* pAvPair, UINT16 id)
 {
 	WINPR_ASSERT(pAvPair);
 	winpr_Data_Write_UINT16(&pAvPair->AvId, id);
 }
 
-static INLINE void ntlm_av_pair_set_len(NTLM_AV_PAIR* pAvPair, UINT16 len)
+static inline void ntlm_av_pair_set_len(NTLM_AV_PAIR* pAvPair, UINT16 len)
 {
 	WINPR_ASSERT(pAvPair);
 	winpr_Data_Write_UINT16(&pAvPair->AvLen, len);
@@ -107,7 +111,8 @@ static BOOL ntlm_av_pair_list_init(NTLM_AV_PAIR* pAvPairList, size_t cbAvPairLis
 	return TRUE;
 }
 
-static INLINE BOOL ntlm_av_pair_get_id(const NTLM_AV_PAIR* pAvPair, size_t size, UINT16* pair)
+WINPR_ATTR_NODISCARD static inline BOOL ntlm_av_pair_get_id(const NTLM_AV_PAIR* pAvPair,
+                                                            size_t size, UINT16* pair)
 {
 	if (!pAvPair || !pair)
 		return FALSE;
@@ -124,7 +129,7 @@ static INLINE BOOL ntlm_av_pair_get_id(const NTLM_AV_PAIR* pAvPair, size_t size,
 ULONG ntlm_av_pair_list_length(NTLM_AV_PAIR* pAvPairList, size_t cbAvPairList)
 {
 	size_t cbAvPair = 0;
-	NTLM_AV_PAIR* pAvPair = NULL;
+	NTLM_AV_PAIR* pAvPair = nullptr;
 
 	pAvPair = ntlm_av_pair_get(pAvPairList, cbAvPairList, MsvAvEOL, &cbAvPair);
 	if (!pAvPair)
@@ -140,7 +145,8 @@ ULONG ntlm_av_pair_list_length(NTLM_AV_PAIR* pAvPairList, size_t cbAvPairList)
 	return (ULONG)size;
 }
 
-static INLINE BOOL ntlm_av_pair_get_len(const NTLM_AV_PAIR* pAvPair, size_t size, size_t* pAvLen)
+WINPR_ATTR_NODISCARD static inline BOOL ntlm_av_pair_get_len(const NTLM_AV_PAIR* pAvPair,
+                                                             size_t size, size_t* pAvLen)
 {
 	if (!pAvPair)
 		return FALSE;
@@ -171,7 +177,8 @@ void ntlm_print_av_pair_list(NTLM_AV_PAIR* pAvPairList, size_t cbAvPairList)
 		size_t cbLen = 0;
 		ntlm_av_pair_get_len(pAvPair, cbAvPair, &cbLen);
 
-		WLog_VRB(TAG, "\t%s AvId: %" PRIu16 " AvLen: %" PRIu16 "", get_av_pair_string(pair), pair);
+		WLog_VRB(TAG, "\t%s AvId: %" PRIu16 " AvLen: %" PRIuz "", get_av_pair_string(pair), pair,
+		         cbLen);
 		winpr_HexDump(TAG, WLOG_TRACE, ntlm_av_pair_get_value_pointer(pAvPair), cbLen);
 
 		pAvPair = ntlm_av_pair_next(pAvPair, &cbAvPair);
@@ -179,10 +186,10 @@ void ntlm_print_av_pair_list(NTLM_AV_PAIR* pAvPairList, size_t cbAvPairList)
 }
 #endif
 
-static ULONG ntlm_av_pair_list_size(ULONG AvPairsCount, ULONG AvPairsValueLength)
+static size_t ntlm_av_pair_list_size(size_t AvPairsCount, size_t AvPairsValueLength)
 {
 	/* size of headers + value lengths + terminating MsvAvEOL AV_PAIR */
-	return ((AvPairsCount + 1) * 4) + AvPairsValueLength;
+	return ((AvPairsCount + 1) * 4ULL) + AvPairsValueLength;
 }
 
 PBYTE ntlm_av_pair_get_value_pointer(NTLM_AV_PAIR* pAvPair)
@@ -213,12 +220,12 @@ static NTLM_AV_PAIR* ntlm_av_pair_next(NTLM_AV_PAIR* pAvPair, size_t* pcbAvPair)
 	size_t offset = 0;
 
 	if (!pcbAvPair)
-		return NULL;
+		return nullptr;
 	if (!ntlm_av_pair_check(pAvPair, *pcbAvPair))
-		return NULL;
+		return nullptr;
 
 	if (!ntlm_av_pair_get_next_offset(pAvPair, *pcbAvPair, &offset))
-		return NULL;
+		return nullptr;
 
 	*pcbAvPair -= offset;
 	return (NTLM_AV_PAIR*)((PBYTE)pAvPair + offset);
@@ -232,7 +239,7 @@ NTLM_AV_PAIR* ntlm_av_pair_get(NTLM_AV_PAIR* pAvPairList, size_t cbAvPairList, N
 	NTLM_AV_PAIR* pAvPair = pAvPairList;
 
 	if (!ntlm_av_pair_check(pAvPair, cbAvPair))
-		pAvPair = NULL;
+		pAvPair = nullptr;
 
 	while (pAvPair && ntlm_av_pair_get_id(pAvPair, cbAvPair, &id))
 	{
@@ -240,7 +247,7 @@ NTLM_AV_PAIR* ntlm_av_pair_get(NTLM_AV_PAIR* pAvPairList, size_t cbAvPairList, N
 			break;
 		if (id == MsvAvEOL)
 		{
-			pAvPair = NULL;
+			pAvPair = nullptr;
 			break;
 		}
 
@@ -259,7 +266,7 @@ static BOOL ntlm_av_pair_add(NTLM_AV_PAIR* pAvPairList, size_t cbAvPairList, NTL
                              PBYTE Value, UINT16 AvLen)
 {
 	size_t cbAvPair = 0;
-	NTLM_AV_PAIR* pAvPair = NULL;
+	NTLM_AV_PAIR* pAvPair = nullptr;
 
 	pAvPair = ntlm_av_pair_get(pAvPairList, cbAvPairList, MsvAvEOL, &cbAvPair);
 
@@ -271,12 +278,33 @@ static BOOL ntlm_av_pair_add(NTLM_AV_PAIR* pAvPairList, size_t cbAvPairList, NTL
 	ntlm_av_pair_set_len(pAvPair, AvLen);
 	if (AvLen)
 	{
-		WINPR_ASSERT(Value != NULL);
+		WINPR_ASSERT(Value != nullptr);
 		CopyMemory(ntlm_av_pair_get_value_pointer(pAvPair), Value, AvLen);
 	}
 
 	pAvPair = ntlm_av_pair_next(pAvPair, &cbAvPair);
 	return ntlm_av_pair_list_init(pAvPair, cbAvPair);
+}
+
+static BOOL ntlm_av_pair_valid(UINT16 pair)
+{
+	switch (pair)
+	{
+		case MsvAvEOL:
+		case MsvAvNbComputerName:
+		case MsvAvNbDomainName:
+		case MsvAvDnsComputerName:
+		case MsvAvDnsDomainName:
+		case MsvAvDnsTreeName:
+		case MsvAvFlags:
+		case MsvAvTimestamp:
+		case MsvAvSingleHost:
+		case MsvAvTargetName:
+		case MsvAvChannelBindings:
+			return TRUE;
+		default:
+			return FALSE;
+	}
 }
 
 static BOOL ntlm_av_pair_add_copy(NTLM_AV_PAIR* pAvPairList, size_t cbAvPairList,
@@ -294,8 +322,11 @@ static BOOL ntlm_av_pair_add_copy(NTLM_AV_PAIR* pAvPairList, size_t cbAvPairList
 	if (!ntlm_av_pair_get_len(pAvPair, cbAvPair, &avLen))
 		return FALSE;
 
+	if (!ntlm_av_pair_valid(pair))
+		return FALSE;
+
 	WINPR_ASSERT(avLen <= UINT16_MAX);
-	return ntlm_av_pair_add(pAvPairList, cbAvPairList, pair,
+	return ntlm_av_pair_add(pAvPairList, cbAvPairList, WINPR_ASSERTING_INT_CAST(NTLM_AV_ID, pair),
 	                        ntlm_av_pair_get_value_pointer(pAvPair), (UINT16)avLen);
 }
 
@@ -303,27 +334,28 @@ static char* get_name(COMPUTER_NAME_FORMAT type)
 {
 	DWORD nSize = 0;
 
-	if (GetComputerNameExA(type, NULL, &nSize))
-		return NULL;
+	if (GetComputerNameExA(type, nullptr, &nSize))
+		return nullptr;
 
 	if (GetLastError() != ERROR_MORE_DATA)
-		return NULL;
+		return nullptr;
 
 	char* computerName = calloc(1, nSize);
 
 	if (!computerName)
-		return NULL;
+		return nullptr;
 
 	if (!GetComputerNameExA(type, computerName, &nSize))
 	{
 		free(computerName);
-		return NULL;
+		return nullptr;
 	}
 
 	return computerName;
 }
 
-static int ntlm_get_target_computer_name(PUNICODE_STRING pName, COMPUTER_NAME_FORMAT type)
+static int ntlm_get_target_computer_name(PUNICODE_STRING pName,
+                                         WINPR_ATTR_UNUSED COMPUTER_NAME_FORMAT type)
 {
 	int status = -1;
 
@@ -342,7 +374,7 @@ static int ntlm_get_target_computer_name(PUNICODE_STRING pName, COMPUTER_NAME_FO
 	if (!pName->Buffer || (len == 0) || (len > UINT16_MAX / sizeof(WCHAR)))
 	{
 		free(pName->Buffer);
-		pName->Buffer = NULL;
+		pName->Buffer = nullptr;
 		return status;
 	}
 
@@ -358,7 +390,7 @@ static void ntlm_free_unicode_string(PUNICODE_STRING string)
 		if (string->Length > 0)
 		{
 			free(string->Buffer);
-			string->Buffer = NULL;
+			string->Buffer = nullptr;
 			string->Length = 0;
 			string->MaximumLength = 0;
 		}
@@ -405,10 +437,10 @@ static BOOL ntlm_md5_update_uint32_be(WINPR_DIGEST_CTX* md5, UINT32 num)
 
 static void ntlm_compute_channel_bindings(NTLM_CONTEXT* context)
 {
-	WINPR_DIGEST_CTX* md5 = NULL;
-	BYTE* ChannelBindingToken = NULL;
+	WINPR_DIGEST_CTX* md5 = nullptr;
+	BYTE* ChannelBindingToken = nullptr;
 	UINT32 ChannelBindingTokenLength = 0;
-	SEC_CHANNEL_BINDINGS* ChannelBindings = NULL;
+	SEC_CHANNEL_BINDINGS* ChannelBindings = nullptr;
 
 	WINPR_ASSERT(context);
 
@@ -473,32 +505,31 @@ static void ntlm_compute_single_host_data(NTLM_CONTEXT* context)
 BOOL ntlm_construct_challenge_target_info(NTLM_CONTEXT* context)
 {
 	BOOL rc = FALSE;
-	ULONG length = 0;
 	ULONG AvPairsCount = 0;
 	ULONG AvPairsLength = 0;
-	NTLM_AV_PAIR* pAvPairList = NULL;
+	NTLM_AV_PAIR* pAvPairList = nullptr;
 	size_t cbAvPairList = 0;
-	UNICODE_STRING NbDomainName = { 0 };
-	UNICODE_STRING NbComputerName = { 0 };
-	UNICODE_STRING DnsDomainName = { 0 };
-	UNICODE_STRING DnsComputerName = { 0 };
+	UNICODE_STRING NbDomainName = WINPR_C_ARRAY_INIT;
+	UNICODE_STRING NbComputerName = WINPR_C_ARRAY_INIT;
+	UNICODE_STRING DnsDomainName = WINPR_C_ARRAY_INIT;
+	UNICODE_STRING DnsComputerName = WINPR_C_ARRAY_INIT;
 
 	WINPR_ASSERT(context);
 
 	if (ntlm_get_target_computer_name(&NbDomainName, ComputerNameNetBIOS) < 0)
 		goto fail;
 
-	NbComputerName.Buffer = NULL;
+	NbComputerName.Buffer = nullptr;
 
 	if (ntlm_get_target_computer_name(&NbComputerName, ComputerNameNetBIOS) < 0)
 		goto fail;
 
-	DnsDomainName.Buffer = NULL;
+	DnsDomainName.Buffer = nullptr;
 
 	if (ntlm_get_target_computer_name(&DnsDomainName, ComputerNameDnsDomain) < 0)
 		goto fail;
 
-	DnsComputerName.Buffer = NULL;
+	DnsComputerName.Buffer = nullptr;
 
 	if (ntlm_get_target_computer_name(&DnsComputerName, ComputerNameDnsHostname) < 0)
 		goto fail;
@@ -506,10 +537,12 @@ BOOL ntlm_construct_challenge_target_info(NTLM_CONTEXT* context)
 	AvPairsCount = 5;
 	AvPairsLength = NbDomainName.Length + NbComputerName.Length + DnsDomainName.Length +
 	                DnsComputerName.Length + 8;
-	length = ntlm_av_pair_list_size(AvPairsCount, AvPairsLength);
-
-	if (!sspi_SecBufferAlloc(&context->ChallengeTargetInfo, length))
-		goto fail;
+	{
+		const size_t length = ntlm_av_pair_list_size(AvPairsCount, AvPairsLength);
+		if (!sspi_SecBufferAlloc(&context->ChallengeTargetInfo,
+		                         WINPR_ASSERTING_INT_CAST(uint32_t, length)))
+			goto fail;
+	}
 
 	pAvPairList = (NTLM_AV_PAIR*)context->ChallengeTargetInfo.pvBuffer;
 	cbAvPairList = context->ChallengeTargetInfo.cbBuffer;
@@ -548,17 +581,16 @@ fail:
 
 BOOL ntlm_construct_authenticate_target_info(NTLM_CONTEXT* context)
 {
-	ULONG size = 0;
 	ULONG AvPairsCount = 0;
-	ULONG AvPairsValueLength = 0;
-	NTLM_AV_PAIR* AvTimestamp = NULL;
-	NTLM_AV_PAIR* AvNbDomainName = NULL;
-	NTLM_AV_PAIR* AvNbComputerName = NULL;
-	NTLM_AV_PAIR* AvDnsDomainName = NULL;
-	NTLM_AV_PAIR* AvDnsComputerName = NULL;
-	NTLM_AV_PAIR* AvDnsTreeName = NULL;
-	NTLM_AV_PAIR* ChallengeTargetInfo = NULL;
-	NTLM_AV_PAIR* AuthenticateTargetInfo = NULL;
+	size_t AvPairsValueLength = 0;
+	NTLM_AV_PAIR* AvTimestamp = nullptr;
+	NTLM_AV_PAIR* AvNbDomainName = nullptr;
+	NTLM_AV_PAIR* AvNbComputerName = nullptr;
+	NTLM_AV_PAIR* AvDnsDomainName = nullptr;
+	NTLM_AV_PAIR* AvDnsComputerName = nullptr;
+	NTLM_AV_PAIR* AvDnsTreeName = nullptr;
+	NTLM_AV_PAIR* ChallengeTargetInfo = nullptr;
+	NTLM_AV_PAIR* AuthenticateTargetInfo = nullptr;
 	size_t cbAvTimestamp = 0;
 	size_t cbAvNbDomainName = 0;
 	size_t cbAvNbComputerName = 0;
@@ -571,7 +603,6 @@ BOOL ntlm_construct_authenticate_target_info(NTLM_CONTEXT* context)
 	WINPR_ASSERT(context);
 
 	AvPairsCount = 1;
-	AvPairsValueLength = 0;
 	ChallengeTargetInfo = (NTLM_AV_PAIR*)context->ChallengeTargetInfo.pvBuffer;
 	cbChallengeTargetInfo = context->ChallengeTargetInfo.cbBuffer;
 	AvNbDomainName = ntlm_av_pair_get(ChallengeTargetInfo, cbChallengeTargetInfo, MsvAvNbDomainName,
@@ -670,13 +701,15 @@ BOOL ntlm_construct_authenticate_target_info(NTLM_CONTEXT* context)
 		}
 	}
 
-	size = ntlm_av_pair_list_size(AvPairsCount, AvPairsValueLength);
+	{
+		size_t size = ntlm_av_pair_list_size(AvPairsCount, AvPairsValueLength);
+		if (context->NTLMv2)
+			size += 8; /* unknown 8-byte padding */
 
-	if (context->NTLMv2)
-		size += 8; /* unknown 8-byte padding */
-
-	if (!sspi_SecBufferAlloc(&context->AuthenticateTargetInfo, size))
-		goto fail;
+		if (!sspi_SecBufferAlloc(&context->AuthenticateTargetInfo,
+		                         WINPR_ASSERTING_INT_CAST(uint32_t, size)))
+			goto fail;
+	}
 
 	AuthenticateTargetInfo = (NTLM_AV_PAIR*)context->AuthenticateTargetInfo.pvBuffer;
 	cbAuthenticateTargetInfo = context->AuthenticateTargetInfo.cbBuffer;
@@ -762,8 +795,8 @@ BOOL ntlm_construct_authenticate_target_info(NTLM_CONTEXT* context)
 
 	if (context->NTLMv2)
 	{
-		NTLM_AV_PAIR* AvEOL = NULL;
-		AvEOL = ntlm_av_pair_get(ChallengeTargetInfo, cbChallengeTargetInfo, MsvAvEOL, NULL);
+		NTLM_AV_PAIR* AvEOL = nullptr;
+		AvEOL = ntlm_av_pair_get(ChallengeTargetInfo, cbChallengeTargetInfo, MsvAvEOL, nullptr);
 
 		if (!AvEOL)
 			goto fail;

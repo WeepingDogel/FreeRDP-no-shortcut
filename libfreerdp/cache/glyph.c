@@ -58,7 +58,7 @@ static UINT32 update_glyph_offset(const BYTE* data, size_t length, UINT32 index,
 				offset |= ((UINT32)data[index++]) << 8;
 			}
 			else
-				WLog_WARN(TAG, "[%s] glyph index out of bound %" PRIu32 " [max %" PRIuz "]", index,
+				WLog_WARN(TAG, "glyph index out of bound %" PRIu32 " [max %" PRIuz "]", index,
 				          length);
 		}
 
@@ -78,23 +78,19 @@ static BOOL update_process_glyph(rdpContext* context, const BYTE* data, UINT32 c
 {
 	INT32 sx = 0;
 	INT32 sy = 0;
-	INT32 dx = 0;
-	INT32 dy = 0;
-	rdpGlyph* glyph = NULL;
-	rdpGlyphCache* glyph_cache = NULL;
 
 	if (!context || !data || !x || !y || !context->graphics || !context->cache ||
 	    !context->cache->glyph)
 		return FALSE;
 
-	glyph_cache = context->cache->glyph;
-	glyph = glyph_cache_get(glyph_cache, cacheId, cacheIndex);
+	rdpGlyphCache* glyph_cache = context->cache->glyph;
+	rdpGlyph* glyph = glyph_cache_get(glyph_cache, cacheId, cacheIndex);
 
 	if (!glyph)
 		return FALSE;
 
-	dx = glyph->x + *x;
-	dy = glyph->y + *y;
+	INT32 dx = glyph->x + *x;
+	INT32 dy = glyph->y + *y;
 
 	if (dx < bound->x)
 	{
@@ -142,149 +138,161 @@ static BOOL update_process_glyph_fragments(rdpContext* context, const BYTE* data
 	UINT32 id = 0;
 	UINT32 size = 0;
 	UINT32 index = 0;
-	const BYTE* fragments = NULL;
-	rdpGraphics* graphics = NULL;
-	rdpGlyphCache* glyph_cache = NULL;
-	rdpGlyph* glyph = NULL;
-	RDP_RECT bound;
+	const BYTE* fragments = nullptr;
+	RDP_RECT bound = WINPR_C_ARRAY_INIT;
+	BOOL rc = FALSE;
 
 	if (!context || !data || !context->graphics || !context->cache || !context->cache->glyph)
 		return FALSE;
 
-	graphics = context->graphics;
-	glyph_cache = context->cache->glyph;
-	glyph = graphics->Glyph_Prototype;
+	rdpGraphics* graphics = context->graphics;
+	WINPR_ASSERT(graphics);
 
-	if (!glyph)
-		return FALSE;
+	WINPR_ASSERT(context->cache);
+	rdpGlyphCache* glyph_cache = context->cache->glyph;
+	WINPR_ASSERT(glyph_cache);
 
-	/* Limit op rectangle to visible screen. */
-	if (opX < 0)
 	{
-		opWidth += opX;
-		opX = 0;
-	}
+		rdpGlyph* glyph = graphics->Glyph_Prototype;
+		if (!glyph)
+			goto fail;
 
-	if (opY < 0)
-	{
-		opHeight += opY;
-		opY = 0;
-	}
-
-	if (opWidth < 0)
-		opWidth = 0;
-
-	if (opHeight < 0)
-		opHeight = 0;
-
-	/* Limit bk rectangle to visible screen. */
-	if (bkX < 0)
-	{
-		bkWidth += bkX;
-		bkX = 0;
-	}
-
-	if (bkY < 0)
-	{
-		bkHeight += bkY;
-		bkY = 0;
-	}
-
-	if (bkWidth < 0)
-		bkWidth = 0;
-
-	if (bkHeight < 0)
-		bkHeight = 0;
-
-	const UINT32 w = freerdp_settings_get_uint32(context->settings, FreeRDP_DesktopWidth);
-	if (opX + opWidth > (INT64)w)
-	{
-		/**
-		 * Some Microsoft servers send erroneous high values close to the
-		 * sint16 maximum in the OpRight field of the GlyphIndex, FastIndex and
-		 * FastGlyph drawing orders, probably a result of applications trying to
-		 * clear the text line to the very right end.
-		 * One example where this can be seen is typing in notepad.exe within
-		 * a RDP session to Windows XP Professional SP3.
-		 * This workaround prevents resulting problems in the UI callbacks.
-		 */
-		opWidth = WINPR_ASSERTING_INT_CAST(int, w) - opX;
-	}
-
-	if (bkX + bkWidth > (INT64)w)
-	{
-		/**
-		 * Some Microsoft servers send erroneous high values close to the
-		 * sint16 maximum in the OpRight field of the GlyphIndex, FastIndex and
-		 * FastGlyph drawing orders, probably a result of applications trying to
-		 * clear the text line to the very right end.
-		 * One example where this can be seen is typing in notepad.exe within
-		 * a RDP session to Windows XP Professional SP3.
-		 * This workaround prevents resulting problems in the UI callbacks.
-		 */
-		bkWidth = WINPR_ASSERTING_INT_CAST(int, w) - bkX;
-	}
-
-	bound.x = WINPR_ASSERTING_INT_CAST(INT16, bkX);
-	bound.y = WINPR_ASSERTING_INT_CAST(INT16, bkY);
-	bound.width = WINPR_ASSERTING_INT_CAST(INT16, bkWidth);
-	bound.height = WINPR_ASSERTING_INT_CAST(INT16, bkHeight);
-
-	if (!glyph->BeginDraw(context, opX, opY, opWidth, opHeight, bgcolor, fgcolor, fOpRedundant))
-		return FALSE;
-
-	if (!IFCALLRESULT(TRUE, glyph->SetBounds, context, bkX, bkY, bkWidth, bkHeight))
-		return FALSE;
-
-	while (index < length)
-	{
-		const UINT32 op = data[index++];
-
-		switch (op)
+		/* Limit op rectangle to visible screen. */
+		if (opX < 0)
 		{
-			case GLYPH_FRAGMENT_USE:
-				if (index + 1 >= length)
-					return FALSE;
-
-				id = data[index++];
-				fragments = (const BYTE*)glyph_cache_fragment_get(glyph_cache, id, &size);
-
-				if (fragments == NULL)
-					return FALSE;
-
-				for (UINT32 n = 0; n < size;)
-				{
-					const UINT32 fop = fragments[n++];
-					n = update_glyph_offset(fragments, size, n, &x, &y, ulCharInc, flAccel);
-
-					if (!update_process_glyph(context, fragments, fop, &x, &y, cacheId, flAccel,
-					                          fOpRedundant, &bound))
-						return FALSE;
-				}
-
-				break;
-
-			case GLYPH_FRAGMENT_ADD:
-				if (index + 2 > length)
-					return FALSE;
-
-				id = data[index++];
-				size = data[index++];
-				glyph_cache_fragment_put(glyph_cache, id, size, data);
-				break;
-
-			default:
-				index = update_glyph_offset(data, length, index, &x, &y, ulCharInc, flAccel);
-
-				if (!update_process_glyph(context, data, op, &x, &y, cacheId, flAccel, fOpRedundant,
-				                          &bound))
-					return FALSE;
-
-				break;
+			opWidth += opX;
+			opX = 0;
 		}
+
+		if (opY < 0)
+		{
+			opHeight += opY;
+			opY = 0;
+		}
+
+		if (opWidth < 0)
+			opWidth = 0;
+
+		if (opHeight < 0)
+			opHeight = 0;
+
+		/* Limit bk rectangle to visible screen. */
+		if (bkX < 0)
+		{
+			bkWidth += bkX;
+			bkX = 0;
+		}
+
+		if (bkY < 0)
+		{
+			bkHeight += bkY;
+			bkY = 0;
+		}
+
+		if (bkWidth < 0)
+			bkWidth = 0;
+
+		if (bkHeight < 0)
+			bkHeight = 0;
+
+		{
+			const UINT32 w = freerdp_settings_get_uint32(context->settings, FreeRDP_DesktopWidth);
+			if (opX + opWidth > (INT64)w)
+			{
+				/**
+				 * Some Microsoft servers send erroneous high values close to the
+				 * sint16 maximum in the OpRight field of the GlyphIndex, FastIndex and
+				 * FastGlyph drawing orders, probably a result of applications trying to
+				 * clear the text line to the very right end.
+				 * One example where this can be seen is typing in notepad.exe within
+				 * a RDP session to Windows XP Professional SP3.
+				 * This workaround prevents resulting problems in the UI callbacks.
+				 */
+				opWidth = WINPR_ASSERTING_INT_CAST(int, w) - opX;
+			}
+
+			if (bkX + bkWidth > (INT64)w)
+			{
+				/**
+				 * Some Microsoft servers send erroneous high values close to the
+				 * sint16 maximum in the OpRight field of the GlyphIndex, FastIndex and
+				 * FastGlyph drawing orders, probably a result of applications trying to
+				 * clear the text line to the very right end.
+				 * One example where this can be seen is typing in notepad.exe within
+				 * a RDP session to Windows XP Professional SP3.
+				 * This workaround prevents resulting problems in the UI callbacks.
+				 */
+				bkWidth = WINPR_ASSERTING_INT_CAST(int, w) - bkX;
+			}
+		}
+
+		bound.x = WINPR_ASSERTING_INT_CAST(INT16, bkX);
+		bound.y = WINPR_ASSERTING_INT_CAST(INT16, bkY);
+		bound.width = WINPR_ASSERTING_INT_CAST(INT16, bkWidth);
+		bound.height = WINPR_ASSERTING_INT_CAST(INT16, bkHeight);
+
+		if (!glyph->BeginDraw(context, opX, opY, opWidth, opHeight, bgcolor, fgcolor, fOpRedundant))
+			goto fail;
+
+		if (!IFCALLRESULT(TRUE, glyph->SetBounds, context, bkX, bkY, bkWidth, bkHeight))
+			goto fail;
+
+		while (index < length)
+		{
+			const UINT32 op = data[index++];
+
+			switch (op)
+			{
+				case GLYPH_FRAGMENT_USE:
+					if (index + 1 > length)
+						goto fail;
+
+					id = data[index++];
+					fragments = (const BYTE*)glyph_cache_fragment_get(glyph_cache, id, &size);
+
+					if (fragments == nullptr)
+						goto fail;
+
+					for (UINT32 n = 0; n < size;)
+					{
+						const UINT32 fop = fragments[n++];
+						n = update_glyph_offset(fragments, size, n, &x, &y, ulCharInc, flAccel);
+
+						if (!update_process_glyph(context, fragments, fop, &x, &y, cacheId, flAccel,
+						                          fOpRedundant, &bound))
+							goto fail;
+					}
+
+					break;
+
+				case GLYPH_FRAGMENT_ADD:
+					if (index + 2 > length)
+						goto fail;
+
+					id = data[index++];
+					size = data[index++];
+					glyph_cache_fragment_put(glyph_cache, id, size, data);
+					break;
+
+				default:
+					index = update_glyph_offset(data, length, index, &x, &y, ulCharInc, flAccel);
+
+					if (!update_process_glyph(context, data, op, &x, &y, cacheId, flAccel,
+					                          fOpRedundant, &bound))
+						goto fail;
+
+					break;
+			}
+		}
+
+		if (!glyph->EndDraw(context, opX, opY, opWidth, opHeight, bgcolor, fgcolor))
+			goto fail;
 	}
 
-	return glyph->EndDraw(context, opX, opY, opWidth, opHeight, bgcolor, fgcolor);
+	rc = TRUE;
+
+fail:
+	return rc;
 }
 
 static BOOL update_gdi_glyph_index(rdpContext* context, GLYPH_INDEX_ORDER* glyphIndex)
@@ -319,26 +327,21 @@ static BOOL update_gdi_glyph_index(rdpContext* context, GLYPH_INDEX_ORDER* glyph
 
 static BOOL update_gdi_fast_index(rdpContext* context, const FAST_INDEX_ORDER* fastIndex)
 {
-	INT32 x = 0;
-	INT32 y = 0;
-	INT32 opLeft = 0;
-	INT32 opTop = 0;
-	INT32 opRight = 0;
-	INT32 opBottom = 0;
 	INT32 opWidth = 0;
 	INT32 opHeight = 0;
 	INT32 bkWidth = 0;
 	INT32 bkHeight = 0;
+	BOOL rc = FALSE;
 
 	if (!context || !fastIndex || !context->cache)
 		return FALSE;
 
-	opLeft = fastIndex->opLeft;
-	opTop = fastIndex->opTop;
-	opRight = fastIndex->opRight;
-	opBottom = fastIndex->opBottom;
-	x = fastIndex->x;
-	y = fastIndex->y;
+	INT32 opLeft = fastIndex->opLeft;
+	INT32 opTop = fastIndex->opTop;
+	INT32 opRight = fastIndex->opRight;
+	INT32 opBottom = fastIndex->opBottom;
+	INT32 x = fastIndex->x;
+	INT32 y = fastIndex->y;
 
 	if (opBottom == -32768)
 	{
@@ -387,17 +390,22 @@ static BOOL update_gdi_fast_index(rdpContext* context, const FAST_INDEX_ORDER* f
 	if (opBottom > opTop)
 		opHeight = opBottom - opTop + 1;
 
-	return update_process_glyph_fragments(
-	    context, fastIndex->data, fastIndex->cbData, fastIndex->cacheId, fastIndex->ulCharInc,
-	    fastIndex->flAccel, fastIndex->backColor, fastIndex->foreColor, x, y, fastIndex->bkLeft,
-	    fastIndex->bkTop, bkWidth, bkHeight, opLeft, opTop, opWidth, opHeight, FALSE);
+	if (!update_process_glyph_fragments(
+	        context, fastIndex->data, fastIndex->cbData, fastIndex->cacheId, fastIndex->ulCharInc,
+	        fastIndex->flAccel, fastIndex->backColor, fastIndex->foreColor, x, y, fastIndex->bkLeft,
+	        fastIndex->bkTop, bkWidth, bkHeight, opLeft, opTop, opWidth, opHeight, FALSE))
+		goto fail;
+
+	rc = TRUE;
+fail:
+	return rc;
 }
 
 static BOOL update_gdi_fast_glyph(rdpContext* context, const FAST_GLYPH_ORDER* fastGlyph)
 {
 	INT32 x = 0;
 	INT32 y = 0;
-	BYTE text_data[4] = { 0 };
+	BYTE text_data[4] = WINPR_C_ARRAY_INIT;
 	INT32 opLeft = 0;
 	INT32 opTop = 0;
 	INT32 opRight = 0;
@@ -406,7 +414,7 @@ static BOOL update_gdi_fast_glyph(rdpContext* context, const FAST_GLYPH_ORDER* f
 	INT32 opHeight = 0;
 	INT32 bkWidth = 0;
 	INT32 bkHeight = 0;
-	rdpCache* cache = NULL;
+	rdpCache* cache = nullptr;
 
 	if (!context || !fastGlyph || !context->cache)
 		return FALSE;
@@ -455,7 +463,7 @@ static BOOL update_gdi_fast_glyph(rdpContext* context, const FAST_GLYPH_ORDER* f
 	if ((fastGlyph->cbData > 1) && (fastGlyph->glyphData.aj))
 	{
 		/* got option font that needs to go into cache */
-		rdpGlyph* glyph = NULL;
+		rdpGlyph* glyph = nullptr;
 		const GLYPH_DATA_V2* glyphData = &fastGlyph->glyphData;
 
 		glyph = Glyph_Alloc(context, glyphData->x, glyphData->y, glyphData->cx, glyphData->cy,
@@ -545,28 +553,25 @@ static BOOL update_gdi_cache_glyph_v2(rdpContext* context, const CACHE_GLYPH_V2_
 
 rdpGlyph* glyph_cache_get(rdpGlyphCache* glyphCache, UINT32 id, UINT32 index)
 {
-	rdpGlyph* glyph = NULL;
-
 	WINPR_ASSERT(glyphCache);
 
 	WLog_Print(glyphCache->log, WLOG_DEBUG, "GlyphCacheGet: id: %" PRIu32 " index: %" PRIu32 "", id,
 	           index);
 
-	if (id > 9)
+	if (id >= ARRAYSIZE(glyphCache->glyphCache))
 	{
 		WLog_ERR(TAG, "invalid glyph cache id: %" PRIu32 "", id);
-		return NULL;
+		return nullptr;
 	}
 
-	WINPR_ASSERT(glyphCache->glyphCache);
-	if (index > glyphCache->glyphCache[id].number)
+	GLYPH_CACHE* cache = &glyphCache->glyphCache[id];
+	if (index > cache->number)
 	{
 		WLog_ERR(TAG, "index %" PRIu32 " out of range for cache id: %" PRIu32 "", index, id);
-		return NULL;
+		return nullptr;
 	}
 
-	glyph = glyphCache->glyphCache[id].entries[index];
-
+	rdpGlyph* glyph = cache->entries[index];
 	if (!glyph)
 		WLog_ERR(TAG, "no glyph found at cache index: %" PRIu32 " in cache id: %" PRIu32 "", index,
 		         id);
@@ -576,18 +581,16 @@ rdpGlyph* glyph_cache_get(rdpGlyphCache* glyphCache, UINT32 id, UINT32 index)
 
 BOOL glyph_cache_put(rdpGlyphCache* glyphCache, UINT32 id, UINT32 index, rdpGlyph* glyph)
 {
-	rdpGlyph* prevGlyph = NULL;
-
 	WINPR_ASSERT(glyphCache);
 
-	if (id > 9)
+	if (id >= ARRAYSIZE(glyphCache->glyphCache))
 	{
 		WLog_ERR(TAG, "invalid glyph cache id: %" PRIu32 "", id);
 		return FALSE;
 	}
 
-	WINPR_ASSERT(glyphCache->glyphCache);
-	if (index >= glyphCache->glyphCache[id].number)
+	GLYPH_CACHE* cache = &glyphCache->glyphCache[id];
+	if (index >= cache->number)
 	{
 		WLog_ERR(TAG, "invalid glyph cache index: %" PRIu32 " in cache id: %" PRIu32 "", index, id);
 		return FALSE;
@@ -595,7 +598,7 @@ BOOL glyph_cache_put(rdpGlyphCache* glyphCache, UINT32 id, UINT32 index, rdpGlyp
 
 	WLog_Print(glyphCache->log, WLOG_DEBUG, "GlyphCachePut: id: %" PRIu32 " index: %" PRIu32 "", id,
 	           index);
-	prevGlyph = glyphCache->glyphCache[id].entries[index];
+	rdpGlyph* prevGlyph = cache->entries[index];
 
 	if (prevGlyph)
 	{
@@ -603,13 +606,13 @@ BOOL glyph_cache_put(rdpGlyphCache* glyphCache, UINT32 id, UINT32 index, rdpGlyp
 		prevGlyph->Free(glyphCache->context, prevGlyph);
 	}
 
-	glyphCache->glyphCache[id].entries[index] = glyph;
+	cache->entries[index] = glyph;
 	return TRUE;
 }
 
 const void* glyph_cache_fragment_get(rdpGlyphCache* glyphCache, UINT32 index, UINT32* size)
 {
-	void* fragment = NULL;
+	void* fragment = nullptr;
 
 	WINPR_ASSERT(glyphCache);
 	WINPR_ASSERT(glyphCache->fragCache.entries);
@@ -617,7 +620,7 @@ const void* glyph_cache_fragment_get(rdpGlyphCache* glyphCache, UINT32 index, UI
 	if (index > 255)
 	{
 		WLog_ERR(TAG, "invalid glyph cache fragment index: %" PRIu32 "", index);
-		return NULL;
+		return nullptr;
 	}
 
 	fragment = glyphCache->fragCache.entries[index].fragment;
@@ -681,8 +684,8 @@ void glyph_cache_register_callbacks(rdpUpdate* update)
 
 rdpGlyphCache* glyph_cache_new(rdpContext* context)
 {
-	rdpGlyphCache* glyphCache = NULL;
-	rdpSettings* settings = NULL;
+	rdpGlyphCache* glyphCache = nullptr;
+	rdpSettings* settings = nullptr;
 
 	WINPR_ASSERT(context);
 
@@ -692,7 +695,7 @@ rdpGlyphCache* glyph_cache_new(rdpContext* context)
 	glyphCache = (rdpGlyphCache*)calloc(1, sizeof(rdpGlyphCache));
 
 	if (!glyphCache)
-		return NULL;
+		return nullptr;
 
 	glyphCache->log = WLog_Get("com.freerdp.cache.glyph");
 	glyphCache->context = context;
@@ -716,7 +719,7 @@ fail:
 	WINPR_PRAGMA_DIAG_IGNORED_MISMATCHED_DEALLOC
 	glyph_cache_free(glyphCache);
 	WINPR_PRAGMA_DIAG_POP
-	return NULL;
+	return nullptr;
 }
 
 void glyph_cache_free(rdpGlyphCache* glyphCache)
@@ -739,18 +742,18 @@ void glyph_cache_free(rdpGlyphCache* glyphCache)
 				if (glyph)
 				{
 					glyph->Free(glyphCache->context, glyph);
-					entries[j] = NULL;
+					entries[j] = nullptr;
 				}
 			}
 
 			free((void*)entries);
-			cache[i].entries = NULL;
+			cache[i].entries = nullptr;
 		}
 
 		for (size_t i = 0; i < ARRAYSIZE(glyphCache->fragCache.entries); i++)
 		{
 			free(glyphCache->fragCache.entries[i].fragment);
-			glyphCache->fragCache.entries[i].fragment = NULL;
+			glyphCache->fragCache.entries[i].fragment = nullptr;
 		}
 
 		free(glyphCache);
@@ -759,7 +762,7 @@ void glyph_cache_free(rdpGlyphCache* glyphCache)
 
 CACHE_GLYPH_ORDER* copy_cache_glyph_order(rdpContext* context, const CACHE_GLYPH_ORDER* glyph)
 {
-	CACHE_GLYPH_ORDER* dst = NULL;
+	CACHE_GLYPH_ORDER* dst = nullptr;
 
 	WINPR_ASSERT(context);
 
@@ -803,10 +806,10 @@ CACHE_GLYPH_ORDER* copy_cache_glyph_order(rdpContext* context, const CACHE_GLYPH
 	return dst;
 fail:
 	free_cache_glyph_order(context, dst);
-	return NULL;
+	return nullptr;
 }
 
-void free_cache_glyph_order(rdpContext* context, CACHE_GLYPH_ORDER* glyph)
+void free_cache_glyph_order(WINPR_ATTR_UNUSED rdpContext* context, CACHE_GLYPH_ORDER* glyph)
 {
 	if (glyph)
 	{
@@ -822,7 +825,7 @@ void free_cache_glyph_order(rdpContext* context, CACHE_GLYPH_ORDER* glyph)
 CACHE_GLYPH_V2_ORDER* copy_cache_glyph_v2_order(rdpContext* context,
                                                 const CACHE_GLYPH_V2_ORDER* glyph)
 {
-	CACHE_GLYPH_V2_ORDER* dst = NULL;
+	CACHE_GLYPH_V2_ORDER* dst = nullptr;
 
 	WINPR_ASSERT(context);
 
@@ -866,10 +869,10 @@ CACHE_GLYPH_V2_ORDER* copy_cache_glyph_v2_order(rdpContext* context,
 	return dst;
 fail:
 	free_cache_glyph_v2_order(context, dst);
-	return NULL;
+	return nullptr;
 }
 
-void free_cache_glyph_v2_order(rdpContext* context, CACHE_GLYPH_V2_ORDER* glyph)
+void free_cache_glyph_v2_order(WINPR_ATTR_UNUSED rdpContext* context, CACHE_GLYPH_V2_ORDER* glyph)
 {
 	if (glyph)
 	{

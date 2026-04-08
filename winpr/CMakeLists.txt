@@ -26,10 +26,7 @@ if(NOT FREERDP_UNIFIED_BUILD)
   endif()
   project(WinPR LANGUAGES C)
 
-  set(CMAKE_C_STANDARD 11)
-  set(CMAKE_C_STANDARD_REQUIRED ON)
-  set(CMAKE_C_EXTENSIONS ON)
-
+  include(ProjectCStandard)
   include(CommonConfigOptions)
   include(ConfigOptions)
 
@@ -39,19 +36,7 @@ if(NOT FREERDP_UNIFIED_BUILD)
   endif()
 
   # Default to build shared libs
-  option(EXPORT_ALL_SYMBOLS "Export all symbols form library" OFF)
-
-  if(EXPORT_ALL_SYMBOLS)
-    #		set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
-    add_compile_definitions(EXPORT_ALL_SYMBOLS)
-  endif()
-
-  if(CMAKE_COMPILER_IS_GNUCC)
-    if(NOT EXPORT_ALL_SYMBOLS)
-      message(STATUS "GCC default symbol visibility: hidden")
-      set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fvisibility=hidden")
-    endif()
-  endif()
+  include(ExportAllSymbols)
   if(WITH_DEBUG_ALL)
     message(
       WARNING
@@ -64,7 +49,42 @@ if(NOT FREERDP_UNIFIED_BUILD)
 
   # MSVC compatibility with system headers
   add_compile_definitions(NONAMELESSUNION)
+
+  set(OPENSSL_FEATURE_TYPE "RECOMMENDED")
+  set(OPENSSL_FEATURE_PURPOSE "cryptography")
+  set(OPENSSL_FEATURE_DESCRIPTION "encryption, certificate validation, hashing functions")
+
+  set(MBEDTLS_FEATURE_TYPE "OPTIONAL")
+  set(MBEDTLS_FEATURE_PURPOSE "cryptography")
+  set(MBEDTLS_FEATURE_DESCRIPTION "encryption, certificate validation, hashing functions")
+
+  option(WITH_LIBRESSL "build with LibreSSL" OFF)
+  if(WITH_LIBRESSL)
+    include(WarnExperimental)
+    warn_experimental("LibReSSL" "-DWITH_LIBRESSL=OFF")
+
+    find_package(LibreSSL REQUIRED)
+    set(OPENSSL_INCLUDE_DIR ${LIBRESSL_INCLUDE_DIR})
+    set(OPENSSL_LIBRARIES ${LIBRESSL_LIBRARIES})
+    set(OPENSSL_CRYPTO_LIBRARIES ${LIBRESSL_LIBRARIES})
+    set(WITH_OPENSSL ON)
+    set(OPENSSL_FOUND ON)
+    add_compile_definitions("WITH_LIBRESSL")
+    add_compile_definitions("WITH_OPENSSL")
+  else()
+    find_feature(OpenSSL ${OPENSSL_FEATURE_TYPE} ${OPENSSL_FEATURE_PURPOSE} ${OPENSSL_FEATURE_DESCRIPTION})
+    find_feature(MbedTLS ${MBEDTLS_FEATURE_TYPE} ${MBEDTLS_FEATURE_PURPOSE} ${MBEDTLS_FEATURE_DESCRIPTION})
+  endif()
+
 endif()
+
+set(WINPR_PC_REQUIRES_PRIVATE "" CACHE INTERNAL "dependencies")
+macro(winpr_pc_add_requires_private)
+  foreach(_lib ${ARGN})
+    list(APPEND WINPR_PC_REQUIRES_PRIVATE ${_lib})
+  endforeach()
+  set(WINPR_PC_REQUIRES_PRIVATE ${WINPR_PC_REQUIRES_PRIVATE} CACHE INTERNAL "dependencies")
+endmacro()
 
 if(WIN32 AND NOT UWP)
   set(NATIVE_SSPI ON)
@@ -145,25 +165,8 @@ if(NOT WIN32)
 endif()
 
 # Soname versioning
-set(VERSION_REGEX "^(.*)([0-9]+)\\.([0-9]+)\\.([0-9]+)-?(.*)")
-set(RAW_VERSION_STRING "3.10.4-dev0")
-if(EXISTS "${PROJECT_SOURCE_DIR}/.source_tag")
-  file(READ ${PROJECT_SOURCE_DIR}/.source_tag RAW_VERSION_STRING)
-elseif(USE_VERSION_FROM_GIT_TAG)
-  git_get_exact_tag(_GIT_TAG --tags --always)
-  if(NOT ${_GIT_TAG} STREQUAL "n/a")
-    string(REGEX MATCH ${VERSION_REGEX} FOUND_TAG "${_GIT_TAG}")
-    if(FOUND_TAG)
-      set(RAW_VERSION_STRING ${_GIT_TAG})
-    endif()
-  endif()
-endif()
-string(STRIP ${RAW_VERSION_STRING} RAW_VERSION_STRING)
-
-string(REGEX REPLACE "${VERSION_REGEX}" "\\2" WINPR_VERSION_MAJOR "${RAW_VERSION_STRING}")
-string(REGEX REPLACE "${VERSION_REGEX}" "\\3" WINPR_VERSION_MINOR "${RAW_VERSION_STRING}")
-string(REGEX REPLACE "${VERSION_REGEX}" "\\4" WINPR_VERSION_REVISION "${RAW_VERSION_STRING}")
-string(REGEX REPLACE "${VERSION_REGEX}" "\\5" WINPR_VERSION_SUFFIX "${RAW_VERSION_STRING}")
+include(GetProjectVersion)
+get_project_version(WINPR_VERSION_MAJOR WINPR_VERSION_MINOR WINPR_VERSION_REVISION WINPR_VERSION_SUFFIX GIT_REVISION)
 
 set(WINPR_VERSION "${WINPR_VERSION_MAJOR}.${WINPR_VERSION_MINOR}.${WINPR_VERSION_REVISION}")
 set(WINPR_API_VERSION "${WINPR_VERSION_MAJOR}")
@@ -297,35 +300,13 @@ if(NOT WIN32 AND NOT IOS)
   list(REMOVE_ITEM CMAKE_REQUIRED_LIBRARIES pthread)
 endif()
 
-set(OPENSSL_FEATURE_TYPE "RECOMMENDED")
-set(OPENSSL_FEATURE_PURPOSE "cryptography")
-set(OPENSSL_FEATURE_DESCRIPTION "encryption, certificate validation, hashing functions")
-
-set(MBEDTLS_FEATURE_TYPE "OPTIONAL")
-set(MBEDTLS_FEATURE_PURPOSE "cryptography")
-set(MBEDTLS_FEATURE_DESCRIPTION "encryption, certificate validation, hashing functions")
-
-option(WITH_LIBRESSL "build with LibreSSL" OFF)
-if(WITH_LIBRESSL)
-  find_package(LibreSSL REQUIRED)
-  set(OPENSSL_INCLUDE_DIR ${LIBRESSL_INCLUDE_DIR})
-  set(OPENSSL_LIBRARIES ${LIBRESSL_LIBRARIES})
-  set(OPENSSL_CRYPTO_LIBRARIES ${LIBRESSL_LIBRARIES})
-  set(WITH_OPENSSL ON)
-  set(OPENSSL_FOUND ON)
-  add_compile_definitions("WITH_LIBRESSL")
-  add_compile_definitions("WITH_OPENSSL")
-else()
-  find_feature(OpenSSL ${OPENSSL_FEATURE_TYPE} ${OPENSSL_FEATURE_PURPOSE} ${OPENSSL_FEATURE_DESCRIPTION})
-  find_feature(MbedTLS ${MBEDTLS_FEATURE_TYPE} ${MBEDTLS_FEATURE_PURPOSE} ${MBEDTLS_FEATURE_DESCRIPTION})
-endif()
-
 if(NOT OPENSSL_FOUND AND NOT MBEDTLS_FOUND AND NOT LibreSSL_FOUND)
   message(FATAL_ERROR "OpenSSL or MBedTLS are required, none enabled/found")
 endif()
 
 if(WITH_OPENSSL AND OPENSSL_FOUND)
   add_compile_definitions("WITH_OPENSSL")
+  winpr_pc_add_requires_private("libssl")
 endif()
 
 if(WITH_MBEDTLS AND MBEDTLS_FOUND)
@@ -362,6 +343,17 @@ include_directories(${CMAKE_CURRENT_BINARY_DIR}/include)
 set(WINPR_INCLUDE_DIR "include/winpr${WINPR_VERSION_MAJOR}")
 
 add_subdirectory(libwinpr)
+
+list(REMOVE_DUPLICATES WINPR_PC_REQUIRES_PRIVATE)
+list(JOIN WINPR_PC_REQUIRES_PRIVATE " " WINPR_PC_REQUIRES_PRIVATE)
+
+set(WINPR_PC_LIBRARY_PRIVATE "-ldl -lrt -lm -lpthread")
+
+# Do not set Requires.Private if not a static build
+if(BUILD_SHARED_LIBS)
+  set(WINPR_PC_REQUIRES_PRIVATE "")
+  set(WINPR_PC_LIBRARY_PRIVATE "")
+endif()
 
 if(WITH_WINPR_TOOLS)
   add_subdirectory(tools)

@@ -28,13 +28,15 @@
 
 #define INT_COLOR_TAG FREERDP_TAG("codec.color.h")
 
-static INLINE DWORD FreeRDPAreColorFormatsEqualNoAlpha_int(DWORD first, DWORD second)
+WINPR_ATTR_NODISCARD
+static inline DWORD FreeRDPAreColorFormatsEqualNoAlpha_int(DWORD first, DWORD second)
 {
 	const DWORD mask = (DWORD) ~(8UL << 12UL);
 	return (first & mask) == (second & mask);
 }
 
-static INLINE BOOL FreeRDPWriteColor_int(BYTE* WINPR_RESTRICT dst, UINT32 format, UINT32 color)
+WINPR_ATTR_NODISCARD
+static inline BOOL FreeRDPWriteColor_int(BYTE* WINPR_RESTRICT dst, UINT32 format, UINT32 color)
 {
 	switch (FreeRDPGetBitsPerPixel(format))
 	{
@@ -76,7 +78,8 @@ static INLINE BOOL FreeRDPWriteColor_int(BYTE* WINPR_RESTRICT dst, UINT32 format
 	return TRUE;
 }
 
-static INLINE BOOL FreeRDPWriteColorIgnoreAlpha_int(BYTE* WINPR_RESTRICT dst, UINT32 format,
+WINPR_ATTR_NODISCARD
+static inline BOOL FreeRDPWriteColorIgnoreAlpha_int(BYTE* WINPR_RESTRICT dst, UINT32 format,
                                                     UINT32 color)
 {
 	switch (format)
@@ -102,7 +105,8 @@ static INLINE BOOL FreeRDPWriteColorIgnoreAlpha_int(BYTE* WINPR_RESTRICT dst, UI
 	}
 }
 
-static INLINE UINT32 FreeRDPReadColor_int(const BYTE* WINPR_RESTRICT src, UINT32 format)
+WINPR_ATTR_NODISCARD
+static inline UINT32 FreeRDPReadColor_int(const BYTE* WINPR_RESTRICT src, UINT32 format)
 {
 	UINT32 color = 0;
 

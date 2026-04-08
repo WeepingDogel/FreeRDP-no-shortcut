@@ -115,7 +115,10 @@ struct rdp_settings
 	SETTINGS_DEPRECATED(ALIGN64 BOOL SupportEdgeActionV2);     /* 151 */
 	SETTINGS_DEPRECATED(ALIGN64 BOOL SupportSkipChannelJoin);  /* 152 */
 	SETTINGS_DEPRECATED(ALIGN64 UINT16 SupportedColorDepths);  /* 153 */
-	UINT64 padding0192[192 - 154];                             /* 154 */
+	SETTINGS_DEPRECATED(ALIGN64 UINT64 MonitorOverrideFlags);  /** 154
+		                                                        * @since version 3.15.0
+		                                                        */
+	UINT64 padding0192[192 - 155];                             /* 155 */
 
 	/* Client/Server Security Data */
 	SETTINGS_DEPRECATED(ALIGN64 BOOL UseRdpSecurityLayer);                /* 192 */
@@ -160,8 +163,8 @@ struct rdp_settings
 	SETTINGS_DEPRECATED(ALIGN64 BOOL ListMonitors);            /*    392 */
 	SETTINGS_DEPRECATED(ALIGN64 UINT32* MonitorIds);           /*    393 */
 	SETTINGS_DEPRECATED(ALIGN64 UINT32 NumMonitorIds);         /*    394 */
-	SETTINGS_DEPRECATED(ALIGN64 UINT32 MonitorLocalShiftX);    /*395 */
-	SETTINGS_DEPRECATED(ALIGN64 UINT32 MonitorLocalShiftY);    /*    396 */
+	SETTINGS_DEPRECATED(ALIGN64 INT32 MonitorLocalShiftX);     /*395 */
+	SETTINGS_DEPRECATED(ALIGN64 INT32 MonitorLocalShiftY);     /*    396 */
 	SETTINGS_DEPRECATED(ALIGN64 BOOL HasMonitorAttributes);    /*    397 */
 	SETTINGS_DEPRECATED(ALIGN64 UINT32 MonitorFlags);          /* 398 */
 	SETTINGS_DEPRECATED(ALIGN64 UINT32 MonitorAttributeFlags); /* 399 */
@@ -286,7 +289,9 @@ struct rdp_settings
 	SETTINGS_DEPRECATED(ALIGN64 BOOL AadSecurity);                  /* 1112 */
 	SETTINGS_DEPRECATED(ALIGN64 char* WinSCardModule);              /* 1113 */
 	SETTINGS_DEPRECATED(ALIGN64 BOOL RemoteCredentialGuard);        /* 1114 */
-	UINT64 padding1152[1152 - 1115];                                /* 1115 */
+	SETTINGS_DEPRECATED(ALIGN64 BOOL RestrictedAdminModeSupported); /** 1115
+		                                                             * @since version 3.16.0 */
+	UINT64 padding1152[1152 - 1116];                                /* 1116 */
 
 	/* Connection Cookie */
 	SETTINGS_DEPRECATED(ALIGN64 BOOL MstscCookieMode);      /* 1152 */
@@ -498,7 +503,25 @@ struct rdp_settings
 	SETTINGS_DEPRECATED(ALIGN64 BOOL GatewayAvdUseTenantid); /** 2020
 		                                                      * @since version 3.10.0
 		                                                      */
-	UINT64 padding2112[2112 - 2021];                         /* 2021 */
+	SETTINGS_DEPRECATED(ALIGN64 char* GatewayAvdScope);      /** 2021
+		                                                      * @since version 3.16.0
+		                                                      */
+	SETTINGS_DEPRECATED(ALIGN64 char* GatewayAvdAccessTokenFormat); /** 2022
+		                                                             * @since version 3.16.0
+		                                                             */
+	SETTINGS_DEPRECATED(ALIGN64 char* GatewayAvdAccessAadFormat);   /** 2023
+		                                                             * @since version 3.16.0
+		                                                             */
+	SETTINGS_DEPRECATED(ALIGN64 char* GatewayHttpReferer);          /** 2024
+		                                                             * @since version 3.18.0
+		                                                             */
+	SETTINGS_DEPRECATED(ALIGN64 char* GatewayHttpUserAgent);        /** 2025
+		                                                             * @since version 3.18.0
+		                                                             */
+	SETTINGS_DEPRECATED(ALIGN64 char* GatewayHttpMsUserAgent);      /** 2026
+		                                                             * @since version 3.18.0
+		                                                             */
+	UINT64 padding2112[2112 - 2027];                                /* 2027 */
 
 	/**
 	 * RemoteApp
@@ -720,7 +743,13 @@ struct rdp_settings
 	SETTINGS_DEPRECATED(ALIGN64 BOOL GfxSuspendFrameAck); /** 3850
 		                                                   * @since version 3.6.0
 		                                                   */
-	UINT64 padding3904[3904 - 3851];                      /* 3851 */
+	SETTINGS_DEPRECATED(ALIGN64 BOOL GfxCodecAV1);        /** 3851
+		                                                   * @since version 3.25.0
+		                                                   */
+	SETTINGS_DEPRECATED(ALIGN64 UINT32 GfxCodecAV1Profile); /** 3852
+		                                                     * @since version 3.25.0
+		                                                     */
+	UINT64 padding3904[3904 - 3853];                        /* 3853 */
 
 	/**
 	 * Caches

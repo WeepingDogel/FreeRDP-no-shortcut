@@ -27,8 +27,8 @@ set(SRCS
     sdl_types.hpp
     sdl_utils.cpp
     sdl_utils.hpp
-    sdl_kbd.cpp
-    sdl_kbd.hpp
+    sdl_input.cpp
+    sdl_input.hpp
     sdl_touch.cpp
     sdl_touch.hpp
     sdl_pointer.cpp
@@ -45,6 +45,8 @@ set(SRCS
     sdl_window.cpp
     sdl_clip.hpp
     sdl_clip.cpp
+    sdl_context.hpp
+    sdl_context.cpp
 )
 
 list(
@@ -67,15 +69,24 @@ else()
 endif()
 set_target_properties(SDL3::Headers PROPERTIES SYSTEM TRUE)
 
+include_directories(${CMAKE_CURRENT_BINARY_DIR})
+
 addtargetwithresourcefile(${MODULE_NAME} "${WIN32_GUI_FLAG}" "${PROJECT_VERSION}" SRCS)
 
 target_link_libraries(${MODULE_NAME} PRIVATE ${LIBS})
 
 set_property(TARGET ${MODULE_NAME} PROPERTY FOLDER "Client/SDL")
+get_target_property(SDL_CLIENT_BINARY_NAME ${MODULE_NAME} OUTPUT_NAME)
 if(NOT WITH_CLIENT_SDL_VERSIONED)
-  set_target_properties(${MODULE_NAME} PROPERTIES OUTPUT_NAME ${PROJECT_NAME})
+  string(REPLACE "${MODULE_NAME}" "${PROJECT_NAME}" SDL_CLIENT_BINARY_NAME "${SDL_CLIENT_BINARY_NAME}")
+  set_target_properties(${MODULE_NAME} PROPERTIES OUTPUT_NAME ${SDL_CLIENT_BINARY_NAME})
 endif()
-install(TARGETS ${MODULE_NAME} DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT client)
-install_freerdp_desktop("${MODULE_NAME}" "${MODULE_NAME}")
+
+string(TIMESTAMP SDL_CLIENT_YEAR "%Y")
+set(SDL_CLIENT_UUID "com.freerdp.client.sdl3")
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/sdl_config.hpp.in ${CMAKE_CURRENT_BINARY_DIR}/sdl_config.hpp @ONLY)
+
+installwithrpath(TARGETS ${MODULE_NAME} DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT client)
+install_freerdp_desktop("${MODULE_NAME}" "${SDL_CLIENT_UUID}")
 
 add_subdirectory(man)

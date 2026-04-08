@@ -26,6 +26,7 @@
 #include <winpr/wtypes.h>
 #include <winpr/crt.h>
 #include <winpr/file.h>
+#include <winpr/cast.h>
 
 #include <winpr/image.h>
 
@@ -76,7 +77,7 @@ BOOL writeBitmapFileHeader(wStream* s, const WINPR_BITMAP_FILE_HEADER* bf)
 
 BOOL readBitmapFileHeader(wStream* s, WINPR_BITMAP_FILE_HEADER* bf)
 {
-	static wLog* log = NULL;
+	static wLog* log = nullptr;
 	if (!log)
 		log = WLog_Get(TAG);
 
@@ -160,7 +161,7 @@ BOOL readBitmapInfoHeader(wStream* s, WINPR_BITMAP_INFO_HEADER* bi, size_t* poff
 			{
 				DWORD used = bi->biClrUsed;
 				if (used == 0)
-					used = (1 << bi->biBitCount) / 8;
+					used = (1u << bi->biBitCount) / 8;
 				offset += sizeof(RGBQUAD) * used;
 			}
 			if (bi->biSizeImage == 0)
@@ -180,14 +181,14 @@ BOOL readBitmapInfoHeader(wStream* s, WINPR_BITMAP_INFO_HEADER* bi, size_t* poff
 
 	if (bi->biSizeImage == 0)
 	{
-		WLog_ERR(TAG, "invalid biSizeImage %" PRIuz, bi->biSizeImage);
+		WLog_ERR(TAG, "invalid biSizeImage %" PRIu32, bi->biSizeImage);
 		return FALSE;
 	}
 
 	const size_t pos = Stream_GetPosition(s) - start;
 	if (bi->biSize < pos)
 	{
-		WLog_ERR(TAG, "invalid biSize %" PRIuz " < (actual) offset %" PRIuz, bi->biSize, pos);
+		WLog_ERR(TAG, "invalid biSize %" PRIu32 " < (actual) offset %" PRIuz, bi->biSize, pos);
 		return FALSE;
 	}
 
@@ -197,19 +198,21 @@ BOOL readBitmapInfoHeader(wStream* s, WINPR_BITMAP_INFO_HEADER* bi, size_t* poff
 
 BYTE* winpr_bitmap_construct_header(size_t width, size_t height, size_t bpp)
 {
-	BYTE* result = NULL;
-	WINPR_BITMAP_FILE_HEADER bf = { 0 };
-	WINPR_BITMAP_INFO_HEADER bi = { 0 };
-	wStream* s = NULL;
-	size_t imgSize = 0;
+	BYTE* result = nullptr;
+	WINPR_BITMAP_FILE_HEADER bf = WINPR_C_ARRAY_INIT;
+	WINPR_BITMAP_INFO_HEADER bi = WINPR_C_ARRAY_INIT;
 
-	imgSize = width * height * (bpp / 8);
+	size_t stride = (width * bpp + 7) / 8;
+	if ((stride % 4) != 0)
+		stride += 4 - (stride % 4);
+
+	size_t imgSize = stride * height;
 	if ((width > INT32_MAX) || (height > INT32_MAX) || (bpp > UINT16_MAX) || (imgSize > UINT32_MAX))
-		return NULL;
+		return nullptr;
 
-	s = Stream_New(NULL, WINPR_IMAGE_BMP_HEADER_LEN);
+	wStream* s = Stream_New(nullptr, WINPR_IMAGE_BMP_HEADER_LEN);
 	if (!s)
-		return NULL;
+		return nullptr;
 
 	bf.bfType[0] = 'B';
 	bf.bfType[1] = 'M';
@@ -237,7 +240,7 @@ BYTE* winpr_bitmap_construct_header(size_t width, size_t height, size_t bpp)
 			{
 				DWORD used = bi.biClrUsed;
 				if (used == 0)
-					used = (1 << bi.biBitCount) / 8;
+					used = (1u << bi.biBitCount) / 8;
 				offset += sizeof(RGBQUAD) * used;
 			}
 			break;
@@ -245,7 +248,7 @@ BYTE* winpr_bitmap_construct_header(size_t width, size_t height, size_t bpp)
 			offset += sizeof(DWORD) * 3; // 3 DWORD color masks
 			break;
 		default:
-			return FALSE;
+			return nullptr;
 	}
 
 	if (!writeBitmapFileHeader(s, &bf))
@@ -260,7 +263,7 @@ BYTE* winpr_bitmap_construct_header(size_t width, size_t height, size_t bpp)
 	Stream_Zero(s, offset);
 	result = Stream_Buffer(s);
 fail:
-	Stream_Free(s, result == 0);
+	Stream_Free(s, result == nullptr);
 	return result;
 }
 
@@ -269,17 +272,22 @@ fail:
  */
 
 WINPR_ATTR_MALLOC(free, 1)
-static void* winpr_bitmap_write_buffer(const BYTE* data, size_t size, UINT32 width, UINT32 height,
-                                       UINT32 stride, UINT32 bpp, UINT32* pSize)
+WINPR_ATTR_NODISCARD
+static void* winpr_bitmap_write_buffer(const BYTE* data, WINPR_ATTR_UNUSED size_t size,
+                                       UINT32 width, UINT32 height, UINT32 stride, UINT32 bpp,
+                                       UINT32* pSize)
 {
 	WINPR_ASSERT(data || (size == 0));
 
-	void* result = NULL;
-	const size_t bpp_stride = 1ull * width * (bpp / 8);
-	if (bpp_stride > UINT32_MAX)
-		return NULL;
+	void* result = nullptr;
+	size_t bpp_stride = 1ull * width * (bpp / 8);
+	if ((bpp_stride % 4) != 0)
+		bpp_stride += 4 - (bpp_stride % 4);
 
-	wStream* s = Stream_New(NULL, 1024);
+	if (bpp_stride > UINT32_MAX)
+		return nullptr;
+
+	wStream* s = Stream_New(nullptr, 1024);
 
 	if (stride == 0)
 		stride = (UINT32)bpp_stride;
@@ -291,7 +299,7 @@ static void* winpr_bitmap_write_buffer(const BYTE* data, size_t size, UINT32 wid
 		goto fail;
 	Stream_Write(s, bmp_header, WINPR_IMAGE_BMP_HEADER_LEN);
 
-	if (!Stream_EnsureRemainingCapacity(s, 1ULL * stride * height))
+	if (!Stream_EnsureRemainingCapacity(s, 1ULL * bpp_stride * height))
 		goto fail;
 
 	for (size_t y = 0; y < height; y++)
@@ -299,15 +307,18 @@ static void* winpr_bitmap_write_buffer(const BYTE* data, size_t size, UINT32 wid
 		const BYTE* line = &data[stride * y];
 
 		Stream_Write(s, line, stride);
+		Stream_Zero(s, bpp_stride - stride);
 	}
 
 	result = Stream_Buffer(s);
-	const size_t pos = Stream_GetPosition(s);
-	if (pos > UINT32_MAX)
-		goto fail;
-	*pSize = (UINT32)pos;
+	{
+		const size_t pos = Stream_GetPosition(s);
+		if (pos > UINT32_MAX)
+			goto fail;
+		*pSize = (UINT32)pos;
+	}
 fail:
-	Stream_Free(s, result == NULL);
+	Stream_Free(s, result == nullptr);
 	free(bmp_header);
 	return result;
 }
@@ -321,9 +332,9 @@ int winpr_bitmap_write(const char* filename, const BYTE* data, size_t width, siz
 int winpr_bitmap_write_ex(const char* filename, const BYTE* data, size_t stride, size_t width,
                           size_t height, size_t bpp)
 {
-	FILE* fp = NULL;
+	FILE* fp = nullptr;
 	int ret = -1;
-	void* bmpdata = NULL;
+	void* bmpdata = nullptr;
 	const size_t bpp_stride = ((((width * bpp) + 31) & (size_t)~31) >> 3);
 
 	if ((stride > UINT32_MAX) || (width > UINT32_MAX) || (height > UINT32_MAX) ||
@@ -333,22 +344,26 @@ int winpr_bitmap_write_ex(const char* filename, const BYTE* data, size_t stride,
 	if (stride == 0)
 		stride = bpp_stride;
 
-	UINT32 bmpsize = 0;
-	const size_t size = stride * 1ull * height;
-	bmpdata = winpr_bitmap_write_buffer(data, size, (UINT32)width, (UINT32)height, (UINT32)stride,
-	                                    (UINT32)bpp, &bmpsize);
-	if (!bmpdata)
-		goto fail;
-
-	fp = winpr_fopen(filename, "w+b");
-	if (!fp)
 	{
-		WLog_ERR(TAG, "failed to open file %s", filename);
-		goto fail;
-	}
+		UINT32 bmpsize = 0;
+		{
+			const size_t size = stride * 1ull * height;
+			bmpdata = winpr_bitmap_write_buffer(data, size, (UINT32)width, (UINT32)height,
+			                                    (UINT32)stride, (UINT32)bpp, &bmpsize);
+		}
+		if (!bmpdata)
+			goto fail;
 
-	if (fwrite(bmpdata, bmpsize, 1, fp) != 1)
-		goto fail;
+		fp = winpr_fopen(filename, "w+b");
+		if (!fp)
+		{
+			WLog_ERR(TAG, "failed to open file %s", filename);
+			goto fail;
+		}
+
+		if (fwrite(bmpdata, bmpsize, 1, fp) != 1)
+			goto fail;
+	}
 
 	ret = 0;
 fail:
@@ -364,14 +379,17 @@ static int write_and_free(const char* filename, void* data, size_t size)
 	if (!data)
 		goto fail;
 
-	FILE* fp = winpr_fopen(filename, "w+b");
-	if (!fp)
-		goto fail;
+	{
+		FILE* fp = winpr_fopen(filename, "w+b");
+		if (!fp)
+			goto fail;
 
-	size_t w = fwrite(data, 1, size, fp);
-	(void)fclose(fp);
-
-	status = (w == size) ? 1 : -1;
+		{
+			const size_t w = fwrite(data, 1, size, fp);
+			(void)fclose(fp);
+			status = (w == size) ? 1 : -1;
+		}
+	}
 fail:
 	free(data);
 	return status;
@@ -398,9 +416,9 @@ static int winpr_image_bitmap_read_buffer(wImage* image, const BYTE* buffer, siz
 {
 	int rc = -1;
 	BOOL vFlip = 0;
-	WINPR_BITMAP_FILE_HEADER bf = { 0 };
-	WINPR_BITMAP_INFO_HEADER bi = { 0 };
-	wStream sbuffer = { 0 };
+	WINPR_BITMAP_FILE_HEADER bf = WINPR_C_ARRAY_INIT;
+	WINPR_BITMAP_INFO_HEADER bi = WINPR_C_ARRAY_INIT;
+	wStream sbuffer = WINPR_C_ARRAY_INIT;
 	wStream* s = Stream_StaticConstInit(&sbuffer, buffer, size);
 
 	if (!s)
@@ -418,14 +436,15 @@ static int winpr_image_bitmap_read_buffer(wImage* image, const BYTE* buffer, siz
 
 	image->type = WINPR_IMAGE_BITMAP;
 
-	const size_t pos = Stream_GetPosition(s);
-	const size_t expect = bf.bfOffBits;
-
-	if (pos != expect)
 	{
-		WLog_WARN(TAG, "pos=%" PRIuz ", expected %" PRIuz ", offset=" PRIuz, pos, expect,
-		          bmpoffset);
-		goto fail;
+		const size_t pos = Stream_GetPosition(s);
+		const size_t expect = bf.bfOffBits;
+		if (pos != expect)
+		{
+			WLog_WARN(TAG, "pos=%" PRIuz ", expected %" PRIuz ", offset=%" PRIuz, pos, expect,
+			          bmpoffset);
+			goto fail;
+		}
 	}
 
 	if (!Stream_CheckAndLogRequiredCapacity(TAG, s, bi.biSizeImage))
@@ -457,33 +476,65 @@ static int winpr_image_bitmap_read_buffer(wImage* image, const BYTE* buffer, siz
 	}
 
 	image->bitsPerPixel = bi.biBitCount;
-	image->bytesPerPixel = (image->bitsPerPixel / 8UL);
-	const size_t bpp = (bi.biBitCount + 7UL) / 8UL;
-	image->scanline =
-	    WINPR_ASSERTING_INT_CAST(uint32_t, bi.biWidth) * WINPR_ASSERTING_INT_CAST(uint32_t, bpp);
-	const size_t bmpsize = 1ULL * image->scanline * image->height;
-	if (bmpsize != bi.biSizeImage)
-		WLog_WARN(TAG, "bmpsize=%" PRIuz " != bi.biSizeImage=%" PRIu32, bmpsize, bi.biSizeImage);
-	if (bi.biSizeImage < bmpsize)
-		goto fail;
-
-	image->data = NULL;
-	if (bi.biSizeImage > 0)
-		image->data = (BYTE*)malloc(bi.biSizeImage);
-
-	if (!image->data)
-		goto fail;
-
-	if (!vFlip)
-		Stream_Read(s, image->data, bi.biSizeImage);
-	else
 	{
-		BYTE* pDstData = &(image->data[(image->height - 1ull) * image->scanline]);
+		const size_t bpp = (bi.biBitCount + 7UL) / 8UL;
+		image->bytesPerPixel = WINPR_ASSERTING_INT_CAST(uint32_t, bpp);
 
-		for (size_t index = 0; index < image->height; index++)
+		image->scanline = WINPR_ASSERTING_INT_CAST(uint32_t, bi.biWidth) * image->bytesPerPixel;
+		if ((image->scanline % 4) != 0)
+			image->scanline += 4 - image->scanline % 4;
+
 		{
-			Stream_Read(s, pDstData, image->scanline);
-			pDstData -= image->scanline;
+			const size_t bmpsize = 1ULL * image->scanline * image->height;
+			if (bmpsize != bi.biSizeImage)
+				WLog_WARN(TAG, "bmpsize=%" PRIuz " != bi.biSizeImage=%" PRIu32, bmpsize,
+				          bi.biSizeImage);
+
+			{
+				size_t scanline = image->scanline;
+				if (bi.biSizeImage < bmpsize)
+				{
+					/* Workaround for unaligned bitmaps */
+					const size_t uscanline = image->width * bpp;
+					const size_t unaligned = image->height * uscanline;
+					if (bi.biSizeImage != unaligned)
+						goto fail;
+					scanline = uscanline;
+				}
+
+				image->data = nullptr;
+				{
+					const size_t asize = 1ULL * image->scanline * image->height;
+					if (asize > 0)
+						image->data = (BYTE*)malloc(asize);
+				}
+
+				if (!image->data)
+					goto fail;
+
+				if (!vFlip)
+				{
+					BYTE* pDstData = image->data;
+
+					for (size_t index = 0; index < image->height; index++)
+					{
+						Stream_Read(s, pDstData, scanline);
+						Stream_Seek(s, image->scanline - scanline);
+						pDstData += scanline;
+					}
+				}
+				else
+				{
+					BYTE* pDstData = &(image->data[(image->height - 1ull) * image->scanline]);
+
+					for (size_t index = 0; index < image->height; index++)
+					{
+						Stream_Read(s, pDstData, scanline);
+						Stream_Seek(s, image->scanline - scanline);
+						pDstData -= scanline;
+					}
+				}
+			}
 		}
 	}
 
@@ -493,7 +544,7 @@ fail:
 	if (rc < 0)
 	{
 		free(image->data);
-		image->data = NULL;
+		image->data = nullptr;
 	}
 
 	return rc;
@@ -533,7 +584,7 @@ int winpr_image_read(wImage* image, const char* filename)
 
 int winpr_image_read_buffer(wImage* image, const BYTE* buffer, size_t size)
 {
-	BYTE sig[12] = { 0 };
+	BYTE sig[12] = WINPR_C_ARRAY_INIT;
 	int status = -1;
 
 	if (size < sizeof(sig))
@@ -595,7 +646,7 @@ wImage* winpr_image_new(void)
 	wImage* image = (wImage*)calloc(1, sizeof(wImage));
 
 	if (!image)
-		return NULL;
+		return nullptr;
 
 	return image;
 }
@@ -611,8 +662,10 @@ void winpr_image_free(wImage* image, BOOL bFreeBuffer)
 	free(image);
 }
 
-static void* winpr_convert_to_jpeg(const void* data, size_t size, UINT32 width, UINT32 height,
-                                   UINT32 stride, UINT32 bpp, UINT32* pSize)
+static void* winpr_convert_to_jpeg(WINPR_ATTR_UNUSED const void* data,
+                                   WINPR_ATTR_UNUSED size_t size, WINPR_ATTR_UNUSED UINT32 width,
+                                   WINPR_ATTR_UNUSED UINT32 height, WINPR_ATTR_UNUSED UINT32 stride,
+                                   WINPR_ATTR_UNUSED UINT32 bpp, WINPR_ATTR_UNUSED UINT32* pSize)
 {
 	WINPR_ASSERT(data || (size == 0));
 	WINPR_ASSERT(pSize);
@@ -620,22 +673,23 @@ static void* winpr_convert_to_jpeg(const void* data, size_t size, UINT32 width, 
 	*pSize = 0;
 
 #if !defined(WINPR_UTILS_IMAGE_JPEG)
-	return NULL;
+	WLog_WARN(TAG, "JPEG not supported in this build");
+	return nullptr;
 #else
-	BYTE* outbuffer = NULL;
+	BYTE* outbuffer = nullptr;
 	unsigned long outsize = 0;
-	struct jpeg_compress_struct cinfo = { 0 };
+	struct jpeg_compress_struct cinfo = WINPR_C_ARRAY_INIT;
 
 	const size_t expect1 = 1ull * stride * height;
 	const size_t bytes = (bpp + 7) / 8;
 	const size_t expect2 = 1ull * width * height * bytes;
-	if (expect1 != expect2)
-		return NULL;
+	if (expect1 < expect2)
+		return nullptr;
 	if (expect1 > size)
-		return NULL;
+		return nullptr;
 
 	/* Set up the error handler. */
-	struct jpeg_error_mgr jerr = { 0 };
+	struct jpeg_error_mgr jerr = WINPR_C_ARRAY_INIT;
 	cinfo.err = jpeg_std_error(&jerr);
 
 	jpeg_create_compress(&cinfo);
@@ -679,8 +733,11 @@ fail:
 }
 
 // NOLINTBEGIN(readability-non-const-parameter)
-SSIZE_T winpr_convert_from_jpeg(const BYTE* comp_data, size_t comp_data_bytes, UINT32* width,
-                                UINT32* height, UINT32* bpp, BYTE** ppdecomp_data)
+SSIZE_T winpr_convert_from_jpeg(WINPR_ATTR_UNUSED const BYTE* comp_data,
+                                WINPR_ATTR_UNUSED size_t comp_data_bytes,
+                                WINPR_ATTR_UNUSED UINT32* width, WINPR_ATTR_UNUSED UINT32* height,
+                                WINPR_ATTR_UNUSED UINT32* bpp,
+                                WINPR_ATTR_UNUSED BYTE** ppdecomp_data)
 // NOLINTEND(readability-non-const-parameter)
 {
 	WINPR_ASSERT(comp_data || (comp_data_bytes == 0));
@@ -690,12 +747,13 @@ SSIZE_T winpr_convert_from_jpeg(const BYTE* comp_data, size_t comp_data_bytes, U
 	WINPR_ASSERT(ppdecomp_data);
 
 #if !defined(WINPR_UTILS_IMAGE_JPEG)
+	WLog_WARN(TAG, "JPEG not supported in this build");
 	return -1;
 #else
-	struct jpeg_decompress_struct cinfo = { 0 };
+	struct jpeg_decompress_struct cinfo = WINPR_C_ARRAY_INIT;
 	struct jpeg_error_mgr jerr;
 	SSIZE_T size = -1;
-	BYTE* decomp_data = NULL;
+	BYTE* decomp_data = nullptr;
 
 	cinfo.err = jpeg_std_error(&jerr);
 	jpeg_create_decompress(&cinfo);
@@ -706,14 +764,18 @@ SSIZE_T winpr_convert_from_jpeg(const BYTE* comp_data, size_t comp_data_bytes, U
 
 	cinfo.out_color_space = cinfo.num_components > 3 ? JCS_EXT_RGBA : JCS_EXT_BGR;
 
-	*width = cinfo.image_width;
-	*height = cinfo.image_height;
-	*bpp = cinfo.num_components * 8;
+	*width = WINPR_ASSERTING_INT_CAST(uint32_t, cinfo.image_width);
+	*height = WINPR_ASSERTING_INT_CAST(uint32_t, cinfo.image_height);
+	*bpp = WINPR_ASSERTING_INT_CAST(uint32_t, cinfo.num_components * 8);
 
 	if (!jpeg_start_decompress(&cinfo))
 		goto fail;
 
-	size_t stride = 1ULL * cinfo.image_width * cinfo.num_components;
+	size_t stride =
+	    1ULL * cinfo.image_width * WINPR_ASSERTING_INT_CAST(uint32_t, cinfo.num_components);
+
+	if ((stride == 0) || (cinfo.image_height == 0))
+		goto fail;
 
 	decomp_data = calloc(stride, cinfo.image_height);
 	if (decomp_data)
@@ -737,8 +799,10 @@ fail:
 #endif
 }
 
-static void* winpr_convert_to_webp(const void* data, size_t size, UINT32 width, UINT32 height,
-                                   UINT32 stride, UINT32 bpp, UINT32* pSize)
+static void* winpr_convert_to_webp(WINPR_ATTR_UNUSED const void* data,
+                                   WINPR_ATTR_UNUSED size_t size, WINPR_ATTR_UNUSED UINT32 width,
+                                   WINPR_ATTR_UNUSED UINT32 height, WINPR_ATTR_UNUSED UINT32 stride,
+                                   WINPR_ATTR_UNUSED UINT32 bpp, UINT32* pSize)
 {
 	WINPR_ASSERT(data || (size == 0));
 	WINPR_ASSERT(pSize);
@@ -746,10 +810,11 @@ static void* winpr_convert_to_webp(const void* data, size_t size, UINT32 width, 
 	*pSize = 0;
 
 #if !defined(WINPR_UTILS_IMAGE_WEBP)
-	return NULL;
+	WLog_WARN(TAG, "WEBP not supported in this build");
+	return nullptr;
 #else
 	size_t dstSize = 0;
-	uint8_t* pDstData = NULL;
+	uint8_t* pDstData = nullptr;
 	WINPR_ASSERT(width <= INT32_MAX);
 	WINPR_ASSERT(height <= INT32_MAX);
 	WINPR_ASSERT(stride <= INT32_MAX);
@@ -762,7 +827,7 @@ static void* winpr_convert_to_webp(const void* data, size_t size, UINT32 width, 
 			dstSize = WebPEncodeLosslessBGR(data, (int)width, (int)height, (int)stride, &pDstData);
 			break;
 		default:
-			return NULL;
+			return nullptr;
 	}
 
 	void* rc = malloc(dstSize);
@@ -778,7 +843,8 @@ static void* winpr_convert_to_webp(const void* data, size_t size, UINT32 width, 
 #endif
 }
 
-SSIZE_T winpr_convert_from_webp(const BYTE* comp_data, size_t comp_data_bytes, UINT32* width,
+SSIZE_T winpr_convert_from_webp(WINPR_ATTR_UNUSED const BYTE* comp_data,
+                                WINPR_ATTR_UNUSED size_t comp_data_bytes, UINT32* width,
                                 UINT32* height, UINT32* bpp, BYTE** ppdecomp_data)
 {
 	WINPR_ASSERT(comp_data || (comp_data_bytes == 0));
@@ -790,8 +856,9 @@ SSIZE_T winpr_convert_from_webp(const BYTE* comp_data, size_t comp_data_bytes, U
 	*width = 0;
 	*height = 0;
 	*bpp = 0;
-	*ppdecomp_data = NULL;
+	*ppdecomp_data = nullptr;
 #if !defined(WINPR_UTILS_IMAGE_WEBP)
+	WLog_WARN(TAG, "WEBP not supported in this build");
 	return -1;
 #else
 
@@ -804,8 +871,8 @@ SSIZE_T winpr_convert_from_webp(const BYTE* comp_data, size_t comp_data_bytes, U
 		return -1;
 	}
 
-	*width = w;
-	*height = h;
+	*width = WINPR_ASSERTING_INT_CAST(uint32_t, w);
+	*height = WINPR_ASSERTING_INT_CAST(uint32_t, h);
 	*bpp = 32;
 	*ppdecomp_data = dst;
 	return 4ll * w * h;
@@ -845,39 +912,37 @@ static void png_write_data(png_structp png_ptr, png_bytep data, png_size_t lengt
 }
 
 /* This is optional but included to show how png_set_write_fn() is called */
-static void png_flush(png_structp png_ptr)
+static void png_flush(WINPR_ATTR_UNUSED png_structp png_ptr)
 {
 }
 
-static SSIZE_T save_png_to_buffer(UINT32 bpp, UINT32 width, UINT32 height, const uint8_t* data,
-                                  size_t size, void** pDstData)
+static SSIZE_T save_png_to_buffer(UINT32 bpp, UINT32 width, uint32_t stride, UINT32 height,
+                                  const uint8_t* data, size_t size, void** pDstData)
 {
 	SSIZE_T rc = -1;
-	png_structp png_ptr = NULL;
-	png_infop info_ptr = NULL;
-	png_byte** row_pointers = NULL;
-	struct png_mem_encode state = { 0 };
+	png_structp png_ptr = nullptr;
+	png_infop info_ptr = nullptr;
+	png_byte** row_pointers = nullptr;
+	struct png_mem_encode state = WINPR_C_ARRAY_INIT;
 
-	*pDstData = NULL;
+	*pDstData = nullptr;
 
 	if (!data || (size == 0))
 		return 0;
 
 	WINPR_ASSERT(pDstData);
 
-	const size_t bytes_per_pixel = (bpp + 7) / 8;
-	const size_t bytes_per_row = width * bytes_per_pixel;
-	if (size < bytes_per_row * height)
+	if (size < (1ULL * stride * height))
 		goto fail;
 
 	/* Initialize the write struct. */
-	png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
-	if (png_ptr == NULL)
+	png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+	if (png_ptr == nullptr)
 		goto fail;
 
 	/* Initialize the info struct. */
 	info_ptr = png_create_info_struct(png_ptr);
-	if (info_ptr == NULL)
+	if (info_ptr == nullptr)
 		goto fail;
 
 	/* Set up error handling. */
@@ -900,25 +965,26 @@ static SSIZE_T save_png_to_buffer(UINT32 bpp, UINT32 width, UINT32 height, const
 	row_pointers = (png_byte**)png_malloc(png_ptr, height * sizeof(png_byte*));
 	for (size_t y = 0; y < height; ++y)
 	{
-		uint8_t* row = png_malloc(png_ptr, sizeof(uint8_t) * bytes_per_row);
+		const uint8_t* line = &data[y * stride];
+		uint8_t* row = png_malloc(png_ptr, sizeof(uint8_t) * stride);
 		row_pointers[y] = (png_byte*)row;
 		for (size_t x = 0; x < width; ++x)
 		{
 
-			*row++ = *data++;
+			*row++ = *line++;
 			if (bpp > 8)
-				*row++ = *data++;
+				*row++ = *line++;
 			if (bpp > 16)
-				*row++ = *data++;
+				*row++ = *line++;
 			if (bpp > 24)
-				*row++ = *data++;
+				*row++ = *line++;
 		}
 	}
 
 	/* Actually write the image data. */
 	png_set_write_fn(png_ptr, &state, png_write_data, png_flush);
 	png_set_rows(png_ptr, info_ptr, row_pointers);
-	png_write_png(png_ptr, info_ptr, PNG_TRANSFORM_BGR, NULL);
+	png_write_png(png_ptr, info_ptr, PNG_TRANSFORM_BGR, nullptr);
 
 	/* Cleanup. */
 	for (size_t y = 0; y < height; y++)
@@ -959,20 +1025,20 @@ static void read_data_memory(png_structp png_ptr, png_bytep data, size_t length)
 static void* winpr_read_png_from_buffer(const void* data, size_t SrcSize, size_t* pSize,
                                         UINT32* pWidth, UINT32* pHeight, UINT32* pBpp)
 {
-	void* rc = NULL;
+	void* rc = nullptr;
 	png_uint_32 width = 0;
 	png_uint_32 height = 0;
 	int bit_depth = 0;
 	int color_type = 0;
 	int interlace_type = 0;
 	int transforms = PNG_TRANSFORM_IDENTITY;
-	MEMORY_READER_STATE memory_reader_state = { 0 };
-	png_bytepp row_pointers = NULL;
-	png_infop info_ptr = NULL;
+	MEMORY_READER_STATE memory_reader_state = WINPR_C_ARRAY_INIT;
+	png_bytepp row_pointers = nullptr;
+	png_infop info_ptr = nullptr;
 	if (SrcSize > UINT32_MAX)
-		return NULL;
+		return nullptr;
 
-	png_structp png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
+	png_structp png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
 	if (!png_ptr)
 		goto fail;
 	info_ptr = png_create_info_struct(png_ptr);
@@ -986,10 +1052,10 @@ static void* winpr_read_png_from_buffer(const void* data, size_t SrcSize, size_t
 	png_set_read_fn(png_ptr, &memory_reader_state, read_data_memory);
 
 	transforms |= PNG_TRANSFORM_BGR;
-	png_read_png(png_ptr, info_ptr, transforms, NULL);
+	png_read_png(png_ptr, info_ptr, transforms, nullptr);
 
 	if (png_get_IHDR(png_ptr, info_ptr, &width, &height, &bit_depth, &color_type, &interlace_type,
-	                 NULL, NULL) != 1)
+	                 nullptr, nullptr) != 1)
 		goto fail;
 
 	WINPR_ASSERT(bit_depth >= 0);
@@ -1022,13 +1088,15 @@ static void* winpr_read_png_from_buffer(const void* data, size_t SrcSize, size_t
 	}
 fail:
 
-	png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+	png_destroy_read_struct(&png_ptr, &info_ptr, nullptr);
 	return rc;
 }
 #endif
 
-static void* winpr_convert_to_png(const void* data, size_t size, UINT32 width, UINT32 height,
-                                  UINT32 stride, UINT32 bpp, UINT32* pSize)
+static void* winpr_convert_to_png(WINPR_ATTR_UNUSED const void* data, WINPR_ATTR_UNUSED size_t size,
+                                  WINPR_ATTR_UNUSED UINT32 width, WINPR_ATTR_UNUSED UINT32 height,
+                                  WINPR_ATTR_UNUSED UINT32 stride, WINPR_ATTR_UNUSED UINT32 bpp,
+                                  UINT32* pSize)
 {
 	WINPR_ASSERT(data || (size == 0));
 	WINPR_ASSERT(pSize);
@@ -1036,15 +1104,15 @@ static void* winpr_convert_to_png(const void* data, size_t size, UINT32 width, U
 	*pSize = 0;
 
 #if defined(WINPR_UTILS_IMAGE_PNG)
-	void* dst = NULL;
-	SSIZE_T rc = save_png_to_buffer(bpp, width, height, data, size, &dst);
+	void* dst = nullptr;
+	SSIZE_T rc = save_png_to_buffer(bpp, width, stride, height, data, size, &dst);
 	if (rc <= 0)
-		return NULL;
+		return nullptr;
 	*pSize = (UINT32)rc;
 	return dst;
 #elif defined(WITH_LODEPNG)
 	{
-		BYTE* dst = NULL;
+		BYTE* dst = nullptr;
 		size_t dstsize = 0;
 		unsigned rc = 1;
 
@@ -1060,17 +1128,21 @@ static void* winpr_convert_to_png(const void* data, size_t size, UINT32 width, U
 				break;
 		}
 		if (rc)
-			return NULL;
+			return nullptr;
 		*pSize = (UINT32)dstsize;
 		return dst;
 	}
 #else
-	return NULL;
+	WLog_WARN(TAG, "PNG not supported in this build");
+	return nullptr;
 #endif
 }
 
-SSIZE_T winpr_convert_from_png(const BYTE* comp_data, size_t comp_data_bytes, UINT32* width,
-                               UINT32* height, UINT32* bpp, BYTE** ppdecomp_data)
+SSIZE_T winpr_convert_from_png(WINPR_ATTR_UNUSED const BYTE* comp_data,
+                               WINPR_ATTR_UNUSED size_t comp_data_bytes,
+                               WINPR_ATTR_UNUSED UINT32* width, WINPR_ATTR_UNUSED UINT32* height,
+                               WINPR_ATTR_UNUSED UINT32* bpp,
+                               WINPR_ATTR_UNUSED BYTE** ppdecomp_data)
 {
 #if defined(WINPR_UTILS_IMAGE_PNG)
 	size_t len = 0;
@@ -1084,6 +1156,7 @@ SSIZE_T winpr_convert_from_png(const BYTE* comp_data, size_t comp_data_bytes, UI
 	return lodepng_decode32((unsigned char**)ppdecomp_data, width, height, comp_data,
 	                        comp_data_bytes);
 #else
+	WLog_WARN(TAG, "PNG not supported in this build");
 	return -1;
 #endif
 }
@@ -1108,14 +1181,14 @@ BOOL winpr_image_format_is_supported(UINT32 format)
 	}
 }
 
-static BYTE* convert(const wImage* image, size_t* pstride, UINT32 flags)
+static BYTE* convert(const wImage* image, size_t* pstride, WINPR_ATTR_UNUSED UINT32 flags)
 {
 	WINPR_ASSERT(image);
 	WINPR_ASSERT(pstride);
 
 	*pstride = 0;
 	if (image->bitsPerPixel < 24)
-		return NULL;
+		return nullptr;
 
 	const size_t stride = image->width * 4ull;
 	BYTE* data = calloc(stride, image->height);
@@ -1248,7 +1321,7 @@ const char* winpr_image_format_mime(UINT32 format)
 		case WINPR_IMAGE_JPEG:
 			return "image/jpeg";
 		default:
-			return NULL;
+			return nullptr;
 	}
 }
 
@@ -1265,7 +1338,7 @@ const char* winpr_image_format_extension(UINT32 format)
 		case WINPR_IMAGE_JPEG:
 			return "jpg";
 		default:
-			return NULL;
+			return nullptr;
 	}
 }
 
@@ -1312,6 +1385,6 @@ void* winpr_image_write_buffer(wImage* image, UINT32 format, size_t* psize)
 		}
 		default:
 			*psize = 0;
-			return NULL;
+			return nullptr;
 	}
 }

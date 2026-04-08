@@ -34,9 +34,13 @@
 #include <winpr/registry.h>
 #include <winpr/wtsapi.h>
 
+#include <freerdp/version.h>
 #include <freerdp/settings.h>
+#include <freerdp/utils/string.h>
+#include <freerdp/utils/helpers.h>
 #include <freerdp/build-config.h>
 
+#include "../core/utils.h"
 #include "../crypto/certificate.h"
 #include "../crypto/privatekey.h"
 #include "capabilities.h"
@@ -50,8 +54,8 @@
 
 static const char client_dll[] = "C:\\Windows\\System32\\mstscax.dll";
 
-#define SERVER_KEY "Software\\" FREERDP_VENDOR_STRING "\\" FREERDP_PRODUCT_STRING "\\Server"
-#define CLIENT_KEY "Software\\" FREERDP_VENDOR_STRING "\\" FREERDP_PRODUCT_STRING "\\Client"
+#define SERVER_KEY "Software\\%s\\Server"
+#define CLIENT_KEY "Software\\%s\\Client"
 #define BITMAP_CACHE_KEY CLIENT_KEY "\\BitmapCacheV2"
 #define GLYPH_CACHE_KEY CLIENT_KEY "\\GlyphCache"
 #define POINTER_CACHE_KEY CLIENT_KEY "\\PointerCache"
@@ -128,7 +132,7 @@ static BOOL settings_reg_query_dword_val(HKEY hKey, const TCHAR* sub, DWORD* val
 	DWORD dwSize = 0;
 
 	dwSize = sizeof(DWORD);
-	if (RegQueryValueEx(hKey, sub, NULL, &dwType, (BYTE*)value, &dwSize) != ERROR_SUCCESS)
+	if (RegQueryValueEx(hKey, sub, nullptr, &dwType, (BYTE*)value, &dwSize) != ERROR_SUCCESS)
 		return FALSE;
 	if (dwType != REG_DWORD)
 		return FALSE;
@@ -179,124 +183,170 @@ static BOOL settings_reg_query_bool(rdpSettings* settings, FreeRDP_Settings_Keys
 	if (!settings_reg_query_dword_val(hKey, sub, &dwValue))
 		return FALSE;
 
-	return freerdp_settings_set_bool(settings, id, dwValue != 0 ? TRUE : FALSE);
+	return freerdp_settings_set_bool(settings, id, (dwValue != 0));
 }
 
 static void settings_client_load_hkey_local_machine(rdpSettings* settings)
 {
-	HKEY hKey = NULL;
-	LONG status = 0;
-	status = RegOpenKeyExA(HKEY_LOCAL_MACHINE, CLIENT_KEY, 0, KEY_READ | KEY_WOW64_64KEY, &hKey);
-
-	if (status == ERROR_SUCCESS)
 	{
-		settings_reg_query_dword(settings, FreeRDP_DesktopWidth, hKey, _T("DesktopWidth"));
-		settings_reg_query_dword(settings, FreeRDP_DesktopHeight, hKey, _T("DesktopHeight"));
-		settings_reg_query_bool(settings, FreeRDP_Fullscreen, hKey, _T("Fullscreen"));
-		settings_reg_query_dword(settings, FreeRDP_ColorDepth, hKey, _T("ColorDepth"));
-		settings_reg_query_dword(settings, FreeRDP_KeyboardType, hKey, _T("KeyboardType"));
-		settings_reg_query_dword(settings, FreeRDP_KeyboardSubType, hKey, _T("KeyboardSubType"));
-		settings_reg_query_dword(settings, FreeRDP_KeyboardFunctionKey, hKey,
-		                         _T("KeyboardFunctionKeys"));
-		settings_reg_query_dword(settings, FreeRDP_KeyboardLayout, hKey, _T("KeyboardLayout"));
-		settings_reg_query_bool(settings, FreeRDP_ExtSecurity, hKey, _T("ExtSecurity"));
-		settings_reg_query_bool(settings, FreeRDP_NlaSecurity, hKey, _T("NlaSecurity"));
-		settings_reg_query_bool(settings, FreeRDP_TlsSecurity, hKey, _T("TlsSecurity"));
-		settings_reg_query_bool(settings, FreeRDP_RdpSecurity, hKey, _T("RdpSecurity"));
-		settings_reg_query_bool(settings, FreeRDP_MstscCookieMode, hKey, _T("MstscCookieMode"));
-		settings_reg_query_dword(settings, FreeRDP_CookieMaxLength, hKey, _T("CookieMaxLength"));
-		settings_reg_query_bool(settings, FreeRDP_BitmapCacheEnabled, hKey, _T("BitmapCache"));
-		settings_reg_query_dword(settings, FreeRDP_OffscreenSupportLevel, hKey,
-		                         _T("OffscreenBitmapCache"));
-		settings_reg_query_dword(settings, FreeRDP_OffscreenCacheSize, hKey,
-		                         _T("OffscreenBitmapCacheSize"));
-		settings_reg_query_dword(settings, FreeRDP_OffscreenCacheEntries, hKey,
-		                         _T("OffscreenBitmapCacheEntries"));
-		RegCloseKey(hKey);
-	}
-
-	status =
-	    RegOpenKeyExA(HKEY_LOCAL_MACHINE, BITMAP_CACHE_KEY, 0, KEY_READ | KEY_WOW64_64KEY, &hKey);
-
-	if (status == ERROR_SUCCESS)
-	{
-		settings_reg_query_dword(settings, FreeRDP_BitmapCacheV2NumCells, hKey, _T("NumCells"));
-		for (unsigned x = 0; x < 5; x++)
+		char* key = freerdp_getApplicatonDetailsRegKey(CLIENT_KEY);
+		if (key)
 		{
-			DWORD val = 0;
-			TCHAR numentries[64] = { 0 };
-			TCHAR persist[64] = { 0 };
-			BITMAP_CACHE_V2_CELL_INFO cache = { 0 };
-			(void)_sntprintf(numentries, ARRAYSIZE(numentries), _T("Cell%uNumEntries"), x);
-			(void)_sntprintf(persist, ARRAYSIZE(persist), _T("Cell%uPersistent"), x);
-			if (!settings_reg_query_dword_val(hKey, numentries, &val) ||
-			    !settings_reg_query_bool_val(hKey, persist, &cache.persistent) ||
-			    !freerdp_settings_set_pointer_array(settings, FreeRDP_BitmapCacheV2CellInfo, x,
-			                                        &cache))
-				WLog_WARN(TAG, "Failed to load registry keys to settings!");
-			cache.numEntries = val;
-		}
+			HKEY hKey = nullptr;
+			const LONG status =
+			    RegOpenKeyExA(HKEY_LOCAL_MACHINE, key, 0, KEY_READ | KEY_WOW64_64KEY, &hKey);
+			free(key);
 
-		settings_reg_query_bool(settings, FreeRDP_AllowCacheWaitingList, hKey,
-		                        _T("AllowCacheWaitingList"));
-		RegCloseKey(hKey);
+			if (status == ERROR_SUCCESS)
+			{
+				settings_reg_query_dword(settings, FreeRDP_DesktopWidth, hKey, _T("DesktopWidth"));
+				settings_reg_query_dword(settings, FreeRDP_DesktopHeight, hKey,
+				                         _T("DesktopHeight"));
+				settings_reg_query_bool(settings, FreeRDP_Fullscreen, hKey, _T("Fullscreen"));
+				settings_reg_query_dword(settings, FreeRDP_ColorDepth, hKey, _T("ColorDepth"));
+				settings_reg_query_dword(settings, FreeRDP_KeyboardType, hKey, _T("KeyboardType"));
+				settings_reg_query_dword(settings, FreeRDP_KeyboardSubType, hKey,
+				                         _T("KeyboardSubType"));
+				settings_reg_query_dword(settings, FreeRDP_KeyboardFunctionKey, hKey,
+				                         _T("KeyboardFunctionKeys"));
+				settings_reg_query_dword(settings, FreeRDP_KeyboardLayout, hKey,
+				                         _T("KeyboardLayout"));
+				settings_reg_query_bool(settings, FreeRDP_ExtSecurity, hKey, _T("ExtSecurity"));
+				settings_reg_query_bool(settings, FreeRDP_NlaSecurity, hKey, _T("NlaSecurity"));
+				settings_reg_query_bool(settings, FreeRDP_TlsSecurity, hKey, _T("TlsSecurity"));
+				settings_reg_query_bool(settings, FreeRDP_RdpSecurity, hKey, _T("RdpSecurity"));
+				settings_reg_query_bool(settings, FreeRDP_MstscCookieMode, hKey,
+				                        _T("MstscCookieMode"));
+				settings_reg_query_dword(settings, FreeRDP_CookieMaxLength, hKey,
+				                         _T("CookieMaxLength"));
+				settings_reg_query_bool(settings, FreeRDP_BitmapCacheEnabled, hKey,
+				                        _T("BitmapCache"));
+				settings_reg_query_dword(settings, FreeRDP_OffscreenSupportLevel, hKey,
+				                         _T("OffscreenBitmapCache"));
+				settings_reg_query_dword(settings, FreeRDP_OffscreenCacheSize, hKey,
+				                         _T("OffscreenBitmapCacheSize"));
+				settings_reg_query_dword(settings, FreeRDP_OffscreenCacheEntries, hKey,
+				                         _T("OffscreenBitmapCacheEntries"));
+				RegCloseKey(hKey);
+			}
+		}
 	}
-
-	status =
-	    RegOpenKeyExA(HKEY_LOCAL_MACHINE, GLYPH_CACHE_KEY, 0, KEY_READ | KEY_WOW64_64KEY, &hKey);
-
-	if (status == ERROR_SUCCESS)
 	{
-		unsigned x = 0;
-		UINT32 GlyphSupportLevel = 0;
-		settings_reg_query_dword(settings, FreeRDP_GlyphSupportLevel, hKey, _T("SupportLevel"));
-		for (; x < 10; x++)
+		char* key = freerdp_getApplicatonDetailsRegKey(BITMAP_CACHE_KEY);
+		if (key)
 		{
-			GLYPH_CACHE_DEFINITION cache = { 0 };
-			TCHAR numentries[64] = { 0 };
-			TCHAR maxsize[64] = { 0 };
-			(void)_sntprintf(numentries, ARRAYSIZE(numentries), _T("Cache%uNumEntries"), x);
-			(void)_sntprintf(maxsize, ARRAYSIZE(maxsize), _T("Cache%uMaxCellSize"), x);
+			HKEY hKey = nullptr;
+			const LONG status =
+			    RegOpenKeyExA(HKEY_LOCAL_MACHINE, key, 0, KEY_READ | KEY_WOW64_64KEY, &hKey);
+			free(key);
 
-			settings_reg_query_word_val(hKey, numentries, &cache.cacheEntries);
-			settings_reg_query_word_val(hKey, maxsize, &cache.cacheMaximumCellSize);
-			if (!freerdp_settings_set_pointer_array(settings, FreeRDP_GlyphCache, x, &cache))
-				WLog_WARN(TAG, "Failed to store GlyphCache %" PRIuz, x);
+			if (status == ERROR_SUCCESS)
+			{
+				settings_reg_query_dword(settings, FreeRDP_BitmapCacheV2NumCells, hKey,
+				                         _T("NumCells"));
+				for (unsigned x = 0; x < 5; x++)
+				{
+					DWORD val = 0;
+					TCHAR numentries[64] = WINPR_C_ARRAY_INIT;
+					TCHAR persist[64] = WINPR_C_ARRAY_INIT;
+					BITMAP_CACHE_V2_CELL_INFO cache = WINPR_C_ARRAY_INIT;
+					(void)_sntprintf(numentries, ARRAYSIZE(numentries), _T("Cell%uNumEntries"), x);
+					(void)_sntprintf(persist, ARRAYSIZE(persist), _T("Cell%uPersistent"), x);
+					if (!settings_reg_query_dword_val(hKey, numentries, &val) ||
+					    !settings_reg_query_bool_val(hKey, persist, &cache.persistent) ||
+					    !freerdp_settings_set_pointer_array(settings, FreeRDP_BitmapCacheV2CellInfo,
+					                                        x, &cache))
+						WLog_WARN(TAG, "Failed to load registry keys to settings!");
+					cache.numEntries = val;
+				}
+
+				settings_reg_query_bool(settings, FreeRDP_AllowCacheWaitingList, hKey,
+				                        _T("AllowCacheWaitingList"));
+				RegCloseKey(hKey);
+			}
 		}
-		{
-			GLYPH_CACHE_DEFINITION cache = { 0 };
-			settings_reg_query_word_val(hKey, _T("FragCacheNumEntries"), &cache.cacheEntries);
-			settings_reg_query_word_val(hKey, _T("FragCacheMaxCellSize"),
-			                            &cache.cacheMaximumCellSize);
-			if (!freerdp_settings_set_pointer_array(settings, FreeRDP_FragCache, x, &cache))
-				WLog_WARN(TAG, "Failed to store FragCache");
-		}
-
-		RegCloseKey(hKey);
-
-		if (!freerdp_settings_set_uint32(settings, FreeRDP_GlyphSupportLevel, GlyphSupportLevel))
-			WLog_WARN(TAG, "Failed to load registry keys to settings!");
 	}
-
-	status =
-	    RegOpenKeyExA(HKEY_LOCAL_MACHINE, POINTER_CACHE_KEY, 0, KEY_READ | KEY_WOW64_64KEY, &hKey);
-
-	if (status == ERROR_SUCCESS)
 	{
-		settings_reg_query_dword(settings, FreeRDP_LargePointerFlag, hKey, _T("LargePointer"));
-		settings_reg_query_dword(settings, FreeRDP_PointerCacheSize, hKey, _T("PointerCacheSize"));
-		settings_reg_query_dword(settings, FreeRDP_ColorPointerCacheSize, hKey,
-		                         _T("ColorPointerCacheSize"));
-		RegCloseKey(hKey);
+		char* key = freerdp_getApplicatonDetailsRegKey(GLYPH_CACHE_KEY);
+		if (key)
+		{
+			HKEY hKey = nullptr;
+			const LONG status =
+			    RegOpenKeyExA(HKEY_LOCAL_MACHINE, key, 0, KEY_READ | KEY_WOW64_64KEY, &hKey);
+			free(key);
+
+			if (status == ERROR_SUCCESS)
+			{
+				unsigned x = 0;
+				UINT32 GlyphSupportLevel = 0;
+				settings_reg_query_dword(settings, FreeRDP_GlyphSupportLevel, hKey,
+				                         _T("SupportLevel"));
+				for (; x < 10; x++)
+				{
+					GLYPH_CACHE_DEFINITION cache = WINPR_C_ARRAY_INIT;
+					TCHAR numentries[64] = WINPR_C_ARRAY_INIT;
+					TCHAR maxsize[64] = WINPR_C_ARRAY_INIT;
+					(void)_sntprintf(numentries, ARRAYSIZE(numentries), _T("Cache%uNumEntries"), x);
+					(void)_sntprintf(maxsize, ARRAYSIZE(maxsize), _T("Cache%uMaxCellSize"), x);
+
+					settings_reg_query_word_val(hKey, numentries, &cache.cacheEntries);
+					settings_reg_query_word_val(hKey, maxsize, &cache.cacheMaximumCellSize);
+					if (!freerdp_settings_set_pointer_array(settings, FreeRDP_GlyphCache, x,
+					                                        &cache))
+						WLog_WARN(TAG, "Failed to store GlyphCache %u", x);
+				}
+				{
+					GLYPH_CACHE_DEFINITION cache = WINPR_C_ARRAY_INIT;
+					settings_reg_query_word_val(hKey, _T("FragCacheNumEntries"),
+					                            &cache.cacheEntries);
+					settings_reg_query_word_val(hKey, _T("FragCacheMaxCellSize"),
+					                            &cache.cacheMaximumCellSize);
+					if (!freerdp_settings_set_pointer_array(settings, FreeRDP_FragCache, x, &cache))
+						WLog_WARN(TAG, "Failed to store FragCache");
+				}
+
+				RegCloseKey(hKey);
+
+				if (!freerdp_settings_set_uint32(settings, FreeRDP_GlyphSupportLevel,
+				                                 GlyphSupportLevel))
+					WLog_WARN(TAG, "Failed to load registry keys to settings!");
+			}
+		}
+	}
+	{
+		char* key = freerdp_getApplicatonDetailsRegKey(POINTER_CACHE_KEY);
+		if (key)
+		{
+			HKEY hKey = nullptr;
+			const LONG status =
+			    RegOpenKeyExA(HKEY_LOCAL_MACHINE, key, 0, KEY_READ | KEY_WOW64_64KEY, &hKey);
+			free(key);
+
+			if (status == ERROR_SUCCESS)
+			{
+				settings_reg_query_dword(settings, FreeRDP_LargePointerFlag, hKey,
+				                         _T("LargePointer"));
+				settings_reg_query_dword(settings, FreeRDP_PointerCacheSize, hKey,
+				                         _T("PointerCacheSize"));
+				settings_reg_query_dword(settings, FreeRDP_ColorPointerCacheSize, hKey,
+				                         _T("ColorPointerCacheSize"));
+				RegCloseKey(hKey);
+			}
+		}
 	}
 }
 
 static void settings_server_load_hkey_local_machine(rdpSettings* settings)
 {
-	HKEY hKey = NULL;
-	LONG status = 0;
+	HKEY hKey = nullptr;
 
-	status = RegOpenKeyExA(HKEY_LOCAL_MACHINE, SERVER_KEY, 0, KEY_READ | KEY_WOW64_64KEY, &hKey);
+	char* key = freerdp_getApplicatonDetailsRegKey(SERVER_KEY);
+	if (!key)
+		return;
+
+	const LONG status =
+	    RegOpenKeyExA(HKEY_LOCAL_MACHINE, key, 0, KEY_READ | KEY_WOW64_64KEY, &hKey);
+	free(key);
 
 	if (status != ERROR_SUCCESS)
 		return;
@@ -320,7 +370,7 @@ static void settings_load_hkey_local_machine(rdpSettings* settings)
 
 static BOOL settings_init_computer_name(rdpSettings* settings)
 {
-	CHAR computerName[MAX_COMPUTERNAME_LENGTH + 1] = { 0 };
+	CHAR computerName[MAX_COMPUTERNAME_LENGTH + 1] = WINPR_C_ARRAY_INIT;
 	DWORD nSize = ARRAYSIZE(computerName);
 
 	if (!GetComputerNameExA(ComputerNameNetBIOS, computerName, &nSize))
@@ -336,7 +386,7 @@ void freerdp_settings_print_warnings(const rdpSettings* settings)
 	const UINT32 level = freerdp_settings_get_uint32(settings, FreeRDP_GlyphSupportLevel);
 	if (level != GLYPH_SUPPORT_NONE)
 	{
-		char buffer[32] = { 0 };
+		char buffer[32] = WINPR_C_ARRAY_INIT;
 		WLog_WARN(TAG, "[experimental] enabled GlyphSupportLevel %s, expect visual artefacts!",
 		          freerdp_settings_glyph_level_string(level, buffer, sizeof(buffer)));
 	}
@@ -358,8 +408,8 @@ static BOOL monitor_operlaps(const rdpSettings* settings, UINT32 orig, UINT32 st
 
 		if (intersect_rects(&rect1, &rect2))
 		{
-			char buffer1[32] = { 0 };
-			char buffer2[32] = { 0 };
+			char buffer1[32] = WINPR_C_ARRAY_INIT;
+			char buffer2[32] = WINPR_C_ARRAY_INIT;
 
 			WLog_ERR(TAG, "Monitor %" PRIu32 " and %" PRIu32 " are overlapping:", orig, x);
 			WLog_ERR(TAG, "%s overlapps with %s", bounds2str(&rect1, buffer1, sizeof(buffer1)),
@@ -419,6 +469,7 @@ static void alloc_free(UINT32** ptr)
 }
 
 WINPR_ATTR_MALLOC(alloc_free, 1)
+WINPR_ATTR_NODISCARD
 static UINT32** alloc_array(size_t count)
 {
 	// NOLINTNEXTLINE(clang-analyzer-unix.MallocSizeof)
@@ -564,10 +615,12 @@ static void log_monitor(UINT32 idx, const rdpMonitor* monitor, wLog* log, DWORD 
 
 	WLog_Print(log, level,
 	           "[%" PRIu32 "] [%s] {%dx%d-%dx%d} [%" PRIu32 "] {%" PRIu32 "x%" PRIu32
-	           ", orientation: %" PRIu32 ", desktopScale: %" PRIu32 ", deviceScale: %" PRIu32 "}",
+	           ", orientation: %s [%" PRIu32 "], desktopScale: %" PRIu32 ", deviceScale: %" PRIu32
+	           "}",
 	           idx, monitor->is_primary ? "primary" : "       ", monitor->x, monitor->y,
 	           monitor->width, monitor->height, monitor->orig_screen,
 	           monitor->attributes.physicalWidth, monitor->attributes.physicalHeight,
+	           freerdp_desktop_rotation_flags_to_string(monitor->attributes.orientation),
 	           monitor->attributes.orientation, monitor->attributes.desktopScaleFactor,
 	           monitor->attributes.deviceScaleFactor);
 }
@@ -606,9 +659,10 @@ static BOOL freerdp_settings_client_monitors_check_primary_and_origin(const rdpS
 	const UINT32 count = freerdp_settings_get_uint32(settings, FreeRDP_MonitorCount);
 	BOOL havePrimary = FALSE;
 	BOOL foundOrigin = FALSE;
+	BOOL primaryIsOrigin = FALSE;
 	BOOL rc = TRUE;
 
-	struct bounds_t bounds = { 0 };
+	struct bounds_t bounds = WINPR_C_ARRAY_INIT;
 
 	if (count == 0)
 	{
@@ -644,6 +698,7 @@ static BOOL freerdp_settings_client_monitors_check_primary_and_origin(const rdpS
 				rc = FALSE;
 			}
 			foundOrigin = TRUE;
+			primaryIsOrigin = monitor->is_primary != 0;
 		}
 	}
 
@@ -670,6 +725,11 @@ static BOOL freerdp_settings_client_monitors_check_primary_and_origin(const rdpS
 	if (!foundOrigin)
 	{
 		WLog_ERR(TAG, "Monitor configuration must start at 0/0 for first monitor!");
+		rc = FALSE;
+	}
+	if (!primaryIsOrigin)
+	{
+		WLog_ERR(TAG, "Monitor configuration must start at 0/0 for primary monitor!");
 		rc = FALSE;
 	}
 
@@ -745,81 +805,68 @@ BOOL freerdp_settings_set_default_order_support(rdpSettings* settings)
 	return TRUE;
 }
 
-BOOL freerdp_capability_buffer_allocate(rdpSettings* settings, UINT32 count)
-{
-	WINPR_ASSERT(settings);
-	WINPR_ASSERT(count > 0);
-	WINPR_ASSERT(count == 32);
-
-	freerdp_capability_buffer_free(settings);
-	WINPR_ASSERT(settings->ReceivedCapabilitiesSize == 0);
-
-	settings->ReceivedCapabilitiesSize = count;
-	void* tmp = realloc(settings->ReceivedCapabilities, count * sizeof(BYTE));
-	if (!tmp)
-		return FALSE;
-	memset(tmp, 0, count * sizeof(BYTE));
-	settings->ReceivedCapabilities = tmp;
-
-	tmp = realloc((void*)settings->ReceivedCapabilityData, count * sizeof(BYTE*));
-	if (!tmp)
-		return FALSE;
-	memset(tmp, 0, count * sizeof(BYTE*));
-	settings->ReceivedCapabilityData = (BYTE**)tmp;
-
-	tmp = realloc(settings->ReceivedCapabilityDataSizes, count * sizeof(UINT32));
-	if (!tmp)
-		return FALSE;
-	memset(tmp, 0, count * sizeof(UINT32));
-	settings->ReceivedCapabilityDataSizes = tmp;
-
-	return (settings->ReceivedCapabilities && settings->ReceivedCapabilityData &&
-	        settings->ReceivedCapabilityDataSizes);
-}
-
-#if !defined(WITH_FULL_CONFIG_PATH)
-static char* freerdp_settings_get_legacy_config_path(void)
-{
-	char product[sizeof(FREERDP_PRODUCT_STRING)] = { 0 };
-
-	for (size_t i = 0; i < sizeof(product); i++)
-		product[i] = (char)tolower(FREERDP_PRODUCT_STRING[i]);
-
-	return GetKnownSubPath(KNOWN_PATH_XDG_CONFIG_HOME, product);
-}
-#endif
-
 char* freerdp_settings_get_config_path(void)
 {
-	char* path = NULL;
-	/* For default FreeRDP continue using same config directory
-	 * as in old releases.
-	 * Custom builds use <Vendor>/<Product> as config folder. */
-#if !defined(WITH_FULL_CONFIG_PATH)
-	if (_stricmp(FREERDP_VENDOR_STRING, FREERDP_PRODUCT_STRING) == 0)
-		return freerdp_settings_get_legacy_config_path();
-#endif
-
-	char* base = GetKnownSubPath(KNOWN_PATH_XDG_CONFIG_HOME, FREERDP_VENDOR_STRING);
-	if (base)
-		path = GetCombinedPath(base, FREERDP_PRODUCT_STRING);
-	free(base);
-
-	return path;
+	return freerdp_GetConfigFilePath(FALSE, "");
 }
 
 rdpSettings* freerdp_settings_new(DWORD flags)
 {
-	char* issuers[] = { "FreeRDP", "FreeRDP-licenser" };
-	const BOOL server = (flags & FREERDP_SETTINGS_SERVER_MODE) != 0 ? TRUE : FALSE;
-	const BOOL remote = (flags & FREERDP_SETTINGS_REMOTE_MODE) != 0 ? TRUE : FALSE;
+	const BOOL server = ((flags & FREERDP_SETTINGS_SERVER_MODE) != 0);
+	const BOOL remote = ((flags & FREERDP_SETTINGS_REMOTE_MODE) != 0);
 	rdpSettings* settings = (rdpSettings*)calloc(1, sizeof(rdpSettings));
 
 	if (!settings)
-		return NULL;
+		return nullptr;
 
+	{
+		const char* vendor = freerdp_getApplicationDetailsVendor();
+		const char* product = freerdp_getApplicationDetailsProduct();
+		const char* details = freerdp_getApplicationDetailsString();
+		char* issuer1 = nullptr;
+		char* issuer2 = nullptr;
+		char* issuer3 = nullptr;
+		size_t len = 0;
+		(void)winpr_asprintf(&issuer1, &len, "%s-licenser", freerdp_getApplicationDetailsString());
+		(void)winpr_asprintf(&issuer2, &len, "%s-licenser", freerdp_getApplicationDetailsVendor());
+		(void)winpr_asprintf(&issuer3, &len, "%s-licenser", freerdp_getApplicationDetailsProduct());
+
+		char* issuers[] = { WINPR_CAST_CONST_PTR_AWAY(vendor, char*),
+			                WINPR_CAST_CONST_PTR_AWAY(product, char*),
+			                WINPR_CAST_CONST_PTR_AWAY(details, char*),
+			                issuer1,
+			                issuer2,
+			                issuer3 };
+
+		const BOOL res = freerdp_server_license_issuers_copy(settings, issuers, ARRAYSIZE(issuers));
+		free(issuer1);
+		free(issuer2);
+		free(issuer3);
+		if (!res)
+			goto out_fail;
+	}
 	if (!server && !remote)
 	{
+		if (!freerdp_settings_set_string(settings, FreeRDP_GatewayHttpUserAgent,
+		                                 FREERDP_USER_AGENT))
+			goto out_fail;
+		if (!freerdp_settings_set_string(settings, FreeRDP_GatewayHttpMsUserAgent,
+		                                 FREERDP_USER_AGENT))
+			goto out_fail;
+
+		if (!freerdp_settings_set_string(settings, FreeRDP_GatewayHttpReferer, ""))
+			goto out_fail;
+		if (!freerdp_settings_set_string(settings, FreeRDP_GatewayAvdAccessTokenFormat,
+		                                 "ms-appx-web%%3a%%2f%%2fMicrosoft.AAD.BrokerPlugin%%2f%s"))
+			goto out_fail;
+		if (!freerdp_settings_set_string(settings, FreeRDP_GatewayAvdAccessAadFormat,
+		                                 "https%%3A%%2F%%2F%s%%2F%s%%2Foauth2%%2Fnativeclient"))
+			goto out_fail;
+		if (!freerdp_settings_set_string(settings, FreeRDP_GatewayAvdScope,
+		                                 "https%3A%2F%2Fwww.wvd.microsoft.com%2F.default%20openid%"
+		                                 "20profile%20offline_access"))
+
+			goto out_fail;
 		if (!freerdp_settings_set_string(settings, FreeRDP_GatewayAvdClientID,
 		                                 "a85cf173-4192-42f8-81fa-777a763e6e2c"))
 			goto out_fail;
@@ -857,14 +904,26 @@ rdpSettings* freerdp_settings_new(DWORD flags)
 	if (!freerdp_settings_set_uint32(settings, FreeRDP_ClipboardFeatureMask,
 	                                 CLIPRDR_FLAG_DEFAULT_MASK))
 		goto out_fail;
-	if (!freerdp_settings_set_string(settings, FreeRDP_ServerLicenseCompanyName, "FreeRDP"))
+	if (!freerdp_settings_set_string(settings, FreeRDP_ServerLicenseCompanyName,
+	                                 freerdp_getApplicationDetailsVendor()))
 		goto out_fail;
-	if (!freerdp_settings_set_string(settings, FreeRDP_ServerLicenseProductName,
-	                                 "FreeRDP-licensing-server"))
-		goto out_fail;
+
+	{
+		size_t len = 0;
+		char* val = nullptr;
+		(void)winpr_asprintf(&val, &len, "%s-licensing-server",
+		                     freerdp_getApplicationDetailsProduct());
+		if (!val)
+			goto out_fail;
+
+		const BOOL rc =
+		    freerdp_settings_set_string(settings, FreeRDP_ServerLicenseProductName, val);
+		free(val);
+		if (!rc)
+			goto out_fail;
+	}
+
 	if (!freerdp_settings_set_uint32(settings, FreeRDP_ServerLicenseProductVersion, 1))
-		goto out_fail;
-	if (!freerdp_server_license_issuers_copy(settings, issuers, ARRAYSIZE(issuers)))
 		goto out_fail;
 
 	if (!freerdp_settings_set_uint16(settings, FreeRDP_SupportedColorDepths,
@@ -909,12 +968,13 @@ rdpSettings* freerdp_settings_new(DWORD flags)
 	    !freerdp_settings_set_bool(settings, FreeRDP_RdstlsSecurity, FALSE) ||
 	    !freerdp_settings_set_bool(settings, FreeRDP_NegotiateSecurityLayer, TRUE) ||
 	    !freerdp_settings_set_bool(settings, FreeRDP_RestrictedAdminModeRequired, FALSE) ||
+	    !freerdp_settings_set_bool(settings, FreeRDP_RestrictedAdminModeSupported, TRUE) ||
 	    !freerdp_settings_set_bool(settings, FreeRDP_MstscCookieMode, FALSE) ||
 	    !freerdp_settings_set_uint32(settings, FreeRDP_CookieMaxLength,
 	                                 DEFAULT_COOKIE_MAX_LENGTH) ||
 	    !freerdp_settings_set_uint32(settings, FreeRDP_ClientBuild,
 	                                 18363) || /* Windows 10, Version 1909 */
-	    !freerdp_settings_set_uint32(settings, FreeRDP_KeyboardType, 4) ||
+	    !freerdp_settings_set_uint32(settings, FreeRDP_KeyboardType, WINPR_KBD_TYPE_IBM_ENHANCED) ||
 	    !freerdp_settings_set_uint32(settings, FreeRDP_KeyboardSubType, 0) ||
 	    !freerdp_settings_set_uint32(settings, FreeRDP_KeyboardFunctionKey, 12) ||
 	    !freerdp_settings_set_uint32(settings, FreeRDP_KeyboardLayout, 0) ||
@@ -957,7 +1017,7 @@ rdpSettings* freerdp_settings_new(DWORD flags)
 	    !freerdp_settings_set_uint32(settings, FreeRDP_KeySpec, AT_KEYEXCHANGE))
 		goto out_fail;
 
-	if (!freerdp_settings_set_pointer_len(settings, FreeRDP_ChannelDefArray, NULL,
+	if (!freerdp_settings_set_pointer_len(settings, FreeRDP_ChannelDefArray, nullptr,
 	                                      CHANNEL_MAX_COUNT))
 		goto out_fail;
 
@@ -967,16 +1027,16 @@ rdpSettings* freerdp_settings_new(DWORD flags)
 	if (!freerdp_settings_set_uint32(settings, FreeRDP_MonitorCount, 0))
 		goto out_fail;
 
-	if (!freerdp_settings_set_pointer_len(settings, FreeRDP_MonitorDefArray, NULL, 32))
+	if (!freerdp_settings_set_pointer_len(settings, FreeRDP_MonitorDefArray, nullptr, 32))
 		goto out_fail;
 
-	if (!freerdp_settings_set_uint32(settings, FreeRDP_MonitorLocalShiftX, 0))
+	if (!freerdp_settings_set_int32(settings, FreeRDP_MonitorLocalShiftX, 0))
 		goto out_fail;
 
-	if (!freerdp_settings_set_uint32(settings, FreeRDP_MonitorLocalShiftY, 0))
+	if (!freerdp_settings_set_int32(settings, FreeRDP_MonitorLocalShiftY, 0))
 		goto out_fail;
 
-	if (!freerdp_settings_set_pointer_len(settings, FreeRDP_MonitorIds, NULL, 0))
+	if (!freerdp_settings_set_pointer_len(settings, FreeRDP_MonitorIds, nullptr, 0))
 		goto out_fail;
 
 	if (!freerdp_settings_set_uint32(settings, FreeRDP_MultitransportFlags,
@@ -988,14 +1048,14 @@ rdpSettings* freerdp_settings_new(DWORD flags)
 	if (!settings_init_computer_name(settings))
 		goto out_fail;
 
-	if (!freerdp_settings_set_pointer_len(settings, FreeRDP_RdpServerCertificate, NULL, 1))
+	if (!freerdp_settings_set_pointer_len(settings, FreeRDP_RdpServerCertificate, nullptr, 1))
 		goto out_fail;
 
-	if (!freerdp_capability_buffer_allocate(settings, 32))
+	if (!freerdp_capability_buffer_resize(settings, 32, FALSE))
 		goto out_fail;
 
 	{
-		char tmp[32] = { 0 };
+		char tmp[32] = WINPR_C_ARRAY_INIT;
 		if (!freerdp_settings_set_string_len(settings, FreeRDP_ClientProductId, tmp, sizeof(tmp)))
 			goto out_fail;
 	}
@@ -1042,7 +1102,7 @@ rdpSettings* freerdp_settings_new(DWORD flags)
 		goto out_fail;
 
 	{
-		BITMAP_CACHE_V2_CELL_INFO cache = { 0 };
+		BITMAP_CACHE_V2_CELL_INFO cache = WINPR_C_ARRAY_INIT;
 		cache.numEntries = 600;
 		if (!freerdp_settings_set_pointer_array(settings, FreeRDP_BitmapCacheV2CellInfo, 0,
 		                                        &cache) ||
@@ -1074,7 +1134,7 @@ rdpSettings* freerdp_settings_new(DWORD flags)
 
 	for (size_t x = 0; x < 10; x++)
 	{
-		GLYPH_CACHE_DEFINITION cache = { 0 };
+		GLYPH_CACHE_DEFINITION cache = WINPR_C_ARRAY_INIT;
 		cache.cacheEntries = 254;
 		switch (x)
 		{
@@ -1112,7 +1172,7 @@ rdpSettings* freerdp_settings_new(DWORD flags)
 			goto out_fail;
 	}
 	{
-		GLYPH_CACHE_DEFINITION cache = { 0 };
+		GLYPH_CACHE_DEFINITION cache = WINPR_C_ARRAY_INIT;
 		cache.cacheEntries = 256;
 		cache.cacheMaximumCellSize = 256;
 		if (!freerdp_settings_set_pointer_array(settings, FreeRDP_FragCache, 0, &cache))
@@ -1161,16 +1221,19 @@ rdpSettings* freerdp_settings_new(DWORD flags)
 	    !freerdp_settings_set_bool(settings, FreeRDP_GfxPlanar, TRUE) ||
 	    !freerdp_settings_set_bool(settings, FreeRDP_GfxH264, FALSE) ||
 	    !freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444, FALSE) ||
-	    !freerdp_settings_set_bool(settings, FreeRDP_GfxSendQoeAck, FALSE))
+	    !freerdp_settings_set_bool(settings, FreeRDP_GfxCodecAV1, TRUE) ||
+	    !freerdp_settings_set_uint32(settings, FreeRDP_GfxCodecAV1Profile, 1) ||
+	    !freerdp_settings_set_bool(settings, FreeRDP_GfxSendQoeAck, FALSE) ||
+	    !freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, TRUE))
 		goto out_fail;
 	{
-		ARC_CS_PRIVATE_PACKET cookie = { 0 };
+		ARC_CS_PRIVATE_PACKET cookie = WINPR_C_ARRAY_INIT;
 		if (!freerdp_settings_set_pointer_len(settings, FreeRDP_ClientAutoReconnectCookie, &cookie,
 		                                      1))
 			goto out_fail;
 	}
 	{
-		ARC_SC_PRIVATE_PACKET cookie = { 0 };
+		ARC_SC_PRIVATE_PACKET cookie = WINPR_C_ARRAY_INIT;
 		if (!freerdp_settings_set_pointer_len(settings, FreeRDP_ServerAutoReconnectCookie, &cookie,
 		                                      1))
 			goto out_fail;
@@ -1183,7 +1246,7 @@ rdpSettings* freerdp_settings_new(DWORD flags)
 
 	if (!settings->ServerMode)
 	{
-		DYNAMIC_TIME_ZONE_INFORMATION dynamic = { 0 };
+		DYNAMIC_TIME_ZONE_INFORMATION dynamic = WINPR_C_ARRAY_INIT;
 		TIME_ZONE_INFORMATION* tz =
 		    freerdp_settings_get_pointer_writable(settings, FreeRDP_ClientTimeZone);
 		WINPR_ASSERT(tz);
@@ -1212,7 +1275,7 @@ rdpSettings* freerdp_settings_new(DWORD flags)
 	if (!freerdp_settings_get_bool(settings, FreeRDP_ServerMode))
 	{
 		BOOL rc = FALSE;
-		char* path = NULL;
+		char* path = nullptr;
 		if (!freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, TRUE))
 			goto out_fail;
 		/* these values are used only by the client part */
@@ -1256,18 +1319,19 @@ rdpSettings* freerdp_settings_new(DWORD flags)
 	if (!freerdp_settings_set_default_order_support(settings))
 		goto out_fail;
 
-	const BOOL enable = freerdp_settings_get_bool(settings, FreeRDP_ServerMode);
-
 	{
-		const FreeRDP_Settings_Keys_Bool keys[] = { FreeRDP_SupportGraphicsPipeline,
-			                                        FreeRDP_SupportStatusInfoPdu,
-			                                        FreeRDP_SupportErrorInfoPdu,
-			                                        FreeRDP_SupportAsymetricKeys };
-
-		for (size_t x = 0; x < ARRAYSIZE(keys); x++)
+		const BOOL enable = freerdp_settings_get_bool(settings, FreeRDP_ServerMode);
 		{
-			if (!freerdp_settings_set_bool(settings, keys[x], enable))
-				goto out_fail;
+			const FreeRDP_Settings_Keys_Bool keys[] = { FreeRDP_SupportGraphicsPipeline,
+				                                        FreeRDP_SupportStatusInfoPdu,
+				                                        FreeRDP_SupportErrorInfoPdu,
+				                                        FreeRDP_SupportAsymetricKeys };
+
+			for (size_t x = 0; x < ARRAYSIZE(keys); x++)
+			{
+				if (!freerdp_settings_set_bool(settings, keys[x], enable))
+					goto out_fail;
+			}
 		}
 	}
 
@@ -1282,7 +1346,7 @@ out_fail:
 	WINPR_PRAGMA_DIAG_IGNORED_MISMATCHED_DEALLOC
 	freerdp_settings_free(settings);
 	WINPR_PRAGMA_DIAG_POP
-	return NULL;
+	return nullptr;
 }
 
 static void freerdp_settings_free_internal(rdpSettings* settings)
@@ -1295,8 +1359,16 @@ static void freerdp_settings_free_internal(rdpSettings* settings)
 
 	freerdp_capability_buffer_free(settings);
 
-	/* Free all strings, set other pointers NULL */
+	/* Free all strings, set other pointers nullptr */
 	freerdp_settings_free_keys(settings, TRUE);
+}
+
+static void freerdp_settings_free_internal_ensure_reset(rdpSettings* settings)
+{
+	settings->ServerLicenseProductIssuersCount = 0;
+	settings->ServerLicenseProductIssuers = nullptr;
+
+	settings->ReceivedCapabilitiesSize = 0;
 }
 
 void freerdp_settings_free(rdpSettings* settings)
@@ -1308,11 +1380,11 @@ void freerdp_settings_free(rdpSettings* settings)
 	free(settings);
 }
 
-static BOOL freerdp_settings_int_buffer_copy(rdpSettings* _settings, const rdpSettings* settings)
+static BOOL freerdp_settings_int_buffer_copy(rdpSettings* dst, const rdpSettings* settings)
 {
 	BOOL rc = FALSE;
 
-	if (!_settings || !settings)
+	if (!dst || !settings)
 		return FALSE;
 
 	typedef struct
@@ -1342,25 +1414,28 @@ static BOOL freerdp_settings_int_buffer_copy(rdpSettings* _settings, const rdpSe
 		UINT32 n = freerdp_settings_get_uint32(settings, keys->lenKey);
 
 		const void* ptr = freerdp_settings_get_pointer(settings, keys->pointerKey);
-		if (!freerdp_settings_set_pointer_len(_settings, keys->pointerKey, ptr, n))
+		if (!freerdp_settings_set_pointer_len(dst, keys->pointerKey, ptr, n))
 			goto out_fail;
 	}
 
-	if (!freerdp_server_license_issuers_copy(_settings, settings->ServerLicenseProductIssuers,
+	if (!freerdp_server_license_issuers_copy(dst, settings->ServerLicenseProductIssuers,
 	                                         settings->ServerLicenseProductIssuersCount))
-		return FALSE;
+		goto out_fail;
 
 	if (settings->RdpServerCertificate)
 	{
 		rdpCertificate* cert = freerdp_certificate_clone(settings->RdpServerCertificate);
 		if (!cert)
 			goto out_fail;
-		if (!freerdp_settings_set_pointer_len(_settings, FreeRDP_RdpServerCertificate, cert, 1))
+		if (!freerdp_settings_set_pointer_len(dst, FreeRDP_RdpServerCertificate, cert, 1))
+		{
+			freerdp_certificate_free(cert);
 			goto out_fail;
+		}
 	}
 	else
 	{
-		if (!freerdp_settings_set_pointer_len(_settings, FreeRDP_RdpServerCertificate, NULL, 0))
+		if (!freerdp_settings_set_pointer_len(dst, FreeRDP_RdpServerCertificate, nullptr, 0))
 			goto out_fail;
 	}
 
@@ -1369,207 +1444,195 @@ static BOOL freerdp_settings_int_buffer_copy(rdpSettings* _settings, const rdpSe
 		rdpPrivateKey* key = freerdp_key_clone(settings->RdpServerRsaKey);
 		if (!key)
 			goto out_fail;
-		if (!freerdp_settings_set_pointer_len(_settings, FreeRDP_RdpServerRsaKey, key, 1))
+		if (!freerdp_settings_set_pointer_len(dst, FreeRDP_RdpServerRsaKey, key, 1))
+		{
+			freerdp_key_free(key);
 			goto out_fail;
+		}
 	}
 	else
 	{
-		if (!freerdp_settings_set_pointer_len(_settings, FreeRDP_RdpServerRsaKey, NULL, 0))
+		if (!freerdp_settings_set_pointer_len(dst, FreeRDP_RdpServerRsaKey, nullptr, 0))
 			goto out_fail;
 	}
 
-	if (!freerdp_settings_set_uint32(_settings, FreeRDP_ChannelCount,
+	if (!freerdp_settings_set_uint32(dst, FreeRDP_ChannelCount,
 	                                 freerdp_settings_get_uint32(settings, FreeRDP_ChannelCount)))
 		goto out_fail;
 
-	_settings->OrderSupport = malloc(32);
-	if (!_settings->OrderSupport)
-		goto out_fail;
-
-	if (!freerdp_capability_buffer_copy(_settings, settings))
-		goto out_fail;
-	CopyMemory(_settings->OrderSupport, settings->OrderSupport, 32);
-
-	const UINT32 glyphCacheCount = 10;
-	const GLYPH_CACHE_DEFINITION* glyphCache =
-	    freerdp_settings_get_pointer(settings, FreeRDP_GlyphCache);
-	if (!freerdp_settings_set_pointer_len(_settings, FreeRDP_GlyphCache, glyphCache,
-	                                      glyphCacheCount))
-		goto out_fail;
-
-	const UINT32 fragCacheCount = 1;
-	const GLYPH_CACHE_DEFINITION* fragCache =
-	    freerdp_settings_get_pointer(settings, FreeRDP_FragCache);
-	if (!freerdp_settings_set_pointer_len(_settings, FreeRDP_FragCache, fragCache, fragCacheCount))
-		goto out_fail;
-
-	if (!freerdp_settings_set_pointer_len(
-	        _settings, FreeRDP_ClientAutoReconnectCookie,
-	        freerdp_settings_get_pointer(settings, FreeRDP_ClientAutoReconnectCookie), 1))
-		goto out_fail;
-	if (!freerdp_settings_set_pointer_len(
-	        _settings, FreeRDP_ServerAutoReconnectCookie,
-	        freerdp_settings_get_pointer(settings, FreeRDP_ServerAutoReconnectCookie), 1))
-		goto out_fail;
-
-	const TIME_ZONE_INFORMATION* tz =
-	    freerdp_settings_get_pointer(settings, FreeRDP_ClientTimeZone);
-	if (!freerdp_settings_set_pointer_len(_settings, FreeRDP_ClientTimeZone, tz, 1))
-		goto out_fail;
-
-	const UINT32 nrports = freerdp_settings_get_uint32(settings, FreeRDP_TargetNetAddressCount);
-	if (!freerdp_target_net_adresses_reset(_settings, nrports))
-		return FALSE;
-
-	for (UINT32 i = 0; i < nrports; i++)
+	if (settings->OrderSupport)
 	{
-		const char* address =
-		    freerdp_settings_get_pointer_array(settings, FreeRDP_TargetNetAddresses, i);
-		const UINT32* port =
-		    freerdp_settings_get_pointer_array(settings, FreeRDP_TargetNetPorts, i);
-		if (!freerdp_settings_set_pointer_array(_settings, FreeRDP_TargetNetAddresses, i, address))
-			return FALSE;
-		if (!freerdp_settings_set_pointer_array(_settings, FreeRDP_TargetNetPorts, i, port))
-			return FALSE;
+		dst->OrderSupport = calloc(32, sizeof(BYTE));
+		if (!dst->OrderSupport)
+			goto out_fail;
+
+		CopyMemory(dst->OrderSupport, settings->OrderSupport, 32);
+	}
+
+	if (!freerdp_capability_buffer_copy(dst, settings))
+		goto out_fail;
+
+	{
+		const UINT32 glyphCacheCount = 10;
+		const GLYPH_CACHE_DEFINITION* glyphCache =
+		    freerdp_settings_get_pointer(settings, FreeRDP_GlyphCache);
+		if (!freerdp_settings_set_pointer_len(dst, FreeRDP_GlyphCache, glyphCache, glyphCacheCount))
+			goto out_fail;
 	}
 
 	{
-		const UINT32 len = freerdp_settings_get_uint32(_settings, FreeRDP_DeviceArraySize);
+		const UINT32 fragCacheCount = 1;
+		const GLYPH_CACHE_DEFINITION* fragCache =
+		    freerdp_settings_get_pointer(settings, FreeRDP_FragCache);
+		if (!freerdp_settings_set_pointer_len(dst, FreeRDP_FragCache, fragCache, fragCacheCount))
+			goto out_fail;
+	}
+
+	if (!freerdp_settings_set_pointer_len(
+	        dst, FreeRDP_ClientAutoReconnectCookie,
+	        freerdp_settings_get_pointer(settings, FreeRDP_ClientAutoReconnectCookie), 1))
+		goto out_fail;
+	if (!freerdp_settings_set_pointer_len(
+	        dst, FreeRDP_ServerAutoReconnectCookie,
+	        freerdp_settings_get_pointer(settings, FreeRDP_ServerAutoReconnectCookie), 1))
+		goto out_fail;
+
+	{
+		const TIME_ZONE_INFORMATION* tz =
+		    freerdp_settings_get_pointer(settings, FreeRDP_ClientTimeZone);
+		if (!freerdp_settings_set_pointer_len(dst, FreeRDP_ClientTimeZone, tz, 1))
+			goto out_fail;
+	}
+
+	{
+		const UINT32 nrports = freerdp_settings_get_uint32(settings, FreeRDP_TargetNetAddressCount);
+		if (!freerdp_target_net_adresses_reset(dst, nrports))
+			goto out_fail;
+
+		for (UINT32 i = 0; i < nrports; i++)
+		{
+			const char* address =
+			    freerdp_settings_get_pointer_array(settings, FreeRDP_TargetNetAddresses, i);
+			const UINT32* port =
+			    freerdp_settings_get_pointer_array(settings, FreeRDP_TargetNetPorts, i);
+
+			if (!freerdp_settings_set_pointer_array(dst, FreeRDP_TargetNetAddresses, i, address))
+				goto out_fail;
+			if (!freerdp_settings_set_pointer_array(dst, FreeRDP_TargetNetPorts, i, port))
+				goto out_fail;
+		}
+	}
+
+	{
+		const UINT32 len = freerdp_settings_get_uint32(settings, FreeRDP_DeviceArraySize);
 		const UINT32 count = freerdp_settings_get_uint32(settings, FreeRDP_DeviceCount);
 
 		if (len < count)
 			goto out_fail;
-		if (!freerdp_settings_set_pointer_len(_settings, FreeRDP_DeviceArray, NULL, len))
+		if (!freerdp_settings_set_pointer_len(dst, FreeRDP_DeviceArray, nullptr, len))
 			goto out_fail;
-		if (!freerdp_settings_set_uint32(_settings, FreeRDP_DeviceCount, count))
+		if (!freerdp_settings_set_uint32(dst, FreeRDP_DeviceCount, count))
 			goto out_fail;
 
 		for (size_t index = 0; index < count; index++)
 		{
 			const RDPDR_DEVICE* argv =
 			    freerdp_settings_get_pointer_array(settings, FreeRDP_DeviceArray, index);
-			if (!freerdp_settings_set_pointer_array(_settings, FreeRDP_DeviceArray, index, argv))
+			WINPR_ASSERT(argv);
+			if (!freerdp_settings_set_pointer_array(dst, FreeRDP_DeviceArray, index, argv))
 				goto out_fail;
 		}
+		WINPR_ASSERT(dst->DeviceArray || (len == 0));
+		WINPR_ASSERT(len >= count);
 	}
 	{
-		const UINT32 len = freerdp_settings_get_uint32(_settings, FreeRDP_StaticChannelArraySize);
+		const UINT32 len = freerdp_settings_get_uint32(dst, FreeRDP_StaticChannelArraySize);
 		const UINT32 count = freerdp_settings_get_uint32(settings, FreeRDP_StaticChannelCount);
 
 		if (len < count)
 			goto out_fail;
-		if (!freerdp_settings_set_pointer_len(_settings, FreeRDP_StaticChannelArray, NULL, len))
+		if (!freerdp_settings_set_pointer_len(dst, FreeRDP_StaticChannelArray, nullptr, len))
 			goto out_fail;
-		if (!freerdp_settings_set_uint32(_settings, FreeRDP_StaticChannelCount, count))
+		if (!freerdp_settings_set_uint32(dst, FreeRDP_StaticChannelCount, count))
 			goto out_fail;
 
 		for (size_t index = 0; index < count; index++)
 		{
 			const ADDIN_ARGV* argv =
 			    freerdp_settings_get_pointer_array(settings, FreeRDP_StaticChannelArray, index);
-			if (!freerdp_settings_set_pointer_array(_settings, FreeRDP_StaticChannelArray, index,
-			                                        argv))
+			WINPR_ASSERT(argv);
+			if (!freerdp_settings_set_pointer_array(dst, FreeRDP_StaticChannelArray, index, argv))
 				goto out_fail;
 		}
 	}
 	{
-		const UINT32 len = freerdp_settings_get_uint32(_settings, FreeRDP_DynamicChannelArraySize);
+		const UINT32 len = freerdp_settings_get_uint32(dst, FreeRDP_DynamicChannelArraySize);
 		const UINT32 count = freerdp_settings_get_uint32(settings, FreeRDP_DynamicChannelCount);
 
 		if (len < count)
 			goto out_fail;
-		if (!freerdp_settings_set_pointer_len(_settings, FreeRDP_DynamicChannelArray, NULL, len))
+		if (!freerdp_settings_set_pointer_len(dst, FreeRDP_DynamicChannelArray, nullptr, len))
 			goto out_fail;
-		if (!freerdp_settings_set_uint32(_settings, FreeRDP_DynamicChannelCount, count))
+		if (!freerdp_settings_set_uint32(dst, FreeRDP_DynamicChannelCount, count))
 			goto out_fail;
 
 		for (size_t index = 0; index < count; index++)
 		{
 			const ADDIN_ARGV* argv =
 			    freerdp_settings_get_pointer_array(settings, FreeRDP_DynamicChannelArray, index);
-			if (!freerdp_settings_set_pointer_array(_settings, FreeRDP_DynamicChannelArray, index,
-			                                        argv))
+			WINPR_ASSERT(argv);
+			if (!freerdp_settings_set_pointer_array(dst, FreeRDP_DynamicChannelArray, index, argv))
 				goto out_fail;
 		}
 	}
 
-	rc = freerdp_settings_set_string(_settings, FreeRDP_ActionScript,
+	rc = freerdp_settings_set_string(dst, FreeRDP_ActionScript,
 	                                 freerdp_settings_get_string(settings, FreeRDP_ActionScript));
 
 out_fail:
 	return rc;
 }
 
-BOOL freerdp_settings_copy(rdpSettings* _settings, const rdpSettings* settings)
+BOOL freerdp_settings_copy(rdpSettings* dst, const rdpSettings* src)
 {
 	BOOL rc = 0;
 
-	if (!settings || !_settings)
+	if (!dst || !src)
 		return FALSE;
 
 	/* This is required to free all non string buffers */
-	freerdp_settings_free_internal(_settings);
+	freerdp_settings_free_internal(dst);
+
 	/* This copies everything except allocated non string buffers. reset all allocated buffers to
-	 * NULL to fix issues during cleanup */
-	rc = freerdp_settings_clone_keys(_settings, settings);
-
-	_settings->LoadBalanceInfo = NULL;
-	_settings->ServerRandom = NULL;
-	_settings->ClientRandom = NULL;
-	_settings->ServerCertificate = NULL;
-	_settings->RdpServerCertificate = NULL;
-	_settings->RdpServerRsaKey = NULL;
-	_settings->ChannelDefArray = NULL;
-	_settings->MonitorDefArray = NULL;
-	_settings->MonitorIds = NULL;
-	_settings->OrderSupport = NULL;
-	_settings->BitmapCacheV2CellInfo = NULL;
-	_settings->GlyphCache = NULL;
-	_settings->FragCache = NULL;
-	_settings->ClientAutoReconnectCookie = NULL;
-	_settings->ServerAutoReconnectCookie = NULL;
-	_settings->ClientTimeZone = NULL;
-	_settings->RedirectionPassword = NULL;
-	_settings->RedirectionTsvUrl = NULL;
-	_settings->TargetNetAddresses = NULL;
-	_settings->TargetNetPorts = NULL;
-	_settings->RedirectionGuid = NULL;
-	_settings->DeviceArray = NULL;
-	_settings->StaticChannelArray = NULL;
-	_settings->DynamicChannelArray = NULL;
-	_settings->ReceivedCapabilities = NULL;
-	_settings->ReceivedCapabilityData = NULL;
-	_settings->ReceivedCapabilityDataSizes = NULL;
-
-	_settings->ServerLicenseProductIssuersCount = 0;
-	_settings->ServerLicenseProductIssuers = NULL;
-
+	 * nullptr to fix issues during cleanup */
+	rc = freerdp_settings_clone_keys(dst, src);
 	if (!rc)
 		goto out_fail;
+	freerdp_settings_free_internal_ensure_reset(dst);
 
 	/* Begin copying */
-	if (!freerdp_settings_int_buffer_copy(_settings, settings))
+	if (!freerdp_settings_int_buffer_copy(dst, src))
 		goto out_fail;
 	return TRUE;
 out_fail:
-	freerdp_settings_free_internal(_settings);
+	freerdp_settings_free_internal(dst);
 	return FALSE;
 }
 
 rdpSettings* freerdp_settings_clone(const rdpSettings* settings)
 {
-	rdpSettings* _settings = (rdpSettings*)calloc(1, sizeof(rdpSettings));
+	rdpSettings* dst = (rdpSettings*)calloc(1, sizeof(rdpSettings));
 
-	if (!freerdp_settings_copy(_settings, settings))
+	if (!freerdp_settings_copy(dst, settings))
 		goto out_fail;
 
-	return _settings;
+	return dst;
 out_fail:
 	WINPR_PRAGMA_DIAG_PUSH
 	WINPR_PRAGMA_DIAG_IGNORED_MISMATCHED_DEALLOC
-	freerdp_settings_free(_settings);
+	freerdp_settings_free(dst);
 	WINPR_PRAGMA_DIAG_POP
-	return NULL;
+	return nullptr;
 }
 #ifdef _MSC_VER
 #pragma warning(pop)
@@ -1601,9 +1664,7 @@ BOOL identity_set_from_settings_with_pwd(SEC_WINNT_AUTH_IDENTITY* identity,
 	                                               Password, pwdLen);
 	zfree(Username, UserLen);
 	zfree(Domain, DomainLen);
-	if (rc < 0)
-		return FALSE;
-	return TRUE;
+	return (rc >= 0);
 }
 
 BOOL identity_set_from_settings(SEC_WINNT_AUTH_IDENTITY_W* identity, const rdpSettings* settings,
@@ -1628,12 +1689,13 @@ BOOL identity_set_from_smartcard_hash(SEC_WINNT_AUTH_IDENTITY_W* identity,
                                       const rdpSettings* settings,
                                       FreeRDP_Settings_Keys_String userId,
                                       FreeRDP_Settings_Keys_String domainId,
-                                      FreeRDP_Settings_Keys_String pwdId, const BYTE* certSha1,
-                                      size_t sha1len)
+                                      FreeRDP_Settings_Keys_String pwdId,
+                                      WINPR_ATTR_UNUSED const BYTE* certSha1,
+                                      WINPR_ATTR_UNUSED size_t sha1len)
 {
 #ifdef _WIN32
 	CERT_CREDENTIAL_INFO certInfo = { sizeof(CERT_CREDENTIAL_INFO), { 0 } };
-	LPWSTR marshalledCredentials = NULL;
+	LPWSTR marshalledCredentials = nullptr;
 
 	memcpy(certInfo.rgbHashOfCert, certSha1, MIN(sha1len, sizeof(certInfo.rgbHashOfCert)));
 
@@ -1645,18 +1707,15 @@ BOOL identity_set_from_smartcard_hash(SEC_WINNT_AUTH_IDENTITY_W* identity,
 
 	size_t pwdLen = 0;
 	WCHAR* Password = freerdp_settings_get_string_as_utf16(settings, pwdId, &pwdLen);
-	const int rc = sspi_SetAuthIdentityWithLengthW(
-	    identity, marshalledCredentials, _wcslen(marshalledCredentials), NULL, 0, Password, pwdLen);
+	const int rc = sspi_SetAuthIdentityWithLengthW(identity, marshalledCredentials,
+	                                               _wcslen(marshalledCredentials), nullptr, 0,
+	                                               Password, pwdLen);
 	zfree(Password, pwdLen);
 	CredFree(marshalledCredentials);
-	if (rc < 0)
-		return FALSE;
-
+	return (rc >= 0);
 #else
-	if (!identity_set_from_settings(identity, settings, userId, domainId, pwdId))
-		return FALSE;
+	return identity_set_from_settings(identity, settings, userId, domainId, pwdId);
 #endif /* _WIN32 */
-	return TRUE;
 }
 
 const char* freerdp_settings_glyph_level_string(UINT32 level, char* buffer, size_t size)
@@ -1688,22 +1747,11 @@ BOOL freerdp_target_net_adresses_reset(rdpSettings* settings, size_t size)
 {
 	freerdp_target_net_addresses_free(settings);
 
-	if (size > 0)
-	{
-		if (!freerdp_settings_set_pointer_len_(settings, FreeRDP_TargetNetPorts,
-		                                       FreeRDP_UINT32_UNUSED, NULL, size, sizeof(UINT32)))
-			return FALSE;
-		if (!freerdp_settings_set_pointer_len_(settings, FreeRDP_TargetNetAddresses,
-		                                       FreeRDP_TargetNetAddressCount, NULL, size,
-		                                       sizeof(char*)))
-			return FALSE;
-	}
-	return TRUE;
+	return freerdp_target_net_addresses_resize(settings, size);
 }
 
 BOOL freerdp_settings_enforce_monitor_exists(rdpSettings* settings)
 {
-	const UINT32 nrIds = freerdp_settings_get_uint32(settings, FreeRDP_NumMonitorIds);
 	const UINT32 count = freerdp_settings_get_uint32(settings, FreeRDP_MonitorCount);
 	const BOOL fullscreen = freerdp_settings_get_bool(settings, FreeRDP_Fullscreen);
 	const BOOL multimon = freerdp_settings_get_bool(settings, FreeRDP_UseMultimon);
@@ -1712,15 +1760,10 @@ BOOL freerdp_settings_enforce_monitor_exists(rdpSettings* settings)
 	const UINT32 size = freerdp_settings_get_uint32(settings, FreeRDP_MonitorDefArraySize);
 	if (size == 0)
 	{
-		if (!freerdp_settings_set_pointer_len(settings, FreeRDP_MonitorDefArray, NULL, 16))
+		if (!freerdp_settings_set_pointer_len(settings, FreeRDP_MonitorDefArray, nullptr, 16))
 			return FALSE;
 	}
 
-	if (nrIds == 0)
-	{
-		if (!freerdp_settings_set_uint32(settings, FreeRDP_NumMonitorIds, 1))
-			return FALSE;
-	}
 	if (!useMonitors || (count == 0))
 	{
 		const UINT32 width = freerdp_settings_get_uint32(settings, FreeRDP_DesktopWidth);
@@ -1737,36 +1780,37 @@ BOOL freerdp_settings_enforce_monitor_exists(rdpSettings* settings)
 		if (!freerdp_settings_set_uint32(settings, FreeRDP_MonitorCount, 1))
 			return FALSE;
 
-		rdpMonitor* monitor =
-		    freerdp_settings_get_pointer_array_writable(settings, FreeRDP_MonitorDefArray, 0);
-		if (!monitor)
+		rdpMonitor monitor = WINPR_C_ARRAY_INIT;
+		monitor.x = 0;
+		monitor.y = 0;
+		monitor.width = WINPR_ASSERTING_INT_CAST(int32_t, width);
+		monitor.height = WINPR_ASSERTING_INT_CAST(int32_t, height);
+		monitor.is_primary = TRUE;
+		monitor.orig_screen = 0;
+		monitor.attributes.physicalWidth = pwidth;
+		monitor.attributes.physicalHeight = pheight;
+		monitor.attributes.orientation = orientation;
+		monitor.attributes.desktopScaleFactor = desktopScaleFactor;
+		monitor.attributes.deviceScaleFactor = deviceScaleFactor;
+		if (!freerdp_settings_set_monitor_def_array_sorted(settings, &monitor, 1))
 			return FALSE;
-		monitor->x = 0;
-		monitor->y = 0;
-		WINPR_ASSERT(width <= INT32_MAX);
-		monitor->width = (INT32)width;
-		WINPR_ASSERT(height <= INT32_MAX);
-		monitor->height = (INT32)height;
-		monitor->is_primary = TRUE;
-		monitor->orig_screen = 0;
-		monitor->attributes.physicalWidth = pwidth;
-		monitor->attributes.physicalHeight = pheight;
-		monitor->attributes.orientation = orientation;
-		monitor->attributes.desktopScaleFactor = desktopScaleFactor;
-		monitor->attributes.deviceScaleFactor = deviceScaleFactor;
-	}
-	else if (fullscreen || (multimon && (count == 1)))
-	{
-		/* not all platforms start primary monitor at 0/0, so enforce this to avoid issues with
-		 * fullscreen mode */
-		rdpMonitor* monitor =
-		    freerdp_settings_get_pointer_array_writable(settings, FreeRDP_MonitorDefArray, 0);
-		if (!monitor)
-			return FALSE;
-		monitor->x = 0;
-		monitor->y = 0;
-		monitor->is_primary = TRUE;
 	}
 
+	return TRUE;
+}
+
+BOOL freerdp_settings_enforce_consistency(rdpSettings* settings)
+{
+	if (freerdp_settings_get_bool(settings, FreeRDP_BitmapCacheV3Enabled))
+	{
+		settings->OrderSupportFlagsEx |= CACHE_BITMAP_V3_SUPPORT;
+		settings->OrderSupportFlags |= ORDER_FLAGS_EXTRA_SUPPORT;
+	}
+
+	if (settings->FrameMarkerCommandEnabled)
+	{
+		settings->OrderSupportFlagsEx |= ALTSEC_FRAME_MARKER_SUPPORT;
+		settings->OrderSupportFlags |= ORDER_FLAGS_EXTRA_SUPPORT;
+	}
 	return TRUE;
 }

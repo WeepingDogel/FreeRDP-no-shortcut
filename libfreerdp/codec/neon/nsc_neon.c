@@ -21,6 +21,7 @@
 #include <winpr/platform.h>
 #include <winpr/sysinfo.h>
 #include <freerdp/config.h>
+#include <freerdp/codec/nsc.h>
 #include <freerdp/log.h>
 
 #include "../nsc_types.h"
@@ -32,12 +33,11 @@
 #define TAG FREERDP_TAG("codec.nsc.neon")
 #endif
 
-void nsc_init_neon(NSC_CONTEXT* context)
+void nsc_init_neon_int(WINPR_ATTR_UNUSED NSC_CONTEXT* WINPR_RESTRICT context)
 {
 #if defined(NEON_INTRINSICS_ENABLED)
-	if (!IsProcessorFeaturePresent(PF_ARM_NEON_INSTRUCTIONS_AVAILABLE))
-		return;
-
 	WLog_WARN(TAG, "TODO: Implement neon optimized version of this function");
+#else
+	WLog_VRB(PRIM_TAG, "undefined WITH_SIMD or NEON intrinsics not available");
 #endif
 }

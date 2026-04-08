@@ -72,27 +72,28 @@ BOOL CommReadFile(HANDLE hDevice, LPVOID lpBuffer, DWORD nNumberOfBytesToRead,
 	int biggestFd = -1;
 	fd_set read_set;
 	int nbFds = 0;
-	COMMTIMEOUTS* pTimeouts = NULL;
+	COMMTIMEOUTS* pTimeouts = nullptr;
 	UCHAR vmin = 0;
 	UCHAR vtime = 0;
 	LONGLONG Tmax = 0;
 	struct timeval tmaxTimeout;
-	struct timeval* pTmaxTimeout = NULL;
+	struct timeval* pTmaxTimeout = nullptr;
 	struct termios currentTermios;
 	EnterCriticalSection(&pComm->ReadLock); /* KISSer by the function's beginning */
 
 	if (!CommIsHandled(hDevice))
 		goto return_false;
 
-	if (lpOverlapped != NULL)
+	if (lpOverlapped != nullptr)
 	{
 		SetLastError(ERROR_NOT_SUPPORTED);
 		goto return_false;
 	}
 
-	if (lpNumberOfBytesRead == NULL)
+	if (lpNumberOfBytesRead == nullptr)
 	{
-		SetLastError(ERROR_INVALID_PARAMETER); /* since we doesn't support lpOverlapped != NULL */
+		SetLastError(
+		    ERROR_INVALID_PARAMETER); /* since we doesn't support lpOverlapped != nullptr */
 		goto return_false;
 	}
 
@@ -190,7 +191,7 @@ BOOL CommReadFile(HANDLE hDevice, LPVOID lpBuffer, DWORD nNumberOfBytesToRead,
 		/* INDEFinitely */
 		if ((Tmax == 0) && (pTimeouts->ReadIntervalTimeout < MAXULONG) &&
 		    (pTimeouts->ReadTotalTimeoutMultiplier == 0))
-			pTmaxTimeout = NULL;
+			pTmaxTimeout = nullptr;
 	}
 
 	if ((currentTermios.c_cc[VMIN] != vmin) || (currentTermios.c_cc[VTIME] != vtime))
@@ -209,9 +210,9 @@ BOOL CommReadFile(HANDLE hDevice, LPVOID lpBuffer, DWORD nNumberOfBytesToRead,
 		}
 	}
 
-	/* wait indefinitely if pTmaxTimeout is NULL */
+	/* wait indefinitely if pTmaxTimeout is nullptr */
 
-	if (pTmaxTimeout != NULL)
+	if (pTmaxTimeout != nullptr)
 	{
 		ZeroMemory(pTmaxTimeout, sizeof(struct timeval));
 
@@ -226,7 +227,10 @@ BOOL CommReadFile(HANDLE hDevice, LPVOID lpBuffer, DWORD nNumberOfBytesToRead,
 	 * there is no eventfd_read() but this not the case. */
 	/* discard a possible and no more relevant event */
 #if defined(WINPR_HAVE_SYS_EVENTFD_H)
-	eventfd_read(pComm->fd_read_event, NULL);
+	{
+		eventfd_t val = 0;
+		(void)eventfd_read(pComm->fd_read_event, &val);
+	}
 #endif
 	biggestFd = pComm->fd_read;
 
@@ -238,11 +242,11 @@ BOOL CommReadFile(HANDLE hDevice, LPVOID lpBuffer, DWORD nNumberOfBytesToRead,
 	WINPR_ASSERT(pComm->fd_read < FD_SETSIZE);
 	FD_SET(pComm->fd_read_event, &read_set);
 	FD_SET(pComm->fd_read, &read_set);
-	nbFds = select(biggestFd + 1, &read_set, NULL, NULL, pTmaxTimeout);
+	nbFds = select(biggestFd + 1, &read_set, nullptr, nullptr, pTmaxTimeout);
 
 	if (nbFds < 0)
 	{
-		char ebuffer[256] = { 0 };
+		char ebuffer[256] = WINPR_C_ARRAY_INIT;
 		CommLog_Print(WLOG_WARN, "select() failure, errno=[%d] %s\n", errno,
 		              winpr_strerror(errno, ebuffer, sizeof(ebuffer)));
 		SetLastError(ERROR_IO_DEVICE);
@@ -272,7 +276,7 @@ BOOL CommReadFile(HANDLE hDevice, LPVOID lpBuffer, DWORD nNumberOfBytesToRead,
 			}
 			else
 			{
-				char ebuffer[256] = { 0 };
+				char ebuffer[256] = WINPR_C_ARRAY_INIT;
 				CommLog_Print(WLOG_WARN,
 				              "unexpected error on reading fd_read_event, errno=[%d] %s\n", errno,
 				              winpr_strerror(errno, ebuffer, sizeof(ebuffer)));
@@ -298,7 +302,7 @@ BOOL CommReadFile(HANDLE hDevice, LPVOID lpBuffer, DWORD nNumberOfBytesToRead,
 
 		if ((nbRead < 0) || (nbRead > nNumberOfBytesToRead))
 		{
-			char ebuffer[256] = { 0 };
+			char ebuffer[256] = WINPR_C_ARRAY_INIT;
 			CommLog_Print(WLOG_WARN,
 			              "CommReadFile failed, ReadIntervalTimeout=%" PRIu32
 			              ", ReadTotalTimeoutMultiplier=%" PRIu32
@@ -370,21 +374,22 @@ BOOL CommWriteFile(HANDLE hDevice, LPCVOID lpBuffer, DWORD nNumberOfBytesToWrite
 {
 	WINPR_COMM* pComm = (WINPR_COMM*)hDevice;
 	struct timeval tmaxTimeout;
-	struct timeval* pTmaxTimeout = NULL;
+	struct timeval* pTmaxTimeout = nullptr;
 	EnterCriticalSection(&pComm->WriteLock); /* KISSer by the function's beginning */
 
 	if (!CommIsHandled(hDevice))
 		goto return_false;
 
-	if (lpOverlapped != NULL)
+	if (lpOverlapped != nullptr)
 	{
 		SetLastError(ERROR_NOT_SUPPORTED);
 		goto return_false;
 	}
 
-	if (lpNumberOfBytesWritten == NULL)
+	if (lpNumberOfBytesWritten == nullptr)
 	{
-		SetLastError(ERROR_INVALID_PARAMETER); /* since we doesn't support lpOverlapped != NULL */
+		SetLastError(
+		    ERROR_INVALID_PARAMETER); /* since we doesn't support lpOverlapped != nullptr */
 		goto return_false;
 	}
 
@@ -400,27 +405,33 @@ BOOL CommWriteFile(HANDLE hDevice, LPCVOID lpBuffer, DWORD nNumberOfBytesToWrite
 	/* discard a possible and no more relevant event */
 
 #if defined(WINPR_HAVE_SYS_EVENTFD_H)
-	eventfd_read(pComm->fd_write_event, NULL);
+	{
+		eventfd_t val = 0;
+		(void)eventfd_read(pComm->fd_write_event, &val);
+	}
 #endif
 
-	/* ms */
-	LONGLONG Tmax = 1ll * nNumberOfBytesToWrite * pComm->timeouts.WriteTotalTimeoutMultiplier +
-	                1ll * pComm->timeouts.WriteTotalTimeoutConstant;
-	/* NB: select() may update the timeout argument to indicate
-	 * how much time was left. Keep the timeout variable out of
-	 * the while() */
-	pTmaxTimeout = &tmaxTimeout;
-	ZeroMemory(pTmaxTimeout, sizeof(struct timeval));
+	{
+		/* ms */
+		const LONGLONG Tmax =
+		    1ll * nNumberOfBytesToWrite * pComm->timeouts.WriteTotalTimeoutMultiplier +
+		    1ll * pComm->timeouts.WriteTotalTimeoutConstant;
+		/* NB: select() may update the timeout argument to indicate
+		 * how much time was left. Keep the timeout variable out of
+		 * the while() */
+		pTmaxTimeout = &tmaxTimeout;
+		ZeroMemory(pTmaxTimeout, sizeof(struct timeval));
 
-	if (Tmax > 0)
-	{
-		pTmaxTimeout->tv_sec = Tmax / 1000;           /* s */
-		pTmaxTimeout->tv_usec = (Tmax % 1000) * 1000; /* us */
-	}
-	else if ((pComm->timeouts.WriteTotalTimeoutMultiplier == 0) &&
-	         (pComm->timeouts.WriteTotalTimeoutConstant == 0))
-	{
-		pTmaxTimeout = NULL;
+		if (Tmax > 0)
+		{
+			pTmaxTimeout->tv_sec = Tmax / 1000;           /* s */
+			pTmaxTimeout->tv_usec = (Tmax % 1000) * 1000; /* us */
+		}
+		else if ((pComm->timeouts.WriteTotalTimeoutMultiplier == 0) &&
+		         (pComm->timeouts.WriteTotalTimeoutConstant == 0))
+		{
+			pTmaxTimeout = nullptr;
+		}
 	}
 
 	/* else return immdiately */
@@ -442,11 +453,11 @@ BOOL CommWriteFile(HANDLE hDevice, LPCVOID lpBuffer, DWORD nNumberOfBytesToWrite
 		WINPR_ASSERT(pComm->fd_write < FD_SETSIZE);
 		FD_SET(pComm->fd_write_event, &event_set);
 		FD_SET(pComm->fd_write, &write_set);
-		nbFds = select(biggestFd + 1, &event_set, &write_set, NULL, pTmaxTimeout);
+		nbFds = select(biggestFd + 1, &event_set, &write_set, nullptr, pTmaxTimeout);
 
 		if (nbFds < 0)
 		{
-			char ebuffer[256] = { 0 };
+			char ebuffer[256] = WINPR_C_ARRAY_INIT;
 			CommLog_Print(WLOG_WARN, "select() failure, errno=[%d] %s\n", errno,
 			              winpr_strerror(errno, ebuffer, sizeof(ebuffer)));
 			SetLastError(ERROR_IO_DEVICE);
@@ -476,7 +487,7 @@ BOOL CommWriteFile(HANDLE hDevice, LPCVOID lpBuffer, DWORD nNumberOfBytesToWrite
 				}
 				else
 				{
-					char ebuffer[256] = { 0 };
+					char ebuffer[256] = WINPR_C_ARRAY_INIT;
 					CommLog_Print(WLOG_WARN,
 					              "unexpected error on reading fd_write_event, errno=[%d] %s\n",
 					              errno, winpr_strerror(errno, ebuffer, sizeof(ebuffer)));
@@ -501,12 +512,13 @@ BOOL CommWriteFile(HANDLE hDevice, LPCVOID lpBuffer, DWORD nNumberOfBytesToWrite
 		if (FD_ISSET(pComm->fd_write, &write_set))
 		{
 			ssize_t nbWritten = 0;
-			nbWritten = write(pComm->fd_write, ((const BYTE*)lpBuffer) + (*lpNumberOfBytesWritten),
+			const BYTE* ptr = lpBuffer;
+			nbWritten = write(pComm->fd_write, &ptr[*lpNumberOfBytesWritten],
 			                  nNumberOfBytesToWrite - (*lpNumberOfBytesWritten));
 
 			if (nbWritten < 0)
 			{
-				char ebuffer[256] = { 0 };
+				char ebuffer[256] = WINPR_C_ARRAY_INIT;
 				CommLog_Print(WLOG_WARN,
 				              "CommWriteFile failed after %" PRIu32
 				              " bytes written, errno=[%d] %s\n",

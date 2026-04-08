@@ -82,10 +82,15 @@ typedef struct
 	BYTE tag[3];
 } piv_cert_tags_t;
 static const piv_cert_tags_t piv_cert_tags[] = {
-	{ "Certificate for PIV Authentication", "\x5F\xC1\x05" },
-	{ "Certificate for Digital Signature", "\x5F\xC1\x0A" },
-	{ "Certificate for Key Management", "\x5F\xC1\x0B" },
-	{ "Certificate for Card Authentication", "\x5F\xC1\x01" },
+	{ "X.509 Certificate for PIV Authentication", { 0x5F, 0xC1, 0x05 } },
+	{ "X.509 Certificate for Digital Signature", { 0x5F, 0xC1, 0x0A } },
+	{ "X.509 Certificate for Key Management", { 0x5F, 0xC1, 0x0B } },
+	{ "X.509 Certificate for Card Authentication", { 0x5F, 0xC1, 0x01 } },
+
+	{ "Certificate for PIV Authentication", { 0x5F, 0xC1, 0x05 } },
+	{ "Certificate for Digital Signature", { 0x5F, 0xC1, 0x0A } },
+	{ "Certificate for Key Management", { 0x5F, 0xC1, 0x0B } },
+	{ "Certificate for Card Authentication", { 0x5F, 0xC1, 0x01 } },
 };
 
 static const BYTE APDU_PIV_SELECT_AID[] = { 0x00, 0xA4, 0x04, 0x00, 0x09, 0xA0, 0x00, 0x00,
@@ -96,13 +101,10 @@ static const BYTE APDU_PIV_GET_CHUID[] = { 0x00, 0xCB, 0x3F, 0xFF, 0x05, 0x5C,
 
 static CK_OBJECT_CLASS object_class_public_key = CKO_PUBLIC_KEY;
 static CK_BBOOL object_verify = CK_TRUE;
-static CK_KEY_TYPE object_ktype_rsa = CKK_RSA;
 
-static CK_ATTRIBUTE public_key_filter[] = {
-	{ CKA_CLASS, &object_class_public_key, sizeof(object_class_public_key) },
-	{ CKA_VERIFY, &object_verify, sizeof(object_verify) },
-	{ CKA_KEY_TYPE, &object_ktype_rsa, sizeof(object_ktype_rsa) }
-};
+static CK_ATTRIBUTE public_key_filter[] = { { CKA_CLASS, &object_class_public_key,
+	                                          sizeof(object_class_public_key) },
+	                                        { CKA_VERIFY, &object_verify, sizeof(object_verify) } };
 
 static const char* CK_RV_error_string(CK_RV rv);
 
@@ -114,10 +116,9 @@ static SECURITY_STATUS NCryptP11StorageProvider_dtor(NCRYPT_HANDLE handle)
 	if (provider)
 	{
 		if (provider->p11 && provider->p11->C_Finalize)
-			rv = provider->p11->C_Finalize(NULL);
+			rv = provider->p11->C_Finalize(nullptr);
 		if (rv != CKR_OK)
-			WLog_WARN(TAG, "C_Finalize failed with %s [0x%08" PRIx32 "]", CK_RV_error_string(rv),
-			          rv);
+			WLog_WARN(TAG, "C_Finalize failed with %s [0x%08lx]", CK_RV_error_string(rv), rv);
 
 		free(provider->modulePath);
 
@@ -130,12 +131,17 @@ static SECURITY_STATUS NCryptP11StorageProvider_dtor(NCRYPT_HANDLE handle)
 
 static void fix_padded_string(char* str, size_t maxlen)
 {
-	char* ptr = str + maxlen - 1;
+	if (maxlen == 0)
+		return;
 
-	while (ptr > str && *ptr == ' ')
+	WINPR_ASSERT(str);
+	char* ptr = &str[maxlen - 1];
+
+	while ((ptr > str) && (*ptr == ' '))
+	{
+		*ptr = '\0';
 		ptr--;
-	ptr++;
-	*ptr = 0;
+	}
 }
 
 static BOOL attributes_have_unallocated_buffers(CK_ATTRIBUTE_PTR attributes, CK_ULONG count)
@@ -223,12 +229,12 @@ static CK_RV object_load_attributes(NCryptP11ProviderHandle* provider, CK_SESSIO
 
 			rv = provider->p11->C_GetAttributeValue(session, object, attributes, count);
 			if (rv != CKR_OK)
-				WLog_WARN(TAG, "C_GetAttributeValue failed with %s [0x%08" PRIx32 "]",
+				WLog_WARN(TAG, "C_GetAttributeValue failed with %s [0x%08lx]",
 				          CK_RV_error_string(rv), rv);
 			break;
 		default:
-			WLog_WARN(TAG, "C_GetAttributeValue failed with %s [0x%08" PRIx32 "]",
-			          CK_RV_error_string(rv), rv);
+			WLog_WARN(TAG, "C_GetAttributeValue failed with %s [0x%08lx]", CK_RV_error_string(rv),
+			          rv);
 			return rv;
 	}
 
@@ -238,8 +244,7 @@ static CK_RV object_load_attributes(NCryptP11ProviderHandle* provider, CK_SESSIO
 		case CKR_ATTRIBUTE_TYPE_INVALID:
 		case CKR_BUFFER_TOO_SMALL:
 			WLog_ERR(TAG,
-			         "C_GetAttributeValue failed with %s [0x%08" PRIx32
-			         "] even after buffer allocation",
+			         "C_GetAttributeValue failed with %s [0x%08lx] even after buffer allocation",
 			         CK_RV_error_string(rv), rv);
 			break;
 		default:
@@ -355,33 +360,32 @@ static void log_(const char* tag, const char* msg, CK_RV rv, CK_ULONG index, CK_
                  const char* file, const char* fkt, size_t line)
 {
 	const DWORD log_level = WLOG_ERROR;
-	static wLog* log_cached_ptr = NULL;
+	static wLog* log_cached_ptr = nullptr;
 	if (!log_cached_ptr)
 		log_cached_ptr = WLog_Get(tag);
 	if (!WLog_IsLevelActive(log_cached_ptr, log_level))
 		return;
 
-	WLog_PrintMessage(log_cached_ptr, WLOG_MESSAGE_TEXT, log_level, line, file, fkt,
-	                  "%s for slot #%" PRIu32 "(%" PRIu32 "), rv=%s", msg, index, slot,
-	                  CK_RV_error_string(rv));
+	WLog_PrintTextMessage(log_cached_ptr, log_level, line, file, fkt,
+	                      "%s for slot #%lu(%lu), rv=%s", msg, index, slot, CK_RV_error_string(rv));
 }
 
 static SECURITY_STATUS collect_keys(NCryptP11ProviderHandle* provider, P11EnumKeysState* state)
 {
-	CK_OBJECT_HANDLE slotObjects[MAX_KEYS_PER_SLOT] = { 0 };
+	CK_OBJECT_HANDLE slotObjects[MAX_KEYS_PER_SLOT] = WINPR_C_ARRAY_INIT;
 
 	WINPR_ASSERT(provider);
 
 	CK_FUNCTION_LIST_PTR p11 = provider->p11;
 	WINPR_ASSERT(p11);
 
-	WLog_DBG(TAG, "checking %" PRIu32 " slots for valid keys...", state->nslots);
+	WLog_DBG(TAG, "checking %lx slots for valid keys...", state->nslots);
 	state->nKeys = 0;
 	for (CK_ULONG i = 0; i < state->nslots; i++)
 	{
-		CK_SESSION_HANDLE session = (CK_SESSION_HANDLE)NULL;
-		CK_SLOT_INFO slotInfo = { 0 };
-		CK_TOKEN_INFO tokenInfo = { 0 };
+		CK_SESSION_HANDLE session = 0;
+		CK_SLOT_INFO slotInfo = WINPR_C_ARRAY_INIT;
+		CK_TOKEN_INFO tokenInfo = WINPR_C_ARRAY_INIT;
 
 		WINPR_ASSERT(p11->C_GetSlotInfo);
 		CK_RV rv = p11->C_GetSlotInfo(state->slots[i], &slotInfo);
@@ -392,15 +396,14 @@ static SECURITY_STATUS collect_keys(NCryptP11ProviderHandle* provider, P11EnumKe
 		}
 
 		fix_padded_string((char*)slotInfo.slotDescription, sizeof(slotInfo.slotDescription));
-		WLog_DBG(TAG, "collecting keys for slot #%" PRIu32 "(%" PRIu32 ") descr='%s' flags=0x%x", i,
+		WLog_DBG(TAG, "collecting keys for slot #%lx(%lu) descr='%s' flags=0x%lx", i,
 		         state->slots[i], slotInfo.slotDescription, slotInfo.flags);
 
 		/* this is a safety guard as we're supposed to have listed only readers with tokens in them
 		 */
 		if (!(slotInfo.flags & CKF_TOKEN_PRESENT))
 		{
-			WLog_INFO(TAG, "token not present for slot #%" PRIu32 "(%" PRIu32 ")", i,
-			          state->slots[i]);
+			WLog_INFO(TAG, "token not present for slot #%lu(%lu)", i, state->slots[i]);
 			continue;
 		}
 
@@ -411,16 +414,16 @@ static SECURITY_STATUS collect_keys(NCryptP11ProviderHandle* provider, P11EnumKe
 		else
 		{
 			fix_padded_string((char*)tokenInfo.label, sizeof(tokenInfo.label));
-			WLog_DBG(TAG, "token, label='%s' flags=0x%x", tokenInfo.label, tokenInfo.flags);
+			WLog_DBG(TAG, "token, label='%s' flags=0x%lx", tokenInfo.label, tokenInfo.flags);
 		}
 
 		WINPR_ASSERT(p11->C_OpenSession);
-		rv = p11->C_OpenSession(state->slots[i], CKF_SERIAL_SESSION, NULL, NULL, &session);
+		rv = p11->C_OpenSession(state->slots[i], CKF_SERIAL_SESSION, nullptr, nullptr, &session);
 		if (rv != CKR_OK)
 		{
-			WLog_ERR(TAG,
-			         "unable to openSession for slot #%" PRIu32 "(%" PRIu32 "), session=%p rv=%s",
-			         i, state->slots[i], session, CK_RV_error_string(rv));
+			WLog_ERR(TAG, "unable to openSession for slot #%lu(%lu), session=%p rv=%s", i,
+			         state->slots[i], WINPR_CXX_COMPAT_CAST(const void*, session),
+			         CK_RV_error_string(rv));
 			continue;
 		}
 
@@ -433,39 +436,42 @@ static SECURITY_STATUS collect_keys(NCryptP11ProviderHandle* provider, P11EnumKe
 			goto cleanup_FindObjectsInit;
 		}
 
-		CK_ULONG nslotObjects = 0;
-		WINPR_ASSERT(p11->C_FindObjects);
-		rv = p11->C_FindObjects(session, &slotObjects[0], ARRAYSIZE(slotObjects), &nslotObjects);
-		if (rv != CKR_OK)
 		{
-			loge(TAG, "unable to findObjects", rv, i, state->slots[i]);
-			goto cleanup_FindObjects;
-		}
-
-		WLog_DBG(TAG, "slot has %d objects", nslotObjects);
-		for (CK_ULONG j = 0; j < nslotObjects; j++)
-		{
-			NCryptKeyEnum* key = &state->keys[state->nKeys];
-			CK_OBJECT_CLASS dataClass = CKO_PUBLIC_KEY;
-			CK_ATTRIBUTE key_or_certAttrs[] = {
-				{ CKA_ID, &key->id, sizeof(key->id) },
-				{ CKA_CLASS, &dataClass, sizeof(dataClass) },
-				{ CKA_LABEL, &key->keyLabel, sizeof(key->keyLabel) },
-				{ CKA_KEY_TYPE, &key->keyType, sizeof(key->keyType) }
-			};
-
-			rv = object_load_attributes(provider, session, slotObjects[j], key_or_certAttrs,
-			                            ARRAYSIZE(key_or_certAttrs));
+			CK_ULONG nslotObjects = 0;
+			WINPR_ASSERT(p11->C_FindObjects);
+			rv =
+			    p11->C_FindObjects(session, &slotObjects[0], ARRAYSIZE(slotObjects), &nslotObjects);
 			if (rv != CKR_OK)
 			{
-				WLog_ERR(TAG, "error getting attributes, rv=%s", CK_RV_error_string(rv));
-				continue;
+				loge(TAG, "unable to findObjects", rv, i, state->slots[i]);
+				goto cleanup_FindObjects;
 			}
 
-			key->idLen = key_or_certAttrs[0].ulValueLen;
-			key->slotId = state->slots[i];
-			key->slotInfo = slotInfo;
-			state->nKeys++;
+			WLog_DBG(TAG, "slot has %lu objects", nslotObjects);
+			for (CK_ULONG j = 0; j < nslotObjects; j++)
+			{
+				NCryptKeyEnum* key = &state->keys[state->nKeys];
+				CK_OBJECT_CLASS dataClass = CKO_PUBLIC_KEY;
+				CK_ATTRIBUTE key_or_certAttrs[] = {
+					{ CKA_ID, &key->id, sizeof(key->id) },
+					{ CKA_CLASS, &dataClass, sizeof(dataClass) },
+					{ CKA_LABEL, &key->keyLabel, sizeof(key->keyLabel) },
+					{ CKA_KEY_TYPE, &key->keyType, sizeof(key->keyType) }
+				};
+
+				rv = object_load_attributes(provider, session, slotObjects[j], key_or_certAttrs,
+				                            ARRAYSIZE(key_or_certAttrs));
+				if (rv != CKR_OK)
+				{
+					WLog_ERR(TAG, "error getting attributes, rv=%s", CK_RV_error_string(rv));
+					continue;
+				}
+
+				key->idLen = key_or_certAttrs[0].ulValueLen;
+				key->slotId = state->slots[i];
+				key->slotInfo = slotInfo;
+				state->nKeys++;
+			}
 		}
 
 	cleanup_FindObjects:
@@ -485,7 +491,7 @@ static SECURITY_STATUS collect_keys(NCryptP11ProviderHandle* provider, P11EnumKe
 
 static BOOL convertKeyType(CK_KEY_TYPE k, LPWSTR dest, DWORD len, DWORD* outlen)
 {
-	const WCHAR* r = NULL;
+	const WCHAR* r = nullptr;
 	size_t retLen = 0;
 
 #define ALGO_CASE(V, S)                         \
@@ -536,7 +542,8 @@ static BOOL convertKeyType(CK_KEY_TYPE k, LPWSTR dest, DWORD len, DWORD* outlen)
 			dest[0] = 0;
 		return FALSE;
 	}
-	else
+
+	if (dest)
 	{
 		if (retLen + 1 > len)
 		{
@@ -544,11 +551,8 @@ static BOOL convertKeyType(CK_KEY_TYPE k, LPWSTR dest, DWORD len, DWORD* outlen)
 			return FALSE;
 		}
 
-		if (dest)
-		{
-			memcpy(dest, r, sizeof(WCHAR) * retLen);
-			dest[retLen] = 0;
-		}
+		memcpy(dest, r, sizeof(WCHAR) * retLen);
+		dest[retLen] = 0;
 	}
 
 	return TRUE;
@@ -556,9 +560,9 @@ static BOOL convertKeyType(CK_KEY_TYPE k, LPWSTR dest, DWORD len, DWORD* outlen)
 
 static void wprintKeyName(LPWSTR str, CK_SLOT_ID slotId, CK_BYTE* id, CK_ULONG idLen)
 {
-	char asciiName[128] = { 0 };
+	char asciiName[128] = WINPR_C_ARRAY_INIT;
 	char* ptr = asciiName;
-	const CK_BYTE* bytePtr = NULL;
+	const CK_BYTE* bytePtr = nullptr;
 
 	*ptr = '\\';
 	ptr++;
@@ -631,8 +635,8 @@ static size_t parseHex(const char* str, const char* end, CK_BYTE* target)
 static SECURITY_STATUS parseKeyName(LPCWSTR pszKeyName, CK_SLOT_ID* slotId, CK_BYTE* id,
                                     CK_ULONG* idLen)
 {
-	char asciiKeyName[128] = { 0 };
-	char* pos = NULL;
+	char asciiKeyName[128] = WINPR_C_ARRAY_INIT;
+	char* pos = nullptr;
 
 	if (ConvertWCharToUtf8(pszKeyName, asciiKeyName, ARRAYSIZE(asciiKeyName)) < 0)
 		return NTE_BAD_KEY;
@@ -651,7 +655,7 @@ static SECURITY_STATUS parseKeyName(LPCWSTR pszKeyName, CK_SLOT_ID* slotId, CK_B
 	if (parseHex(&asciiKeyName[1], pos, (CK_BYTE*)slotId) != sizeof(CK_SLOT_ID))
 		return NTE_BAD_KEY;
 
-	*idLen = parseHex(pos + 1, NULL, id);
+	*idLen = parseHex(pos + 1, nullptr, id);
 	if (!*idLen)
 		return NTE_BAD_KEY;
 
@@ -660,15 +664,15 @@ static SECURITY_STATUS parseKeyName(LPCWSTR pszKeyName, CK_SLOT_ID* slotId, CK_B
 
 static SECURITY_STATUS NCryptP11EnumKeys(NCRYPT_PROV_HANDLE hProvider, LPCWSTR pszScope,
                                          NCryptKeyName** ppKeyName, PVOID* ppEnumState,
-                                         DWORD dwFlags)
+                                         WINPR_ATTR_UNUSED DWORD dwFlags)
 {
 	NCryptP11ProviderHandle* provider = (NCryptP11ProviderHandle*)hProvider;
 	P11EnumKeysState* state = (P11EnumKeysState*)*ppEnumState;
-	CK_RV rv = { 0 };
-	CK_SLOT_ID currentSlot = { 0 };
-	CK_SESSION_HANDLE currentSession = (CK_SESSION_HANDLE)NULL;
-	char slotFilterBuffer[65] = { 0 };
-	char* slotFilter = NULL;
+	CK_RV rv = WINPR_C_ARRAY_INIT;
+	CK_SLOT_ID currentSlot = WINPR_C_ARRAY_INIT;
+	CK_SESSION_HANDLE currentSession = 0;
+	char slotFilterBuffer[65] = WINPR_C_ARRAY_INIT;
+	char* slotFilter = nullptr;
 	size_t slotFilterLen = 0;
 
 	SECURITY_STATUS ret = checkNCryptHandle((NCRYPT_HANDLE)hProvider, WINPR_NCRYPT_PROVIDER);
@@ -681,7 +685,7 @@ static SECURITY_STATUS NCryptP11EnumKeys(NCRYPT_PROV_HANDLE hProvider, LPCWSTR p
 		 * check whether pszScope is of the form \\.\<reader name>\ for filtering by
 		 * card reader
 		 */
-		char asciiScope[128 + 6 + 1] = { 0 };
+		char asciiScope[128 + 6 + 1] = WINPR_C_ARRAY_INIT;
 		size_t asciiScopeLen = 0;
 
 		if (ConvertWCharToUtf8(pszScope, asciiScope, ARRAYSIZE(asciiScope) - 1) < 0)
@@ -717,13 +721,12 @@ static SECURITY_STATUS NCryptP11EnumKeys(NCRYPT_PROV_HANDLE hProvider, LPCWSTR p
 			return NTE_NO_MEMORY;
 
 		WINPR_ASSERT(provider->p11->C_GetSlotList);
-		rv = provider->p11->C_GetSlotList(CK_TRUE, NULL, &state->nslots);
+		rv = provider->p11->C_GetSlotList(CK_TRUE, nullptr, &state->nslots);
 		if (rv != CKR_OK)
 		{
 			free(state);
 			/* TODO: perhaps convert rv to NTE_*** errors */
-			WLog_WARN(TAG, "C_GetSlotList failed with %s [0x%08" PRIx32 "]", CK_RV_error_string(rv),
-			          rv);
+			WLog_WARN(TAG, "C_GetSlotList failed with %s [0x%08lx]", CK_RV_error_string(rv), rv);
 			return NTE_FAIL;
 		}
 
@@ -735,8 +738,7 @@ static SECURITY_STATUS NCryptP11EnumKeys(NCRYPT_PROV_HANDLE hProvider, LPCWSTR p
 		{
 			free(state);
 			/* TODO: perhaps convert rv to NTE_*** errors */
-			WLog_WARN(TAG, "C_GetSlotList failed with %s [0x%08" PRIx32 "]", CK_RV_error_string(rv),
-			          rv);
+			WLog_WARN(TAG, "C_GetSlotList failed with %s [0x%08lx]", CK_RV_error_string(rv), rv);
 			return NTE_FAIL;
 		}
 
@@ -752,7 +754,7 @@ static SECURITY_STATUS NCryptP11EnumKeys(NCRYPT_PROV_HANDLE hProvider, LPCWSTR p
 
 	for (; state->keyIndex < state->nKeys; state->keyIndex++)
 	{
-		NCryptKeyName* keyName = NULL;
+		NCryptKeyName* keyName = nullptr;
 		NCryptKeyEnum* key = &state->keys[state->keyIndex];
 		CK_OBJECT_CLASS oclass = CKO_CERTIFICATE;
 		CK_CERTIFICATE_TYPE ctype = CKC_X_509;
@@ -775,17 +777,17 @@ static SECURITY_STATUS NCryptP11EnumKeys(NCRYPT_PROV_HANDLE hProvider, LPCWSTR p
 				WINPR_ASSERT(provider->p11->C_CloseSession);
 				rv = provider->p11->C_CloseSession(currentSession);
 				if (rv != CKR_OK)
-					WLog_WARN(TAG, "C_CloseSession failed with %s [0x%08" PRIx32 "]",
+					WLog_WARN(TAG, "C_CloseSession failed with %s [0x%08lx]",
 					          CK_RV_error_string(rv), rv);
-				currentSession = (CK_SESSION_HANDLE)NULL;
+				currentSession = 0;
 			}
 
 			WINPR_ASSERT(provider->p11->C_OpenSession);
-			rv = provider->p11->C_OpenSession(key->slotId, CKF_SERIAL_SESSION, NULL, NULL,
+			rv = provider->p11->C_OpenSession(key->slotId, CKF_SERIAL_SESSION, nullptr, nullptr,
 			                                  &currentSession);
 			if (rv != CKR_OK)
 			{
-				WLog_ERR(TAG, "C_OpenSession failed with %s [0x%08" PRIx32 "] for slot %d",
+				WLog_ERR(TAG, "C_OpenSession failed with %s [0x%08lx] for slot %lu",
 				         CK_RV_error_string(rv), rv, key->slotId);
 				continue;
 			}
@@ -798,7 +800,7 @@ static SECURITY_STATUS NCryptP11EnumKeys(NCRYPT_PROV_HANDLE hProvider, LPCWSTR p
 		                                      ARRAYSIZE(certificateFilter));
 		if (rv != CKR_OK)
 		{
-			WLog_ERR(TAG, "C_FindObjectsInit failed with %s [0x%08" PRIx32 "] for slot %d",
+			WLog_ERR(TAG, "C_FindObjectsInit failed with %s [0x%08lx] for slot %lu",
 			         CK_RV_error_string(rv), rv, key->slotId);
 			continue;
 		}
@@ -807,7 +809,7 @@ static SECURITY_STATUS NCryptP11EnumKeys(NCRYPT_PROV_HANDLE hProvider, LPCWSTR p
 		rv = provider->p11->C_FindObjects(currentSession, &certObject, 1, &ncertObjects);
 		if (rv != CKR_OK)
 		{
-			WLog_ERR(TAG, "C_FindObjects failed with %s [0x%08" PRIx32 "] for slot %d",
+			WLog_ERR(TAG, "C_FindObjects failed with %s [0x%08lx] for slot %lu",
 			         CK_RV_error_string(rv), rv, currentSlot);
 			goto cleanup_FindObjects;
 		}
@@ -816,11 +818,12 @@ static SECURITY_STATUS NCryptP11EnumKeys(NCRYPT_PROV_HANDLE hProvider, LPCWSTR p
 		{
 			/* sizeof keyName struct + "\<slotId>\<certId>" + keyName->pszAlgid */
 			DWORD algoSz = 0;
-			size_t KEYNAME_SZ =
-			    (1 + (sizeof(key->slotId) * 2) /*slotId*/ + 1 + (key->idLen * 2) + 1) * 2;
+			size_t KEYNAME_SZ = (1ull + (sizeof(key->slotId) * 2ull) /*slotId*/ + 1ull +
+			                     (key->idLen * 2ull) + 1ull) *
+			                    sizeof(WCHAR);
 
-			convertKeyType(key->keyType, NULL, 0, &algoSz);
-			KEYNAME_SZ += (1ULL + algoSz) * 2ULL;
+			convertKeyType(key->keyType, nullptr, 0, &algoSz);
+			KEYNAME_SZ += (1ULL + algoSz) * sizeof(WCHAR);
 
 			keyName = calloc(1, sizeof(*keyName) + KEYNAME_SZ);
 			if (!keyName)
@@ -834,15 +837,15 @@ static SECURITY_STATUS NCryptP11EnumKeys(NCRYPT_PROV_HANDLE hProvider, LPCWSTR p
 			wprintKeyName(keyName->pszName, key->slotId, key->id, key->idLen);
 
 			keyName->pszAlgid = keyName->pszName + _wcslen(keyName->pszName) + 1;
-			convertKeyType(key->keyType, keyName->pszAlgid, algoSz + 1, NULL);
+			convertKeyType(key->keyType, keyName->pszAlgid, algoSz + 1, nullptr);
 		}
 
 	cleanup_FindObjects:
 		WINPR_ASSERT(provider->p11->C_FindObjectsFinal);
 		rv = provider->p11->C_FindObjectsFinal(currentSession);
 		if (rv != CKR_OK)
-			WLog_ERR(TAG, "C_FindObjectsFinal failed with %s [0x%08" PRIx32 "]",
-			         CK_RV_error_string(rv), rv);
+			WLog_ERR(TAG, "C_FindObjectsFinal failed with %s [0x%08lx]", CK_RV_error_string(rv),
+			         rv);
 
 		if (keyName)
 		{
@@ -858,23 +861,23 @@ static SECURITY_STATUS NCryptP11EnumKeys(NCRYPT_PROV_HANDLE hProvider, LPCWSTR p
 static SECURITY_STATUS get_piv_container_name(NCryptP11KeyHandle* key, const BYTE* piv_tag,
                                               BYTE* output, size_t output_len)
 {
-	CK_SLOT_INFO slot_info = { 0 };
-	CK_FUNCTION_LIST_PTR p11 = NULL;
-	WCHAR* reader = NULL;
+	CK_SLOT_INFO slot_info = WINPR_C_ARRAY_INIT;
+	CK_FUNCTION_LIST_PTR p11 = nullptr;
+	WCHAR* reader = nullptr;
 	SCARDCONTEXT context = 0;
 	SCARDHANDLE card = 0;
 	DWORD proto = 0;
-	const SCARD_IO_REQUEST* pci = NULL;
-	BYTE buf[258] = { 0 };
-	char container_name[PIV_CONTAINER_NAME_LEN + 1] = { 0 };
+	const SCARD_IO_REQUEST* pci = nullptr;
+	BYTE buf[258] = WINPR_C_ARRAY_INIT;
+	char container_name[PIV_CONTAINER_NAME_LEN + 1] = WINPR_C_ARRAY_INIT;
 	DWORD buf_len = 0;
 	SECURITY_STATUS ret = NTE_BAD_KEY;
-	WinPrAsn1Decoder dec = { 0 };
-	WinPrAsn1Decoder dec2 = { 0 };
+	WinPrAsn1Decoder dec = WinPrAsn1Decoder_init();
+	WinPrAsn1Decoder dec2 = WinPrAsn1Decoder_init();
 	size_t len = 0;
 	BYTE tag = 0;
-	BYTE* p = NULL;
-	wStream s = { 0 };
+	BYTE* p = nullptr;
+	wStream s = WINPR_C_ARRAY_INIT;
 
 	WINPR_ASSERT(key);
 	WINPR_ASSERT(piv_tag);
@@ -890,13 +893,13 @@ static SECURITY_STATUS get_piv_container_name(NCryptP11KeyHandle* key, const BYT
 
 	fix_padded_string((char*)slot_info.slotDescription, sizeof(slot_info.slotDescription));
 	reader = ConvertUtf8NToWCharAlloc((char*)slot_info.slotDescription,
-	                                  ARRAYSIZE(slot_info.slotDescription), NULL);
+	                                  ARRAYSIZE(slot_info.slotDescription), nullptr);
 	ret = NTE_NO_MEMORY;
 	if (!reader)
 		goto out;
 
 	ret = NTE_BAD_KEY;
-	if (SCardEstablishContext(SCARD_SCOPE_USER, NULL, NULL, &context) != SCARD_S_SUCCESS)
+	if (SCardEstablishContext(SCARD_SCOPE_USER, nullptr, nullptr, &context) != SCARD_S_SUCCESS)
 		goto out;
 
 	if (SCardConnectW(context, reader, SCARD_SHARE_SHARED, SCARD_PROTOCOL_Tx, &card, &proto) !=
@@ -905,14 +908,14 @@ static SECURITY_STATUS get_piv_container_name(NCryptP11KeyHandle* key, const BYT
 	pci = (proto == SCARD_PROTOCOL_T0) ? SCARD_PCI_T0 : SCARD_PCI_T1;
 
 	buf_len = sizeof(buf);
-	if (SCardTransmit(card, pci, APDU_PIV_SELECT_AID, sizeof(APDU_PIV_SELECT_AID), NULL, buf,
+	if (SCardTransmit(card, pci, APDU_PIV_SELECT_AID, sizeof(APDU_PIV_SELECT_AID), nullptr, buf,
 	                  &buf_len) != SCARD_S_SUCCESS)
 		goto out;
 	if ((buf[buf_len - 2] != 0x90 || buf[buf_len - 1] != 0) && buf[buf_len - 2] != 0x61)
 		goto out;
 
 	buf_len = sizeof(buf);
-	if (SCardTransmit(card, pci, APDU_PIV_GET_CHUID, sizeof(APDU_PIV_GET_CHUID), NULL, buf,
+	if (SCardTransmit(card, pci, APDU_PIV_GET_CHUID, sizeof(APDU_PIV_GET_CHUID), nullptr, buf,
 	                  &buf_len) != SCARD_S_SUCCESS)
 		goto out;
 	if ((buf[buf_len - 2] != 0x90 || buf[buf_len - 1] != 0) && buf[buf_len - 2] != 0x61)
@@ -979,14 +982,15 @@ static SECURITY_STATUS check_for_piv_container_name(NCryptP11KeyHandle* key, BYT
 
 static SECURITY_STATUS NCryptP11KeyGetProperties(NCryptP11KeyHandle* keyHandle,
                                                  NCryptKeyGetPropertyEnum property, PBYTE pbOutput,
-                                                 DWORD cbOutput, DWORD* pcbResult, DWORD dwFlags)
+                                                 DWORD cbOutput, DWORD* pcbResult,
+                                                 WINPR_ATTR_UNUSED DWORD dwFlags)
 {
 	SECURITY_STATUS ret = NTE_FAIL;
 	CK_RV rv = 0;
 	CK_SESSION_HANDLE session = 0;
 	CK_OBJECT_HANDLE objectHandle = 0;
 	CK_ULONG objectCount = 0;
-	NCryptP11ProviderHandle* provider = NULL;
+	NCryptP11ProviderHandle* provider = nullptr;
 	CK_OBJECT_CLASS oclass = CKO_CERTIFICATE;
 	CK_CERTIFICATE_TYPE ctype = CKC_X_509;
 	CK_ATTRIBUTE certificateFilter[] = { { CKA_CLASS, &oclass, sizeof(oclass) },
@@ -1032,8 +1036,8 @@ static SECURITY_STATUS NCryptP11KeyGetProperties(NCryptP11KeyHandle* keyHandle,
 				if (cbOutput < *pcbResult)
 					return NTE_NO_MEMORY;
 
-				if (ConvertUtf8ToWChar((char*)slotInfo.slotDescription, cnv.wc,
-				                       cbOutput / sizeof(WCHAR)) < 0)
+				if (ConvertUtf8NToWChar((char*)slotInfo.slotDescription, SLOT_DESC_SZ, cnv.wc,
+				                        cbOutput / sizeof(WCHAR)) < 0)
 					return NTE_NO_MEMORY;
 			}
 			return ERROR_SUCCESS;
@@ -1062,10 +1066,11 @@ static SECURITY_STATUS NCryptP11KeyGetProperties(NCryptP11KeyHandle* keyHandle,
 	}
 
 	WINPR_ASSERT(provider->p11->C_OpenSession);
-	rv = provider->p11->C_OpenSession(keyHandle->slotId, CKF_SERIAL_SESSION, NULL, NULL, &session);
+	rv = provider->p11->C_OpenSession(keyHandle->slotId, CKF_SERIAL_SESSION, nullptr, nullptr,
+	                                  &session);
 	if (rv != CKR_OK)
 	{
-		WLog_ERR(TAG, "error opening session on slot %d", keyHandle->slotId);
+		WLog_ERR(TAG, "error opening session on slot %lu", keyHandle->slotId);
 		return NTE_FAIL;
 	}
 
@@ -1073,7 +1078,7 @@ static SECURITY_STATUS NCryptP11KeyGetProperties(NCryptP11KeyHandle* keyHandle,
 	rv = provider->p11->C_FindObjectsInit(session, objectFilter, objectFilterLen);
 	if (rv != CKR_OK)
 	{
-		WLog_ERR(TAG, "unable to initiate search for slot %d", keyHandle->slotId);
+		WLog_ERR(TAG, "unable to initiate search for slot %lu", keyHandle->slotId);
 		goto out;
 	}
 
@@ -1081,7 +1086,7 @@ static SECURITY_STATUS NCryptP11KeyGetProperties(NCryptP11KeyHandle* keyHandle,
 	rv = provider->p11->C_FindObjects(session, &objectHandle, 1, &objectCount);
 	if (rv != CKR_OK)
 	{
-		WLog_ERR(TAG, "unable to findObjects for slot %d", keyHandle->slotId);
+		WLog_ERR(TAG, "unable to findObjects for slot %lu", keyHandle->slotId);
 		goto out_final;
 	}
 	if (!objectCount)
@@ -1114,8 +1119,8 @@ static SECURITY_STATUS NCryptP11KeyGetProperties(NCryptP11KeyHandle* keyHandle,
 		}
 		case NCRYPT_PROPERTY_NAME:
 		{
-			CK_ATTRIBUTE attr = { CKA_LABEL, NULL, 0 };
-			char* label = NULL;
+			CK_ATTRIBUTE attr = { CKA_LABEL, nullptr, 0 };
+			char* label = nullptr;
 
 			WINPR_ASSERT(provider->p11->C_GetAttributeValue);
 			rv = provider->p11->C_GetAttributeValue(session, objectHandle, &attr, 1);
@@ -1169,14 +1174,14 @@ out_final:
 	rv = provider->p11->C_FindObjectsFinal(session);
 	if (rv != CKR_OK)
 	{
-		WLog_ERR(TAG, "error in C_FindObjectsFinal() for slot %d", keyHandle->slotId);
+		WLog_ERR(TAG, "error in C_FindObjectsFinal() for slot %lu", keyHandle->slotId);
 	}
 out:
 	WINPR_ASSERT(provider->p11->C_CloseSession);
 	rv = provider->p11->C_CloseSession(session);
 	if (rv != CKR_OK)
 	{
-		WLog_ERR(TAG, "error in C_CloseSession() for slot %d", keyHandle->slotId);
+		WLog_ERR(TAG, "error in C_CloseSession() for slot %lu", keyHandle->slotId);
 	}
 	return ret;
 }
@@ -1202,13 +1207,14 @@ static SECURITY_STATUS NCryptP11GetProperty(NCRYPT_HANDLE hObject, NCryptKeyGetP
 }
 
 static SECURITY_STATUS NCryptP11OpenKey(NCRYPT_PROV_HANDLE hProvider, NCRYPT_KEY_HANDLE* phKey,
-                                        LPCWSTR pszKeyName, DWORD dwLegacyKeySpec, DWORD dwFlags)
+                                        LPCWSTR pszKeyName, WINPR_ATTR_UNUSED DWORD dwLegacyKeySpec,
+                                        WINPR_ATTR_UNUSED DWORD dwFlags)
 {
 	SECURITY_STATUS ret = 0;
 	CK_SLOT_ID slotId = 0;
-	CK_BYTE keyCertId[64] = { 0 };
+	CK_BYTE keyCertId[64] = WINPR_C_ARRAY_INIT;
 	CK_ULONG keyCertIdLen = 0;
-	NCryptP11KeyHandle* keyHandle = NULL;
+	NCryptP11KeyHandle* keyHandle = nullptr;
 
 	ret = parseKeyName(pszKeyName, &slotId, keyCertId, &keyCertIdLen);
 	if (ret != ERROR_SUCCESS)
@@ -1232,7 +1238,7 @@ static SECURITY_STATUS initialize_pkcs11(HANDLE handle,
                                          NCRYPT_PROV_HANDLE* phProvider)
 {
 	SECURITY_STATUS status = ERROR_SUCCESS;
-	NCryptP11ProviderHandle* ret = NULL;
+	NCryptP11ProviderHandle* ret = nullptr;
 	CK_RV rv = 0;
 
 	WINPR_ASSERT(c_get_function_list);
@@ -1256,7 +1262,7 @@ static SECURITY_STATUS initialize_pkcs11(HANDLE handle,
 
 	WINPR_ASSERT(ret->p11);
 	WINPR_ASSERT(ret->p11->C_Initialize);
-	rv = ret->p11->C_Initialize(NULL);
+	rv = ret->p11->C_Initialize(nullptr);
 	if (rv != CKR_OK)
 	{
 		status = NTE_PROVIDER_DLL_FAIL;
@@ -1272,11 +1278,11 @@ fail:
 }
 
 SECURITY_STATUS NCryptOpenP11StorageProviderEx(NCRYPT_PROV_HANDLE* phProvider,
-                                               LPCWSTR pszProviderName, DWORD dwFlags,
-                                               LPCSTR* modulePaths)
+                                               WINPR_ATTR_UNUSED LPCWSTR pszProviderName,
+                                               WINPR_ATTR_UNUSED DWORD dwFlags, LPCSTR* modulePaths)
 {
 	SECURITY_STATUS status = ERROR_INVALID_PARAMETER;
-	LPCSTR defaultPaths[] = { "p11-kit-proxy.so", "opensc-pkcs11.so", NULL };
+	LPCSTR defaultPaths[] = { "p11-kit-proxy.so", "opensc-pkcs11.so", nullptr };
 
 	if (!phProvider)
 		return ERROR_INVALID_PARAMETER;
@@ -1289,7 +1295,7 @@ SECURITY_STATUS NCryptOpenP11StorageProviderEx(NCRYPT_PROV_HANDLE* phProvider,
 		const char* modulePath = *modulePaths++;
 		HANDLE library = LoadLibrary(modulePath);
 		typedef CK_RV (*c_get_function_list_t)(CK_FUNCTION_LIST_PTR_PTR);
-		NCryptP11ProviderHandle* provider = NULL;
+		NCryptP11ProviderHandle* provider = nullptr;
 
 		WLog_DBG(TAG, "Trying pkcs11 module '%s'", modulePath);
 		if (!library)
@@ -1298,16 +1304,18 @@ SECURITY_STATUS NCryptOpenP11StorageProviderEx(NCRYPT_PROV_HANDLE* phProvider,
 			goto out_load_library;
 		}
 
-		c_get_function_list_t c_get_function_list =
-		    GetProcAddressAs(library, "C_GetFunctionList", c_get_function_list_t);
-
-		if (!c_get_function_list)
 		{
-			status = NTE_PROV_TYPE_ENTRY_BAD;
-			goto out_load_library;
-		}
+			c_get_function_list_t c_get_function_list =
+			    GetProcAddressAs(library, "C_GetFunctionList", c_get_function_list_t);
 
-		status = initialize_pkcs11(library, c_get_function_list, phProvider);
+			if (!c_get_function_list)
+			{
+				status = NTE_PROV_TYPE_ENTRY_BAD;
+				goto out_load_library;
+			}
+
+			status = initialize_pkcs11(library, c_get_function_list, phProvider);
+		}
 		if (status != ERROR_SUCCESS)
 		{
 			status = NTE_PROVIDER_DLL_FAIL;

@@ -95,11 +95,13 @@ typedef int32_t BOOL;
 #include <TargetConditionals.h>
 
 /* ensure compatibility with objc libraries */
-#if (defined(TARGET_OS_IPHONE) && (TARGET_OS_IPHONE != 0) && defined(__LP64__)) || \
-    (defined(TARGET_OS_WATCH) && (TARGET_OS_WATCH != 0))
+#if OBJC_BOOL_IS_BOOL
 typedef bool BOOL;
 #else
+#define OBJC_BOOL_IS_CHAR 1
 typedef signed char BOOL;
+// BOOL is explicitly signed so @encode(BOOL) == "c" rather than "C"
+// even if -funsigned-char is used.
 #endif
 #endif /* __APPLE__ */
 #endif /* __OBJC__ */
@@ -482,13 +484,13 @@ typedef const BYTE* LPCBYTE;
 #include <stdio.h>
 
 // NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
-static inline int _fseeki64(FILE* fp, INT64 offset, int origin)
+WINPR_ATTR_NODISCARD static inline int _fseeki64(FILE* fp, INT64 offset, int origin)
 {
 	return fseeko(fp, offset, origin);
 }
 
 // NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
-static inline INT64 _ftelli64(FILE* fp)
+WINPR_ATTR_NODISCARD static inline INT64 _ftelli64(FILE* fp)
 {
 	return ftello(fp);
 }

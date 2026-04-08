@@ -40,7 +40,7 @@ static void print_test_title(int argc, char** argv)
 	printf("\n");
 }
 
-static INLINE BOOL testcase(const char* name, char** argv, size_t argc, int expected_return,
+static inline BOOL testcase(const char* name, char** argv, size_t argc, int expected_return,
                             validate_settings_pr validate_settings)
 {
 	int status = 0;
@@ -123,59 +123,60 @@ typedef struct
 static const test tests[] = {
 	{ COMMAND_LINE_STATUS_PRINT_HELP,
 	  check_settings_smartcard_no_redirection,
-	  { "testfreerdp", "--help", 0 },
+	  { "testfreerdp", "--help", nullptr },
 	  { { 0 } } },
 	{ COMMAND_LINE_STATUS_PRINT_HELP,
 	  check_settings_smartcard_no_redirection,
-	  { "testfreerdp", "/help", 0 },
+	  { "testfreerdp", "/help", nullptr },
 	  { { 0 } } },
 	{ COMMAND_LINE_STATUS_PRINT_HELP,
 	  check_settings_smartcard_no_redirection,
-	  { "testfreerdp", "-help", 0 },
+	  { "testfreerdp", "-help", nullptr },
 	  { { 0 } } },
 	{ COMMAND_LINE_STATUS_PRINT_VERSION,
 	  check_settings_smartcard_no_redirection,
-	  { "testfreerdp", "--version", 0 },
+	  { "testfreerdp", "--version", nullptr },
 	  { { 0 } } },
 	{ COMMAND_LINE_STATUS_PRINT_VERSION,
 	  check_settings_smartcard_no_redirection,
-	  { "testfreerdp", "/version", 0 },
+	  { "testfreerdp", "/version", nullptr },
 	  { { 0 } } },
 	{ COMMAND_LINE_STATUS_PRINT_VERSION,
 	  check_settings_smartcard_no_redirection,
-	  { "testfreerdp", "-version", 0 },
+	  { "testfreerdp", "-version", nullptr },
 	  { { 0 } } },
 	{ 0,
 	  check_settings_smartcard_no_redirection,
-	  { "testfreerdp", "-v", "test.freerdp.com", 0 },
+	  { "testfreerdp", "-v", "test.freerdp.com", nullptr },
 	  { { 0 } } },
 	{ 0,
 	  check_settings_smartcard_no_redirection,
-	  { "testfreerdp", "--v", "test.freerdp.com", 0 },
+	  { "testfreerdp", "--v", "test.freerdp.com", nullptr },
 	  { { 0 } } },
 	{ 0,
 	  check_settings_smartcard_no_redirection,
-	  { "testfreerdp", "/v:test.freerdp.com", 0 },
+	  { "testfreerdp", "/v:test.freerdp.com", nullptr },
 	  { { 0 } } },
 	{ 0,
 	  check_settings_smartcard_no_redirection,
-	  { "testfreerdp", "/sound", "/drive:media," DRIVE_REDIRECT_PATH, "/v:test.freerdp.com", 0 },
+	  { "testfreerdp", "/sound", "/drive:media," DRIVE_REDIRECT_PATH, "/v:test.freerdp.com",
+	    nullptr },
 	  { { 0 } } },
 	{ 0,
 	  check_settings_smartcard_no_redirection,
-	  { "testfreerdp", "-u", "test", "-p", "test", "-v", "test.freerdp.com", 0 },
+	  { "testfreerdp", "-u", "test", "-p", "test", "-v", "test.freerdp.com", nullptr },
 	  { { 4, "****" }, { 0 } } },
 	{ 0,
 	  check_settings_smartcard_no_redirection,
-	  { "testfreerdp", "/u:test", "/p:test", "/v:test.freerdp.com", 0 },
+	  { "testfreerdp", "/u:test", "/p:test", "/v:test.freerdp.com", nullptr },
 	  { { 2, "/p:****" }, { 0 } } },
 	{ COMMAND_LINE_ERROR_NO_KEYWORD,
 	  check_settings_smartcard_no_redirection,
-	  { "testfreerdp", "-invalid", 0 },
+	  { "testfreerdp", "-invalid", nullptr },
 	  { { 0 } } },
 	{ COMMAND_LINE_ERROR_NO_KEYWORD,
 	  check_settings_smartcard_no_redirection,
-	  { "testfreerdp", "--invalid", 0 },
+	  { "testfreerdp", "--invalid", nullptr },
 	  { { 0 } } },
 #if defined(WITH_FREERDP_DEPRECATED_CMDLINE)
 	{ COMMAND_LINE_STATUS_PRINT,
@@ -189,34 +190,27 @@ static const test tests[] = {
 #endif
 	{ COMMAND_LINE_STATUS_PRINT,
 	  check_settings_smartcard_no_redirection,
-	  { "testfreerdp", "/list:kbd", 0 },
+	  { "testfreerdp", "/list:kbd", nullptr },
 	  { { 0 } } },
 	{ COMMAND_LINE_STATUS_PRINT,
 	  check_settings_smartcard_no_redirection,
-	  { "testfreerdp", "/list:monitor", 0 },
+	  { "testfreerdp", "/list:monitor", nullptr },
 	  { { 0 } } },
 	{ 0,
 	  check_settings_smartcard_no_redirection,
-	  { "testfreerdp", "/sound", "/drive:media:" DRIVE_REDIRECT_PATH, "/v:test.freerdp.com", 0 },
+	  { "testfreerdp", "/sound", "/drive:media:" DRIVE_REDIRECT_PATH, "/v:test.freerdp.com",
+	    nullptr },
 	  { { 0 } } },
 	{ 0,
 	  check_settings_smartcard_no_redirection,
-	  { "testfreerdp", "/sound", "/drive:media,/foo/bar/blabla", "/v:test.freerdp.com", 0 },
+	  { "testfreerdp", "/sound", "/drive:media,/foo/bar/blabla", "/v:test.freerdp.com", nullptr },
 	  { { 0 } } },
-
-#if 0
-	{
-		COMMAND_LINE_STATUS_PRINT, check_settings_smartcard_no_redirection,
-		{"testfreerdp", "-z", "--plugin", "cliprdr", "--plugin", "rdpsnd", "--data", "alsa", "latency:100", "--", "--plugin", "rdpdr", "--data", "disk:w7share:/home/w7share", "--", "--plugin", "drdynvc", "--data", "tsmf:decoder:gstreamer", "--", "-u", "test", "host.example.com", 0},
-		{{0}}
-	},
-#endif
 };
 // NOLINTEND(bugprone-suspicious-missing-comma)
 
 static void check_modified_arguments(const test* test, char** command_line, int* rc)
 {
-	const char* expected_argument = NULL;
+	const char* expected_argument = nullptr;
 
 	for (int k = 0; (expected_argument = test->modified_arguments[k].expected_value); k++)
 	{
@@ -240,13 +234,14 @@ int TestClientCmdLine(int argc, char* argv[])
 
 	WINPR_UNUSED(argc);
 	WINPR_UNUSED(argv);
-	for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++)
+	for (size_t i = 0; i < ARRAYSIZE(tests); i++)
 	{
 		const test* current = &tests[i];
 		int failure = 0;
 		char** command_line = string_list_copy(current->command_line);
 
-		if (!testcase(__func__, command_line, string_list_length((const char* const*)command_line),
+		const int len = string_list_length((const char* const*)command_line);
+		if (!testcase(__func__, command_line, WINPR_ASSERTING_INT_CAST(size_t, len),
 		              current->expected_status, current->validate_settings))
 		{
 			TEST_FAILURE("parsing arguments.\n");

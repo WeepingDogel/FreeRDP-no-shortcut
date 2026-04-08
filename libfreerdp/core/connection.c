@@ -198,7 +198,7 @@ static BOOL rdp_set_state(rdpRdp* rdp, CONNECTION_STATE state);
 
 static BOOL rdp_client_reset_codecs(rdpContext* context)
 {
-	rdpSettings* settings = NULL;
+	rdpSettings* settings = nullptr;
 
 	if (!context || !context->settings)
 		return FALSE;
@@ -248,7 +248,7 @@ static BOOL rdp_client_wait_for_activation(rdpRdp* rdp)
 
 	for (; (now < dueDate) && !timedout; now = GetTickCount64())
 	{
-		HANDLE events[MAXIMUM_WAIT_OBJECTS] = { 0 };
+		HANDLE events[MAXIMUM_WAIT_OBJECTS] = WINPR_C_ARRAY_INIT;
 		DWORD wstatus = 0;
 		DWORD nevents = freerdp_get_event_handles(rdp->context, events, ARRAYSIZE(events));
 		if (!nevents)
@@ -302,14 +302,13 @@ BOOL rdp_client_connect(rdpRdp* rdp)
 {
 	UINT32 SelectedProtocol = 0;
 	BOOL status = 0;
-	rdpSettings* settings = NULL;
 	/* make sure SSL is initialize for earlier enough for crypto, by taking advantage of winpr SSL
 	 * FIPS flag for openssl initialization */
 	DWORD flags = WINPR_SSL_INIT_DEFAULT;
 
 	WINPR_ASSERT(rdp);
 
-	settings = rdp->settings;
+	rdpSettings* settings = rdp->settings;
 	WINPR_ASSERT(settings);
 
 	if (!rdp_client_reset_codecs(rdp->context))
@@ -318,18 +317,16 @@ BOOL rdp_client_connect(rdpRdp* rdp)
 	if (settings->FIPSMode)
 		flags |= WINPR_SSL_INIT_ENABLE_FIPS;
 
-	winpr_InitializeSSL(flags);
+	if (!winpr_InitializeSSL(flags))
+		return FALSE;
+
 	rdp_log_build_warnings(rdp);
 
-	/* FIPS Mode forces the following and overrides the following(by happening later */
-	/* in the command line processing): */
-	/* 1. Disables NLA Security since NLA in freerdp uses NTLM(no Kerberos support yet) which uses
-	 * algorithms */
-	/*      not allowed in FIPS for sensitive data. So, we disallow NLA when FIPS is required. */
-	/* 2. Forces the only supported RDP encryption method to be FIPS. */
+	/* FIPS Mode forces the following and overrides the following(by happening later
+	 * in the command line processing):
+	 * 1. Forces the only supported RDP encryption method to be FIPS. */
 	if (settings->FIPSMode || winpr_FIPSMode())
 	{
-		settings->NlaSecurity = FALSE;
 		settings->EncryptionMethods = ENCRYPTION_METHOD_FIPS;
 	}
 
@@ -346,20 +343,23 @@ BOOL rdp_client_connect(rdpRdp* rdp)
 	const char* hostname = settings->ServerHostname;
 	if (!hostname)
 	{
-		WLog_ERR(TAG, "Missing hostname, can not connect to NULL target");
+		WLog_ERR(TAG, "Missing hostname, can not connect to nullptr target");
 		return FALSE;
 	}
 
 	const UINT32 port = settings->ServerPort;
 	WINPR_ASSERT(port <= UINT32_MAX);
 
+	if (!rdp->nego)
+		return FALSE;
+
 	nego_init(rdp->nego);
 	nego_set_target(rdp->nego, hostname, (UINT16)port);
 
 	if (settings->GatewayEnabled)
 	{
-		char* user = NULL;
-		char* domain = NULL;
+		char* user = nullptr;
+		char* domain = nullptr;
 		size_t user_length = 0;
 
 		if (settings->Username)
@@ -450,11 +450,11 @@ BOOL rdp_client_connect(rdpRdp* rdp)
 		if ((SelectedProtocol & PROTOCOL_SSL) || (SelectedProtocol == PROTOCOL_RDP) ||
 		    (SelectedProtocol == PROTOCOL_RDSTLS))
 		{
-			wStream s = { 0 };
+			wStream s = WINPR_C_ARRAY_INIT;
 
-			if ((settings->Username != NULL) &&
-			    ((freerdp_settings_get_string(settings, FreeRDP_Password) != NULL) ||
-			     (settings->RedirectionPassword != NULL &&
+			if ((settings->Username != nullptr) &&
+			    ((freerdp_settings_get_string(settings, FreeRDP_Password) != nullptr) ||
+			     (settings->RedirectionPassword != nullptr &&
 			      settings->RedirectionPasswordLength > 0)))
 				settings->AutoLogonEnabled = TRUE;
 
@@ -462,7 +462,8 @@ BOOL rdp_client_connect(rdpRdp* rdp)
 				return FALSE;
 		}
 
-		transport_set_blocking_mode(rdp->transport, FALSE);
+		if (!transport_set_blocking_mode(rdp->transport, FALSE))
+			return FALSE;
 	}
 	else
 	{
@@ -479,7 +480,7 @@ BOOL rdp_client_connect(rdpRdp* rdp)
 
 BOOL rdp_client_disconnect(rdpRdp* rdp)
 {
-	rdpContext* context = NULL;
+	rdpContext* context = nullptr;
 
 	if (!rdp || !rdp->settings || !rdp->context)
 		return FALSE;
@@ -501,17 +502,20 @@ BOOL rdp_client_disconnect(rdpRdp* rdp)
 	if (!rdp_client_transition_to_state(rdp, CONNECTION_STATE_INITIAL))
 		return FALSE;
 
-	if (freerdp_channels_disconnect(context->channels, context->instance) != CHANNEL_RC_OK)
-		return FALSE;
+	if (context->channels)
+	{
+		if (freerdp_channels_disconnect(context->channels, context->instance) != CHANNEL_RC_OK)
+			return FALSE;
+	}
 
 	freerdp_client_codecs_free(context->codecs);
-	context->codecs = NULL;
+	context->codecs = nullptr;
 	return TRUE;
 }
 
 BOOL rdp_client_disconnect_and_clear(rdpRdp* rdp)
 {
-	rdpContext* context = NULL;
+	rdpContext* context = nullptr;
 
 	if (!rdp_client_disconnect(rdp))
 		return FALSE;
@@ -532,7 +536,7 @@ BOOL rdp_client_disconnect_and_clear(rdpRdp* rdp)
 static BOOL rdp_client_reconnect_channels(rdpRdp* rdp, BOOL redirect)
 {
 	BOOL status = FALSE;
-	rdpContext* context = NULL;
+	rdpContext* context = nullptr;
 
 	if (!rdp || !rdp->context || !rdp->context->channels)
 		return FALSE;
@@ -580,11 +584,8 @@ static BOOL rdp_client_redirect_try_fqdn(rdpSettings* settings)
 		if (settings->GatewayEnabled ||
 		    rdp_client_redirect_resolvable(settings->RedirectionTargetFQDN))
 		{
-			if (!freerdp_settings_set_string(settings, FreeRDP_ServerHostname,
-			                                 settings->RedirectionTargetFQDN))
-				return FALSE;
-
-			return TRUE;
+			return (freerdp_settings_set_string(settings, FreeRDP_ServerHostname,
+			                                    settings->RedirectionTargetFQDN));
 		}
 	}
 
@@ -595,11 +596,8 @@ static BOOL rdp_client_redirect_try_ip(rdpSettings* settings)
 {
 	if (settings->RedirectionFlags & LB_TARGET_NET_ADDRESS)
 	{
-		if (!freerdp_settings_set_string(settings, FreeRDP_ServerHostname,
-		                                 settings->TargetNetAddress))
-			return FALSE;
-
-		return TRUE;
+		return (freerdp_settings_set_string(settings, FreeRDP_ServerHostname,
+		                                    settings->TargetNetAddress));
 	}
 
 	return FALSE;
@@ -612,11 +610,8 @@ static BOOL rdp_client_redirect_try_netbios(rdpSettings* settings)
 		if (settings->GatewayEnabled ||
 		    rdp_client_redirect_resolvable(settings->RedirectionTargetNetBiosName))
 		{
-			if (!freerdp_settings_set_string(settings, FreeRDP_ServerHostname,
-			                                 settings->RedirectionTargetNetBiosName))
-				return FALSE;
-
-			return TRUE;
+			return (freerdp_settings_set_string(settings, FreeRDP_ServerHostname,
+			                                    settings->RedirectionTargetNetBiosName));
 		}
 	}
 
@@ -626,7 +621,7 @@ static BOOL rdp_client_redirect_try_netbios(rdpSettings* settings)
 BOOL rdp_client_redirect(rdpRdp* rdp)
 {
 	BOOL status = 0;
-	rdpSettings* settings = NULL;
+	rdpSettings* settings = nullptr;
 
 	if (!rdp_client_disconnect_and_clear(rdp))
 		return FALSE;
@@ -684,8 +679,7 @@ BOOL rdp_client_redirect(rdpRdp* rdp)
 			return FALSE;
 	}
 
-	settings->RdstlsSecurity =
-	    (settings->RedirectionFlags & LB_PASSWORD_IS_PK_ENCRYPTED) != 0 ? TRUE : FALSE;
+	settings->RdstlsSecurity = ((settings->RedirectionFlags & LB_PASSWORD_IS_PK_ENCRYPTED) != 0);
 
 	WINPR_ASSERT(rdp->context);
 	WINPR_ASSERT(rdp->context->instance);
@@ -723,13 +717,12 @@ static const BYTE fips_ivec[8] = { 0x12, 0x34, 0x56, 0x78, 0x90, 0xAB, 0xCD, 0xE
 
 static BOOL rdp_client_establish_keys(rdpRdp* rdp)
 {
-	wStream* s = NULL;
-	int status = 0;
+	wStream* s = nullptr;
 	BOOL ret = FALSE;
 
 	WINPR_ASSERT(rdp);
 	rdpSettings* settings = rdp->settings;
-	BYTE* crypt_client_random = NULL;
+	BYTE* crypt_client_random = nullptr;
 
 	WINPR_ASSERT(settings);
 	if (!settings->UseRdpSecurityLayer)
@@ -742,10 +735,11 @@ static BOOL rdp_client_establish_keys(rdpRdp* rdp)
 		return FALSE;
 
 	/* encrypt client random */
-	if (!freerdp_settings_set_pointer_len(settings, FreeRDP_ClientRandom, NULL,
+	if (!freerdp_settings_set_pointer_len(settings, FreeRDP_ClientRandom, nullptr,
 	                                      CLIENT_RANDOM_LENGTH))
 		return FALSE;
-	winpr_RAND(settings->ClientRandom, settings->ClientRandomLength);
+	if (winpr_RAND(settings->ClientRandom, settings->ClientRandomLength) < 0)
+		return FALSE;
 
 	const rdpCertInfo* info = freerdp_certificate_get_info(settings->RdpServerCertificate);
 	if (!info)
@@ -763,15 +757,16 @@ static BOOL rdp_client_establish_keys(rdpRdp* rdp)
 	if (!crypt_client_random)
 		return FALSE;
 
-	crypto_rsa_public_encrypt(settings->ClientRandom, settings->ClientRandomLength, info,
-	                          crypt_client_random, info->ModulusLength);
+	if (crypto_rsa_public_encrypt(settings->ClientRandom, settings->ClientRandomLength, info,
+	                              crypt_client_random, info->ModulusLength) < 0)
+		goto end;
 	/* send crypt client random to server */
 	const size_t length = RDP_PACKET_HEADER_MAX_LENGTH + RDP_SECURITY_HEADER_LENGTH + 4ULL +
 	                      info->ModulusLength + 8ULL;
 	if (length > UINT16_MAX)
-		return FALSE;
+		goto end;
 
-	s = Stream_New(NULL, length);
+	s = Stream_New(nullptr, length);
 
 	if (!s)
 	{
@@ -779,19 +774,26 @@ static BOOL rdp_client_establish_keys(rdpRdp* rdp)
 		goto end;
 	}
 
-	if (!rdp_write_header(rdp, s, length, MCS_GLOBAL_CHANNEL_ID))
-		goto end;
-	if (!rdp_write_security_header(rdp, s, SEC_EXCHANGE_PKT | SEC_LICENSE_ENCRYPT_SC))
-		goto end;
+	{
+		const UINT16 sec_flags = SEC_EXCHANGE_PKT | SEC_LICENSE_ENCRYPT_SC;
+		if (!rdp_write_header(rdp, s, length, MCS_GLOBAL_CHANNEL_ID, sec_flags))
+			goto end;
+		if (!rdp_write_security_header(rdp, s, sec_flags))
+			goto end;
+	}
 
 	Stream_Write_UINT32(s, info->ModulusLength + 8);
 	Stream_Write(s, crypt_client_random, info->ModulusLength);
 	Stream_Zero(s, 8);
 	Stream_SealLength(s);
-	status = transport_write(rdp->mcs->transport, s);
 
-	if (status < 0)
-		goto end;
+	{
+		rdpTransport* transport = freerdp_get_transport(rdp->context);
+		const int status = transport_write(transport, s);
+
+		if (status < 0)
+			goto end;
+	}
 
 	rdp->do_crypt_license = TRUE;
 
@@ -844,8 +846,8 @@ end:
 	{
 		winpr_Cipher_Free(rdp->fips_decrypt);
 		winpr_Cipher_Free(rdp->fips_encrypt);
-		rdp->fips_decrypt = NULL;
-		rdp->fips_encrypt = NULL;
+		rdp->fips_decrypt = nullptr;
+		rdp->fips_encrypt = nullptr;
 
 		rdp_free_rc4_decrypt_keys(rdp);
 		rdp_free_rc4_encrypt_keys(rdp);
@@ -871,7 +873,7 @@ static BOOL rdp_update_client_random(rdpSettings* settings, const BYTE* crypt_ra
 		WLog_ERR(TAG, "invalid encrypted client random length");
 		return FALSE;
 	}
-	if (!freerdp_settings_set_pointer_len(settings, FreeRDP_ClientRandom, NULL, length))
+	if (!freerdp_settings_set_pointer_len(settings, FreeRDP_ClientRandom, nullptr, length))
 		return FALSE;
 
 	BYTE* client_random = freerdp_settings_get_pointer_writable(settings, FreeRDP_ClientRandom);
@@ -899,27 +901,27 @@ BOOL rdp_server_establish_keys(rdpRdp* rdp, wStream* s)
 	if (!rdp_read_header(rdp, s, &length, &channel_id))
 		return FALSE;
 
-	if (!rdp_read_security_header(rdp, s, &sec_flags, NULL))
+	if (!rdp_read_security_header(rdp, s, &sec_flags, nullptr))
 	{
-		WLog_ERR(TAG, "invalid security header");
+		WLog_Print(rdp->log, WLOG_ERROR, "invalid security header");
 		return FALSE;
 	}
 
 	if ((sec_flags & SEC_EXCHANGE_PKT) == 0)
 	{
-		WLog_ERR(TAG, "missing SEC_EXCHANGE_PKT in security header");
+		WLog_Print(rdp->log, WLOG_ERROR, "missing SEC_EXCHANGE_PKT in security header");
 		return FALSE;
 	}
 
-	rdp->do_crypt_license = (sec_flags & SEC_LICENSE_ENCRYPT_SC) != 0 ? TRUE : FALSE;
+	rdp->do_crypt_license = ((sec_flags & SEC_LICENSE_ENCRYPT_SC) != 0);
 
-	if (!Stream_CheckAndLogRequiredLength(TAG, s, 4))
+	if (!Stream_CheckAndLogRequiredLengthWLog(rdp->log, s, 4))
 		return FALSE;
 
 	Stream_Read_UINT32(s, rand_len);
 
 	/* rand_len already includes 8 bytes of padding */
-	if (!Stream_CheckAndLogRequiredLength(TAG, s, rand_len))
+	if (!Stream_CheckAndLogRequiredLengthWLog(rdp->log, s, rand_len))
 		return FALSE;
 
 	const BYTE* crypt_random = Stream_ConstPointer(s);
@@ -942,7 +944,7 @@ BOOL rdp_server_establish_keys(rdpRdp* rdp, wStream* s)
 
 		if (!rdp->fips_encrypt)
 		{
-			WLog_ERR(TAG, "unable to allocate des3 encrypt key");
+			WLog_Print(rdp->log, WLOG_ERROR, "unable to allocate des3 encrypt key");
 			goto end;
 		}
 
@@ -952,7 +954,7 @@ BOOL rdp_server_establish_keys(rdpRdp* rdp, wStream* s)
 
 		if (!rdp->fips_decrypt)
 		{
-			WLog_ERR(TAG, "unable to allocate des3 decrypt key");
+			WLog_Print(rdp->log, WLOG_ERROR, "unable to allocate des3 decrypt key");
 			goto end;
 		}
 
@@ -966,15 +968,15 @@ BOOL rdp_server_establish_keys(rdpRdp* rdp, wStream* s)
 	if (!rdp_reset_rc4_decrypt_keys(rdp))
 		goto end;
 
-	ret = tpkt_ensure_stream_consumed(s, length);
+	ret = tpkt_ensure_stream_consumed(rdp->log, s, length);
 end:
 
 	if (!ret)
 	{
 		winpr_Cipher_Free(rdp->fips_encrypt);
 		winpr_Cipher_Free(rdp->fips_decrypt);
-		rdp->fips_encrypt = NULL;
-		rdp->fips_decrypt = NULL;
+		rdp->fips_encrypt = nullptr;
+		rdp->fips_decrypt = nullptr;
 
 		rdp_free_rc4_encrypt_keys(rdp);
 		rdp_free_rc4_decrypt_keys(rdp);
@@ -1060,7 +1062,7 @@ BOOL rdp_client_connect_mcs_channel_join_confirm(rdpRdp* rdp, wStream* s)
 	{
 		if (channelId != MCS_GLOBAL_CHANNEL_ID)
 		{
-			WLog_ERR(TAG, "expected uglobalser channel id %" PRIu16 ", but received %" PRIu16,
+			WLog_ERR(TAG, "expected uglobalser channel id %d, but received %" PRIu16,
 			         MCS_GLOBAL_CHANNEL_ID, channelId);
 			return FALSE;
 		}
@@ -1113,7 +1115,7 @@ BOOL rdp_client_connect_mcs_channel_join_confirm(rdpRdp* rdp, wStream* s)
 
 			if (cur->ChannelId != channelId)
 			{
-				WLog_ERR(TAG, "expected channel id %" PRIu16 ", but received %" PRIu16,
+				WLog_ERR(TAG, "expected channel id %d, but received %" PRIu16,
 				         MCS_GLOBAL_CHANNEL_ID, channelId);
 				return FALSE;
 			}
@@ -1139,7 +1141,7 @@ BOOL rdp_client_connect_mcs_channel_join_confirm(rdpRdp* rdp, wStream* s)
 	return TRUE;
 }
 
-BOOL rdp_handle_message_channel(rdpRdp* rdp, wStream* s, UINT16 channelId, UINT16 length)
+state_run_t rdp_handle_message_channel(rdpRdp* rdp, wStream* s, UINT16 channelId, UINT16 length)
 {
 	WINPR_ASSERT(rdp);
 	WINPR_ASSERT(rdp->mcs);
@@ -1147,48 +1149,55 @@ BOOL rdp_handle_message_channel(rdpRdp* rdp, wStream* s, UINT16 channelId, UINT1
 	if (!rdp->mcs->messageChannelJoined)
 	{
 		WLog_Print(rdp->log, WLOG_WARN, "MCS message channel not joined!");
-		return FALSE;
+		return STATE_RUN_FAILED;
 	}
 	const UINT16 messageChannelId = rdp->mcs->messageChannelId;
 	if (messageChannelId == 0)
 	{
 		WLog_Print(rdp->log, WLOG_WARN, "MCS message channel id == 0");
-		return FALSE;
+		return STATE_RUN_FAILED;
 	}
 
-	if (channelId != messageChannelId)
+	if ((channelId != messageChannelId) && (channelId != MCS_GLOBAL_CHANNEL_ID))
 	{
-		WLog_Print(rdp->log, WLOG_WARN, "MCS message channel expected id=%" PRIu16 ", got %" PRIu16,
-		           messageChannelId, channelId);
-		return FALSE;
+		WLog_Print(rdp->log, WLOG_WARN,
+		           "MCS message channel expected id=[%" PRIu16 "|%d], got %" PRIu16,
+		           messageChannelId, MCS_GLOBAL_CHANNEL_ID, channelId);
+		return STATE_RUN_FAILED;
 	}
 
 	UINT16 securityFlags = 0;
 	if (!rdp_read_security_header(rdp, s, &securityFlags, &length))
-		return FALSE;
+		return STATE_RUN_FAILED;
 
 	if (securityFlags & SEC_ENCRYPT)
 	{
 		if (!rdp_decrypt(rdp, s, &length, securityFlags))
-			return FALSE;
+			return STATE_RUN_FAILED;
 	}
 
-	if (rdp_recv_message_channel_pdu(rdp, s, securityFlags) != STATE_RUN_SUCCESS)
-		return FALSE;
-
-	return tpkt_ensure_stream_consumed(s, length);
+	const state_run_t rc = rdp_recv_message_channel_pdu(rdp, s, securityFlags);
+	if (state_run_success(rc))
+	{
+		if (!tpkt_ensure_stream_consumed(rdp->log, s, length))
+			return STATE_RUN_FAILED;
+	}
+	return rc;
 }
 
-BOOL rdp_client_connect_auto_detect(rdpRdp* rdp, wStream* s)
+BOOL rdp_client_connect_auto_detect(rdpRdp* rdp, wStream* s, DWORD logLevel)
 {
+	BOOL res = TRUE;
 	WINPR_ASSERT(rdp);
 	WINPR_ASSERT(rdp->mcs);
 
-	const size_t pos = Stream_GetPosition(s);
+	size_t pos = Stream_GetPosition(s);
 	UINT16 length = 0;
 	UINT16 channelId = 0;
 
-	if (rdp_read_header(rdp, s, &length, &channelId))
+	if (!rdp_read_header(rdp, s, &length, &channelId))
+		res = FALSE;
+	else
 	{
 		const UINT16 messageChannelId = rdp->mcs->messageChannelId;
 		/* If the MCS message channel has been joined... */
@@ -1196,18 +1205,22 @@ BOOL rdp_client_connect_auto_detect(rdpRdp* rdp, wStream* s)
 		/* Process any MCS message channel PDUs. */
 		if (rdp->mcs->messageChannelJoined && (channelId == messageChannelId))
 		{
-			if (rdp_handle_message_channel(rdp, s, channelId, length))
-				return TRUE;
+			const state_run_t rc = rdp_handle_message_channel(rdp, s, channelId, length);
+			res = state_run_success(rc);
+			pos = Stream_GetPosition(s);
 		}
 		else
 		{
-			WLog_WARN(TAG, "expected messageChannelId=%" PRIu16 ", got %" PRIu16, messageChannelId,
-			          channelId);
+			wLog* log = WLog_Get(TAG);
+			WLog_Print(log, logLevel, "expected messageChannelId=%" PRIu16 ", got %" PRIu16,
+			           messageChannelId, channelId);
+			res = FALSE;
 		}
 	}
 
-	Stream_SetPosition(s, pos);
-	return FALSE;
+	if (!Stream_SetPosition(s, pos))
+		res = FALSE;
+	return res;
 }
 
 state_run_t rdp_client_connect_license(rdpRdp* rdp, wStream* s)
@@ -1228,9 +1241,7 @@ state_run_t rdp_client_connect_license(rdpRdp* rdp, wStream* s)
 	const UINT16 messageChannelId = rdp->mcs->messageChannelId;
 	if (rdp->mcs->messageChannelJoined && (channelId == messageChannelId))
 	{
-		if (!rdp_handle_message_channel(rdp, s, channelId, length))
-			return STATE_RUN_FAILED;
-		return STATE_RUN_SUCCESS;
+		return rdp_handle_message_channel(rdp, s, channelId, length);
 	}
 
 	if (!rdp_read_security_header(rdp, s, &securityFlags, &length))
@@ -1243,13 +1254,13 @@ state_run_t rdp_client_connect_license(rdpRdp* rdp, wStream* s)
 	}
 
 	if (channelId != MCS_GLOBAL_CHANNEL_ID)
-		WLog_WARN(TAG, "unexpected message for channel %u, expected %u", channelId,
+		WLog_WARN(TAG, "unexpected message for channel %u, expected %d", channelId,
 		          MCS_GLOBAL_CHANNEL_ID);
 
 	if ((securityFlags & SEC_LICENSE_PKT) == 0)
 	{
-		char buffer[512] = { 0 };
-		char lbuffer[32] = { 0 };
+		char buffer[512] = WINPR_C_ARRAY_INIT;
+		char lbuffer[32] = WINPR_C_ARRAY_INIT;
 		WLog_ERR(TAG, "securityFlags=%s, missing required flag %s",
 		         rdp_security_flag_string(securityFlags, buffer, sizeof(buffer)),
 		         rdp_security_flag_string(SEC_LICENSE_PKT, lbuffer, sizeof(lbuffer)));
@@ -1306,15 +1317,13 @@ state_run_t rdp_client_connect_demand_active(rdpRdp* rdp, wStream* s)
 	if (rdp->mcs->messageChannelId && (channelId == rdp->mcs->messageChannelId))
 	{
 		rdp->inPackets++;
-		if (!rdp_handle_message_channel(rdp, s, channelId, length))
-			return STATE_RUN_FAILED;
-		return STATE_RUN_SUCCESS;
+		return rdp_handle_message_channel(rdp, s, channelId, length);
 	}
 
-	if (!rdp_handle_optional_rdp_decryption(rdp, s, &length, NULL))
+	if (!rdp_handle_optional_rdp_decryption(rdp, s, &length, nullptr))
 		return STATE_RUN_FAILED;
 
-	if (!rdp_read_share_control_header(rdp, s, NULL, NULL, &pduType, &pduSource))
+	if (!rdp_read_share_control_header(rdp, s, nullptr, nullptr, &pduType, &pduSource))
 		return STATE_RUN_FAILED;
 
 	switch (pduType)
@@ -1401,12 +1410,13 @@ BOOL rdp_client_transition_to_state(rdpRdp* rdp, CONNECTION_STATE state)
 
 		case CONNECTION_STATE_CAPABILITIES_EXCHANGE_CONFIRM_ACTIVE:
 		{
-			ActivatedEventArgs activatedEvent = { 0 };
+			ActivatedEventArgs activatedEvent = WINPR_C_ARRAY_INIT;
 			rdpContext* context = rdp->context;
 			EventArgsInit(&activatedEvent, "libfreerdp");
 			activatedEvent.firstActivation =
 			    !rdp_finalize_is_flag_set(rdp, FINALIZE_DEACTIVATE_REACTIVATE);
-			PubSub_OnActivated(rdp->pubSub, context, &activatedEvent);
+			if (PubSub_OnActivated(rdp->pubSub, context, &activatedEvent) < 0)
+				return FALSE;
 		}
 
 		break;
@@ -1416,12 +1426,13 @@ BOOL rdp_client_transition_to_state(rdpRdp* rdp, CONNECTION_STATE state)
 	}
 
 	{
-		ConnectionStateChangeEventArgs stateEvent = { 0 };
+		ConnectionStateChangeEventArgs stateEvent = WINPR_C_ARRAY_INIT;
 		rdpContext* context = rdp->context;
 		EventArgsInit(&stateEvent, "libfreerdp");
 		stateEvent.state = WINPR_ASSERTING_INT_CAST(int32_t, rdp_get_state(rdp));
 		stateEvent.active = rdp_is_active_state(rdp);
-		PubSub_OnConnectionStateChange(rdp->pubSub, context, &stateEvent);
+		if (PubSub_OnConnectionStateChange(rdp->pubSub, context, &stateEvent) < 0)
+			return FALSE;
 	}
 
 	return TRUE;
@@ -1432,8 +1443,8 @@ BOOL rdp_server_accept_nego(rdpRdp* rdp, wStream* s)
 	UINT32 SelectedProtocol = 0;
 	UINT32 RequestedProtocols = 0;
 	BOOL status = 0;
-	rdpSettings* settings = NULL;
-	rdpNego* nego = NULL;
+	rdpSettings* settings = nullptr;
+	rdpNego* nego = nullptr;
 
 	WINPR_ASSERT(rdp);
 	WINPR_ASSERT(s);
@@ -1444,7 +1455,8 @@ BOOL rdp_server_accept_nego(rdpRdp* rdp, wStream* s)
 	nego = rdp->nego;
 	WINPR_ASSERT(nego);
 
-	transport_set_blocking_mode(rdp->transport, TRUE);
+	if (!transport_set_blocking_mode(rdp->transport, TRUE))
+		return FALSE;
 
 	if (!nego_read_request(nego, s))
 		return FALSE;
@@ -1524,7 +1536,11 @@ BOOL rdp_server_accept_nego(rdpRdp* rdp, wStream* s)
 	SelectedProtocol = nego_get_selected_protocol(nego);
 	status = FALSE;
 
-	if (SelectedProtocol & PROTOCOL_RDSTLS)
+	if (freerdp_settings_get_bool(rdp->settings, FreeRDP_VmConnectMode) &&
+	    SelectedProtocol != PROTOCOL_RDP)
+		/* When behind a Hyper-V proxy, security != RDP is handled by the host. */
+		status = TRUE;
+	else if (SelectedProtocol & PROTOCOL_RDSTLS)
 		status = transport_accept_rdstls(rdp->transport);
 	else if (SelectedProtocol & PROTOCOL_HYBRID)
 		status = transport_accept_nla(rdp->transport);
@@ -1536,9 +1552,7 @@ BOOL rdp_server_accept_nego(rdpRdp* rdp, wStream* s)
 	if (!status)
 		return FALSE;
 
-	transport_set_blocking_mode(rdp->transport, FALSE);
-
-	return TRUE;
+	return transport_set_blocking_mode(rdp->transport, FALSE);
 }
 
 static BOOL rdp_update_encryption_level(rdpSettings* settings)
@@ -1711,7 +1725,7 @@ BOOL rdp_server_accept_mcs_connect_initial(rdpRdp* rdp, wStream* s)
 	WINPR_ASSERT(mcs->channels || (mcs->channelCount == 0));
 	for (UINT32 i = 0; i < mcs->channelCount; i++)
 	{
-		ADDIN_ARGV* arg = NULL;
+		ADDIN_ARGV* arg = nullptr;
 		rdpMcsChannel* cur = &mcs->channels[i];
 		const char* params[1] = { cur->Name };
 		WLog_DBG(TAG, " %s [%" PRIu16 "]", cur->Name, cur->ChannelId);
@@ -1790,7 +1804,7 @@ BOOL rdp_server_accept_mcs_channel_join_request(rdpRdp* rdp, wStream* s)
 {
 	UINT16 channelId = 0;
 	BOOL allJoined = TRUE;
-	rdpMcs* mcs = NULL;
+	rdpMcs* mcs = nullptr;
 
 	WINPR_ASSERT(rdp);
 	WINPR_ASSERT(rdp->context);
@@ -1893,7 +1907,7 @@ BOOL rdp_server_accept_confirm_active(rdpRdp* rdp, wStream* s, UINT16 pduLength)
 
 BOOL rdp_server_reactivate(rdpRdp* rdp)
 {
-	freerdp_peer* client = NULL;
+	freerdp_peer* client = nullptr;
 
 	if (rdp->context && rdp->context->peer)
 		client = rdp->context->peer;
@@ -1970,7 +1984,7 @@ BOOL rdp_is_active_state(const rdpRdp* rdp)
 BOOL rdp_server_transition_to_state(rdpRdp* rdp, CONNECTION_STATE state)
 {
 	BOOL status = FALSE;
-	freerdp_peer* client = NULL;
+	freerdp_peer* client = nullptr;
 	const CONNECTION_STATE cstate = rdp_get_state(rdp);
 
 	if (cstate >= CONNECTION_STATE_RDP_SECURITY_COMMENCEMENT)
@@ -2102,21 +2116,21 @@ const char* rdp_get_state_string(const rdpRdp* rdp)
 
 BOOL rdp_channels_from_mcs(rdpSettings* settings, const rdpRdp* rdp)
 {
-	const rdpMcs* mcs = NULL;
+	const rdpMcs* mcs = nullptr;
 
 	WINPR_ASSERT(rdp);
 
 	mcs = rdp->mcs;
 	WINPR_ASSERT(mcs);
 
-	if (!freerdp_settings_set_pointer_len(settings, FreeRDP_ChannelDefArray, NULL,
+	if (!freerdp_settings_set_pointer_len(settings, FreeRDP_ChannelDefArray, nullptr,
 	                                      CHANNEL_MAX_COUNT))
 		return FALSE;
 
 	for (UINT32 x = 0; x < mcs->channelCount; x++)
 	{
 		const rdpMcsChannel* mchannel = &mcs->channels[x];
-		CHANNEL_DEF cur = { 0 };
+		CHANNEL_DEF cur = WINPR_C_ARRAY_INIT;
 
 		memcpy(cur.name, mchannel->Name, sizeof(cur.name));
 		cur.options = mchannel->options;
@@ -2133,7 +2147,7 @@ BOOL rdp_channels_from_mcs(rdpSettings* settings, const rdpRdp* rdp)
  * 1. send the CONFIRM_ACTIVE PDU to the server
  * 2. register callbacks, the server can now start sending stuff
  */
-state_run_t rdp_client_connect_confirm_active(rdpRdp* rdp, wStream* s)
+state_run_t rdp_client_connect_confirm_active(rdpRdp* rdp, WINPR_ATTR_UNUSED wStream* s)
 {
 	WINPR_ASSERT(rdp);
 	WINPR_ASSERT(rdp->settings);
@@ -2163,6 +2177,9 @@ state_run_t rdp_client_connect_confirm_active(rdpRdp* rdp, wStream* s)
 	if (deactivate_reactivate || resolution_change)
 	{
 		BOOL status = TRUE;
+		WLog_DBG(TAG, "new size %" PRIu32 "x%" PRIu32, rdp->settings->DesktopWidth,
+		         rdp->settings->DesktopHeight);
+
 		IFCALLRET(rdp->update->DesktopResize, status, rdp->update->context);
 
 		if (!status)

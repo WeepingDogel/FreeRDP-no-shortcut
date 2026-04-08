@@ -175,7 +175,8 @@ static BOOL fastpath_write_update_pdu_header(wStream* s,
 	if (fpUpdatePduHeader->secFlags)
 	{
 		WINPR_ASSERT(rdp->settings);
-		if (rdp->settings->EncryptionMethods == ENCRYPTION_METHOD_FIPS)
+		if (freerdp_settings_get_uint32(rdp->settings, FreeRDP_EncryptionMethods) ==
+		    ENCRYPTION_METHOD_FIPS)
 		{
 			if (!Stream_CheckAndLogRequiredCapacity(TAG, s, 4))
 				return FALSE;
@@ -205,7 +206,8 @@ static UINT32 fastpath_get_update_pdu_header_size(FASTPATH_UPDATE_PDU_HEADER* fp
 		size += 8; /* dataSignature */
 
 		WINPR_ASSERT(rdp->settings);
-		if (rdp->settings->EncryptionMethods == ENCRYPTION_METHOD_FIPS)
+		if (freerdp_settings_get_uint32(rdp->settings, FreeRDP_EncryptionMethods) ==
+		    ENCRYPTION_METHOD_FIPS)
 			size += 4; /* fipsInformation */
 	}
 
@@ -241,18 +243,15 @@ BOOL fastpath_read_header_rdp(rdpFastPath* fastpath, wStream* s, UINT16* length)
 	return TRUE;
 }
 
-static BOOL fastpath_recv_orders(rdpFastPath* fastpath, wStream* s)
+static BOOL fastpath_recv_orders(rdpUpdate* update, wStream* s)
 {
-	rdpUpdate* update = NULL;
 	UINT16 numberOrders = 0;
 
-	if (!fastpath || !fastpath->rdp || !s)
+	if (!s)
 	{
 		WLog_ERR(TAG, "Invalid arguments");
 		return FALSE;
 	}
-
-	update = fastpath->rdp->update;
 
 	if (!update)
 	{
@@ -276,23 +275,19 @@ static BOOL fastpath_recv_orders(rdpFastPath* fastpath, wStream* s)
 	return TRUE;
 }
 
-static BOOL fastpath_recv_update_common(rdpFastPath* fastpath, wStream* s)
+static BOOL fastpath_recv_update_common(rdpUpdate* update, wStream* s)
 {
 	BOOL rc = FALSE;
 	UINT16 updateType = 0;
-	rdpUpdate* update = NULL;
-	rdpContext* context = NULL;
 	BOOL defaultReturn = 0;
 
-	if (!fastpath || !s || !fastpath->rdp)
+	if (!s)
 		return FALSE;
-
-	update = fastpath->rdp->update;
 
 	if (!update || !update->context)
 		return FALSE;
 
-	context = update->context;
+	rdpContext* context = update->context;
 
 	defaultReturn = freerdp_settings_get_bool(context->settings, FreeRDP_DeactivateClientDecoding);
 
@@ -333,7 +328,7 @@ static BOOL fastpath_recv_update_common(rdpFastPath* fastpath, wStream* s)
 	return rc;
 }
 
-static BOOL fastpath_recv_update_synchronize(rdpFastPath* fastpath, wStream* s)
+static BOOL fastpath_recv_update_synchronize(WINPR_ATTR_UNUSED rdpFastPath* fastpath, wStream* s)
 {
 	/* server 2008 can send invalid synchronize packet with missing padding,
 	  so don't return FALSE even if the packet is invalid */
@@ -345,6 +340,19 @@ static BOOL fastpath_recv_update_synchronize(rdpFastPath* fastpath, wStream* s)
 	return Stream_SafeSeek(s, skip); /* size (2 bytes), MUST be set to zero */
 }
 
+static BOOL fastpath_recv_update_paint_block(rdpUpdate* update, wStream* s,
+                                             BOOL (*fkt)(rdpUpdate*, wStream*))
+{
+	WINPR_ASSERT(fkt);
+	if (!update_begin_paint(update))
+		return FALSE;
+
+	BOOL res = fkt(update, s);
+	if (!update_end_paint(update))
+		return FALSE;
+	return res;
+}
+
 static int fastpath_recv_update(rdpFastPath* fastpath, BYTE updateCode, wStream* s)
 {
 	BOOL rc = FALSE;
@@ -354,7 +362,7 @@ static int fastpath_recv_update(rdpFastPath* fastpath, BYTE updateCode, wStream*
 		return -1;
 
 	Stream_SealLength(s);
-	Stream_SetPosition(s, 0);
+	Stream_ResetPosition(s);
 
 	rdpUpdate* update = fastpath->rdp->update;
 
@@ -377,12 +385,12 @@ static int fastpath_recv_update(rdpFastPath* fastpath, BYTE updateCode, wStream*
 	switch (updateCode)
 	{
 		case FASTPATH_UPDATETYPE_ORDERS:
-			rc = fastpath_recv_orders(fastpath, s);
+			rc = fastpath_recv_update_paint_block(update, s, fastpath_recv_orders);
 			break;
 
 		case FASTPATH_UPDATETYPE_BITMAP:
 		case FASTPATH_UPDATETYPE_PALETTE:
-			rc = fastpath_recv_update_common(fastpath, s);
+			rc = fastpath_recv_update_paint_block(update, s, fastpath_recv_update_common);
 			break;
 
 		case FASTPATH_UPDATETYPE_SYNCHRONIZE:
@@ -394,13 +402,13 @@ static int fastpath_recv_update(rdpFastPath* fastpath, BYTE updateCode, wStream*
 			break;
 
 		case FASTPATH_UPDATETYPE_SURFCMDS:
-			status = update_recv_surfcmds(update, s);
-			rc = (status < 0) ? FALSE : TRUE;
+			status = fastpath_recv_update_paint_block(update, s, update_recv_surfcmds);
+			rc = (status >= 0);
 			break;
 
 		case FASTPATH_UPDATETYPE_PTR_NULL:
 		{
-			POINTER_SYSTEM_UPDATE pointer_system = { 0 };
+			POINTER_SYSTEM_UPDATE pointer_system = WINPR_C_ARRAY_INIT;
 			pointer_system.type = SYSPTR_NULL;
 			rc = IFCALLRESULT(defaultReturn, pointer->PointerSystem, context, &pointer_system);
 		}
@@ -408,7 +416,7 @@ static int fastpath_recv_update(rdpFastPath* fastpath, BYTE updateCode, wStream*
 
 		case FASTPATH_UPDATETYPE_PTR_DEFAULT:
 		{
-			POINTER_SYSTEM_UPDATE pointer_system = { 0 };
+			POINTER_SYSTEM_UPDATE pointer_system = WINPR_C_ARRAY_INIT;
 			pointer_system.type = SYSPTR_DEFAULT;
 			rc = IFCALLRESULT(defaultReturn, pointer->PointerSystem, context, &pointer_system);
 		}
@@ -478,7 +486,7 @@ static int fastpath_recv_update(rdpFastPath* fastpath, BYTE updateCode, wStream*
 			break;
 	}
 
-	Stream_SetPosition(s, 0);
+	Stream_ResetPosition(s);
 	if (!rc)
 	{
 		WLog_ERR(TAG, "Fastpath update %s [%" PRIx8 "] failed, status %d",
@@ -498,7 +506,7 @@ static int fastpath_recv_update_data(rdpFastPath* fastpath, wStream* s)
 	BYTE compression = 0;
 	BYTE compressionFlags = 0;
 	UINT32 DstSize = 0;
-	const BYTE* pDstData = NULL;
+	const BYTE* pDstData = nullptr;
 
 	if (!fastpath || !s)
 		return -1;
@@ -567,17 +575,20 @@ static int fastpath_recv_update_data(rdpFastPath* fastpath, wStream* s)
 	}
 	else
 	{
-		rdpContext* context = NULL;
+		rdpContext* context = nullptr;
 		const size_t totalSize = Stream_GetPosition(fastpath->updateData);
 
 		context = transport_get_context(transport);
 		WINPR_ASSERT(context);
 		WINPR_ASSERT(context->settings);
 
-		if (totalSize > context->settings->MultifragMaxRequestSize)
+		if (totalSize >
+		    freerdp_settings_get_uint32(context->settings, FreeRDP_MultifragMaxRequestSize))
 		{
-			WLog_ERR(TAG, "Total size (%" PRIuz ") exceeds MultifragMaxRequestSize (%" PRIu32 ")",
-			         totalSize, context->settings->MultifragMaxRequestSize);
+			WLog_ERR(
+			    TAG, "Total size (%" PRIuz ") exceeds MultifragMaxRequestSize (%" PRIu32 ")",
+			    totalSize,
+			    freerdp_settings_get_uint32(context->settings, FreeRDP_MultifragMaxRequestSize));
 			goto out_fail;
 		}
 
@@ -585,7 +596,7 @@ static int fastpath_recv_update_data(rdpFastPath* fastpath, wStream* s)
 		{
 			if (fastpath->fragmentation != -1)
 			{
-				WLog_ERR(TAG, "fastpath_recv_update_data: Unexpected FASTPATH_FRAGMENT_FIRST");
+				WLog_ERR(TAG, "Unexpected FASTPATH_FRAGMENT_FIRST");
 				goto out_fail;
 			}
 
@@ -596,7 +607,7 @@ static int fastpath_recv_update_data(rdpFastPath* fastpath, wStream* s)
 			if ((fastpath->fragmentation != FASTPATH_FRAGMENT_FIRST) &&
 			    (fastpath->fragmentation != FASTPATH_FRAGMENT_NEXT))
 			{
-				WLog_ERR(TAG, "fastpath_recv_update_data: Unexpected FASTPATH_FRAGMENT_NEXT");
+				WLog_ERR(TAG, "Unexpected FASTPATH_FRAGMENT_NEXT");
 				goto out_fail;
 			}
 
@@ -607,7 +618,7 @@ static int fastpath_recv_update_data(rdpFastPath* fastpath, wStream* s)
 			if ((fastpath->fragmentation != FASTPATH_FRAGMENT_FIRST) &&
 			    (fastpath->fragmentation != FASTPATH_FRAGMENT_NEXT))
 			{
-				WLog_ERR(TAG, "fastpath_recv_update_data: Unexpected FASTPATH_FRAGMENT_LAST");
+				WLog_ERR(TAG, "Unexpected FASTPATH_FRAGMENT_LAST");
 				goto out_fail;
 			}
 
@@ -616,7 +627,7 @@ static int fastpath_recv_update_data(rdpFastPath* fastpath, wStream* s)
 
 			if (status < 0)
 			{
-				WLog_ERR(TAG, "fastpath_recv_update_data: fastpath_recv_update() - %i", status);
+				WLog_ERR(TAG, "fastpath_recv_update() - %i", status);
 				goto out_fail;
 			}
 		}
@@ -635,12 +646,6 @@ state_run_t fastpath_recv_updates(rdpFastPath* fastpath, wStream* s)
 	WINPR_ASSERT(fastpath);
 	WINPR_ASSERT(fastpath->rdp);
 
-	rdpUpdate* update = fastpath->rdp->update;
-	WINPR_ASSERT(update);
-
-	if (!update_begin_paint(update))
-		goto fail;
-
 	while (Stream_GetRemainingLength(s) >= 3)
 	{
 		if (fastpath_recv_update_data(fastpath, s) < 0)
@@ -653,9 +658,6 @@ state_run_t fastpath_recv_updates(rdpFastPath* fastpath, wStream* s)
 
 	rc = STATE_RUN_SUCCESS;
 fail:
-
-	if (!update_end_paint(update))
-		return STATE_RUN_FAILED;
 
 	return rc;
 }
@@ -704,9 +706,10 @@ static BOOL fastpath_recv_input_event_scancode(rdpFastPath* fastpath, wStream* s
 	return IFCALLRESULT(TRUE, input->KeyboardEvent, input, flags, code);
 }
 
-static BOOL fastpath_recv_input_event_mouse(rdpFastPath* fastpath, wStream* s, BYTE eventFlags)
+static BOOL fastpath_recv_input_event_mouse(rdpFastPath* fastpath, wStream* s,
+                                            WINPR_ATTR_UNUSED BYTE eventFlags)
 {
-	rdpInput* input = NULL;
+	rdpInput* input = nullptr;
 	UINT16 pointerFlags = 0;
 	UINT16 xPos = 0;
 	UINT16 yPos = 0;
@@ -726,9 +729,10 @@ static BOOL fastpath_recv_input_event_mouse(rdpFastPath* fastpath, wStream* s, B
 	return IFCALLRESULT(TRUE, input->MouseEvent, input, pointerFlags, xPos, yPos);
 }
 
-static BOOL fastpath_recv_input_event_relmouse(rdpFastPath* fastpath, wStream* s, BYTE eventFlags)
+static BOOL fastpath_recv_input_event_relmouse(rdpFastPath* fastpath, wStream* s,
+                                               WINPR_ATTR_UNUSED BYTE eventFlags)
 {
-	rdpInput* input = NULL;
+	rdpInput* input = nullptr;
 	UINT16 pointerFlags = 0;
 	INT16 xDelta = 0;
 	INT16 yDelta = 0;
@@ -759,7 +763,8 @@ static BOOL fastpath_recv_input_event_relmouse(rdpFastPath* fastpath, wStream* s
 	return IFCALLRESULT(TRUE, input->RelMouseEvent, input, pointerFlags, xDelta, yDelta);
 }
 
-static BOOL fastpath_recv_input_event_qoe(rdpFastPath* fastpath, wStream* s, BYTE eventFlags)
+static BOOL fastpath_recv_input_event_qoe(rdpFastPath* fastpath, wStream* s,
+                                          WINPR_ATTR_UNUSED BYTE eventFlags)
 {
 	WINPR_ASSERT(fastpath);
 	WINPR_ASSERT(fastpath->rdp);
@@ -787,9 +792,10 @@ static BOOL fastpath_recv_input_event_qoe(rdpFastPath* fastpath, wStream* s, BYT
 	return IFCALLRESULT(TRUE, input->QoEEvent, input, timestampMS);
 }
 
-static BOOL fastpath_recv_input_event_mousex(rdpFastPath* fastpath, wStream* s, BYTE eventFlags)
+static BOOL fastpath_recv_input_event_mousex(rdpFastPath* fastpath, wStream* s,
+                                             WINPR_ATTR_UNUSED BYTE eventFlags)
 {
-	rdpInput* input = NULL;
+	rdpInput* input = nullptr;
 	UINT16 pointerFlags = 0;
 	UINT16 xPos = 0;
 	UINT16 yPos = 0;
@@ -821,9 +827,10 @@ static BOOL fastpath_recv_input_event_mousex(rdpFastPath* fastpath, wStream* s, 
 	return IFCALLRESULT(TRUE, input->ExtendedMouseEvent, input, pointerFlags, xPos, yPos);
 }
 
-static BOOL fastpath_recv_input_event_sync(rdpFastPath* fastpath, wStream* s, BYTE eventFlags)
+static BOOL fastpath_recv_input_event_sync(rdpFastPath* fastpath, WINPR_ATTR_UNUSED wStream* s,
+                                           BYTE eventFlags)
 {
-	rdpInput* input = NULL;
+	rdpInput* input = nullptr;
 
 	WINPR_ASSERT(fastpath);
 	WINPR_ASSERT(fastpath->rdp);
@@ -958,48 +965,47 @@ static UINT32 fastpath_get_sec_bytes(rdpRdp* rdp)
 	{
 		sec_bytes = 8;
 
-		if (rdp->settings->EncryptionMethods == ENCRYPTION_METHOD_FIPS)
+		if (freerdp_settings_get_uint32(rdp->settings, FreeRDP_EncryptionMethods) ==
+		    ENCRYPTION_METHOD_FIPS)
 			sec_bytes += 4;
 	}
 
 	return sec_bytes;
 }
 
-wStream* fastpath_input_pdu_init_header(rdpFastPath* fastpath)
+wStream* fastpath_input_pdu_init_header(rdpFastPath* fastpath, UINT16* sec_flags)
 {
-	rdpRdp* rdp = NULL;
-	wStream* s = NULL;
-
 	if (!fastpath || !fastpath->rdp)
-		return NULL;
+		return nullptr;
 
-	rdp = fastpath->rdp;
-	s = transport_send_stream_init(rdp->transport, 256);
+	rdpRdp* rdp = fastpath->rdp;
+	wStream* s = transport_send_stream_init(rdp->transport, 256);
 
 	if (!s)
-		return NULL;
+		return nullptr;
 
 	Stream_Seek(s, 3); /* fpInputHeader, length1 and length2 */
 
 	if (rdp->do_crypt)
 	{
-		rdp->sec_flags |= SEC_ENCRYPT;
+		*sec_flags |= SEC_ENCRYPT;
 
 		if (rdp->do_secure_checksum)
-			rdp->sec_flags |= SEC_SECURE_CHECKSUM;
+			*sec_flags |= SEC_SECURE_CHECKSUM;
 	}
 
 	Stream_Seek(s, fastpath_get_sec_bytes(rdp));
 	return s;
 }
 
-wStream* fastpath_input_pdu_init(rdpFastPath* fastpath, BYTE eventFlags, BYTE eventCode)
+wStream* fastpath_input_pdu_init(rdpFastPath* fastpath, BYTE eventFlags, BYTE eventCode,
+                                 UINT16* sec_flags)
 {
-	wStream* s = NULL;
-	s = fastpath_input_pdu_init_header(fastpath);
+	wStream* s = nullptr;
+	s = fastpath_input_pdu_init_header(fastpath, sec_flags);
 
 	if (!s)
-		return NULL;
+		return nullptr;
 
 	WINPR_ASSERT(eventCode < 8);
 	WINPR_ASSERT(eventFlags < 0x20);
@@ -1007,10 +1013,13 @@ wStream* fastpath_input_pdu_init(rdpFastPath* fastpath, BYTE eventFlags, BYTE ev
 	return s;
 }
 
-BOOL fastpath_send_multiple_input_pdu(rdpFastPath* fastpath, wStream* s, size_t iNumEvents)
+BOOL fastpath_send_multiple_input_pdu(rdpFastPath* fastpath, wStream* s, size_t iNumEvents,
+                                      UINT16 sec_flags)
 {
 	BOOL rc = FALSE;
 	BYTE eventHeader = 0;
+	BOOL should_unlock = FALSE;
+	rdpRdp* rdp = nullptr;
 
 	WINPR_ASSERT(iNumEvents > 0);
 	if (!s)
@@ -1019,14 +1028,16 @@ BOOL fastpath_send_multiple_input_pdu(rdpFastPath* fastpath, wStream* s, size_t 
 	if (!fastpath)
 		goto fail;
 
-	rdpRdp* rdp = fastpath->rdp;
+	rdp = fastpath->rdp;
 	WINPR_ASSERT(rdp);
 
-	CONNECTION_STATE state = rdp_get_state(rdp);
-	if (!rdp_is_active_state(rdp))
 	{
-		WLog_WARN(TAG, "called before activation [%s]", rdp_state_string(state));
-		goto fail;
+		const CONNECTION_STATE state = rdp_get_state(rdp);
+		if (!rdp_is_active_state(rdp))
+		{
+			WLog_WARN(TAG, "called before activation [%s]", rdp_state_string(state));
+			goto fail;
+		}
 	}
 
 	/*
@@ -1037,117 +1048,115 @@ BOOL fastpath_send_multiple_input_pdu(rdpFastPath* fastpath, wStream* s, size_t 
 	if (iNumEvents > 15)
 		goto fail;
 
-	size_t length = Stream_GetPosition(s);
-
-	if (length >= (2 << 14))
 	{
-		WLog_ERR(TAG, "Maximum FastPath PDU length is 32767");
-		goto fail;
-	}
+		size_t length = Stream_GetPosition(s);
 
-	eventHeader = FASTPATH_INPUT_ACTION_FASTPATH;
-	eventHeader |= (iNumEvents << 2); /* numberEvents */
-
-	if (rdp->sec_flags & SEC_ENCRYPT)
-		eventHeader |= (FASTPATH_INPUT_ENCRYPTED << 6);
-
-	if (rdp->sec_flags & SEC_SECURE_CHECKSUM)
-		eventHeader |= (FASTPATH_INPUT_SECURE_CHECKSUM << 6);
-
-	Stream_SetPosition(s, 0);
-	Stream_Write_UINT8(s, eventHeader);
-	/* Write length later, RDP encryption might add a padding */
-	Stream_Seek(s, 2);
-
-	if (rdp->sec_flags & SEC_ENCRYPT)
-	{
-		BOOL status = FALSE;
-		if (!security_lock(rdp))
+		if (length >= (2u << 14))
+		{
+			WLog_ERR(TAG, "Maximum FastPath PDU length is 32767");
 			goto fail;
-
-		const size_t sec_bytes = fastpath_get_sec_bytes(fastpath->rdp);
-		if (sec_bytes + 3ULL > length)
-			goto unlock;
-
-		BYTE* fpInputEvents = Stream_PointerAs(s, BYTE) + sec_bytes;
-		const UINT16 fpInputEvents_length = (UINT16)(length - 3 - sec_bytes);
-
-		WINPR_ASSERT(rdp->settings);
-		if (rdp->settings->EncryptionMethods == ENCRYPTION_METHOD_FIPS)
-		{
-			BYTE pad = 0;
-
-			if ((pad = 8 - (fpInputEvents_length % 8)) == 8)
-				pad = 0;
-
-			Stream_Write_UINT16(s, 0x10); /* length */
-			Stream_Write_UINT8(s, 0x1);   /* TSFIPS_VERSION 1*/
-			Stream_Write_UINT8(s, pad);   /* padding */
-
-			if (!Stream_CheckAndLogRequiredCapacity(TAG, s, 8))
-				goto unlock;
-
-			if (!security_hmac_signature(fpInputEvents, fpInputEvents_length, Stream_Pointer(s), 8,
-			                             rdp))
-				goto unlock;
-
-			if (pad)
-				memset(fpInputEvents + fpInputEvents_length, 0, pad);
-
-			if (!security_fips_encrypt(fpInputEvents, fpInputEvents_length + pad, rdp))
-				goto unlock;
-
-			length += pad;
 		}
-		else
+
+		eventHeader = FASTPATH_INPUT_ACTION_FASTPATH;
+		eventHeader |= (iNumEvents << 2); /* numberEvents */
+
+		if (sec_flags & SEC_ENCRYPT)
+			eventHeader |= (FASTPATH_INPUT_ENCRYPTED << 6);
+
+		if (sec_flags & SEC_SECURE_CHECKSUM)
+			eventHeader |= (FASTPATH_INPUT_SECURE_CHECKSUM << 6);
+
+		Stream_ResetPosition(s);
+		Stream_Write_UINT8(s, eventHeader);
+		/* Write length later, RDP encryption might add a padding */
+		Stream_Seek(s, 2);
+
+		if (sec_flags & SEC_ENCRYPT)
 		{
-			BOOL res = 0;
-			if (!Stream_CheckAndLogRequiredCapacity(TAG, s, 8))
-				goto unlock;
-			if (rdp->sec_flags & SEC_SECURE_CHECKSUM)
-				res = security_salted_mac_signature(rdp, fpInputEvents, fpInputEvents_length, TRUE,
-				                                    Stream_Pointer(s), 8);
+			security_lock(rdp);
+			should_unlock = TRUE;
+
+			const size_t sec_bytes = fastpath_get_sec_bytes(fastpath->rdp);
+			if (sec_bytes + 3ULL > length)
+				goto fail;
+
+			BYTE* fpInputEvents = Stream_PointerAs(s, BYTE) + sec_bytes;
+			const UINT16 fpInputEvents_length = (UINT16)(length - 3 - sec_bytes);
+
+			WINPR_ASSERT(rdp->settings);
+			if (freerdp_settings_get_uint32(rdp->settings, FreeRDP_EncryptionMethods) ==
+			    ENCRYPTION_METHOD_FIPS)
+			{
+				BYTE pad = 0;
+
+				if ((pad = 8 - (fpInputEvents_length % 8)) == 8)
+					pad = 0;
+
+				Stream_Write_UINT16(s, 0x10); /* length */
+				Stream_Write_UINT8(s, 0x1);   /* TSFIPS_VERSION 1*/
+				Stream_Write_UINT8(s, pad);   /* padding */
+
+				if (!Stream_CheckAndLogRequiredCapacity(TAG, s, 8))
+					goto fail;
+
+				if (!security_hmac_signature(fpInputEvents, fpInputEvents_length, Stream_Pointer(s),
+				                             8, rdp))
+					goto fail;
+
+				if (pad)
+					memset(fpInputEvents + fpInputEvents_length, 0, pad);
+
+				if (!security_fips_encrypt(fpInputEvents, fpInputEvents_length + pad, rdp))
+					goto fail;
+
+				length += pad;
+			}
 			else
-				res = security_mac_signature(rdp, fpInputEvents, fpInputEvents_length,
-				                             Stream_Pointer(s), 8);
+			{
+				BOOL res = 0;
+				if (!Stream_CheckAndLogRequiredCapacity(TAG, s, 8))
+					goto fail;
+				if (sec_flags & SEC_SECURE_CHECKSUM)
+					res = security_salted_mac_signature(rdp, fpInputEvents, fpInputEvents_length,
+					                                    TRUE, Stream_Pointer(s), 8);
+				else
+					res = security_mac_signature(rdp, fpInputEvents, fpInputEvents_length,
+					                             Stream_Pointer(s), 8);
 
-			if (!res || !security_encrypt(fpInputEvents, fpInputEvents_length, rdp))
-				goto unlock;
+				if (!res || !security_encrypt(fpInputEvents, fpInputEvents_length, rdp))
+					goto fail;
+			}
 		}
 
-		status = TRUE;
-	unlock:
-		if (!security_unlock(rdp))
+		/*
+		 * We always encode length in two bytes, even though we could use
+		 * only one byte if length <= 0x7F. It is just easier that way,
+		 * because we can leave room for fixed-length header, store all
+		 * the data first and then store the header.
+		 */
+		WINPR_ASSERT(length < UINT16_MAX);
+		if (!Stream_SetPosition(s, 1))
 			goto fail;
-		if (!status)
+		Stream_Write_UINT16_BE(s, 0x8000 | (UINT16)length);
+		if (!Stream_SetPosition(s, length))
 			goto fail;
+		Stream_SealLength(s);
 	}
-
-	rdp->sec_flags = 0;
-	/*
-	 * We always encode length in two bytes, even though we could use
-	 * only one byte if length <= 0x7F. It is just easier that way,
-	 * because we can leave room for fixed-length header, store all
-	 * the data first and then store the header.
-	 */
-	WINPR_ASSERT(length < UINT16_MAX);
-	Stream_SetPosition(s, 1);
-	Stream_Write_UINT16_BE(s, 0x8000 | (UINT16)length);
-	Stream_SetPosition(s, length);
-	Stream_SealLength(s);
 
 	if (transport_write(rdp->transport, s) < 0)
 		goto fail;
 
 	rc = TRUE;
 fail:
+	if (should_unlock)
+		security_unlock(rdp);
 	Stream_Release(s);
 	return rc;
 }
 
-BOOL fastpath_send_input_pdu(rdpFastPath* fastpath, wStream* s)
+BOOL fastpath_send_input_pdu(rdpFastPath* fastpath, wStream* s, UINT16 sec_flags)
 {
-	return fastpath_send_multiple_input_pdu(fastpath, s, 1);
+	return fastpath_send_multiple_input_pdu(fastpath, s, 1, sec_flags);
 }
 
 wStream* fastpath_update_pdu_init(rdpFastPath* fastpath)
@@ -1155,10 +1164,10 @@ wStream* fastpath_update_pdu_init(rdpFastPath* fastpath)
 	return transport_send_stream_init(fastpath->rdp->transport, FASTPATH_MAX_PACKET_SIZE);
 }
 
-wStream* fastpath_update_pdu_init_new(rdpFastPath* fastpath)
+wStream* fastpath_update_pdu_init_new(WINPR_ATTR_UNUSED rdpFastPath* fastpath)
 {
-	wStream* s = NULL;
-	s = Stream_New(NULL, FASTPATH_MAX_PACKET_SIZE);
+	wStream* s = nullptr;
+	s = Stream_New(nullptr, FASTPATH_MAX_PACKET_SIZE);
 	return s;
 }
 
@@ -1166,14 +1175,15 @@ BOOL fastpath_send_update_pdu(rdpFastPath* fastpath, BYTE updateCode, wStream* s
                               BOOL skipCompression)
 {
 	BOOL status = TRUE;
-	wStream* fs = NULL;
-	rdpSettings* settings = NULL;
-	rdpRdp* rdp = NULL;
+	wStream* fs = nullptr;
+	rdpSettings* settings = nullptr;
+	rdpRdp* rdp = nullptr;
 	UINT32 fpHeaderSize = 6;
 	UINT32 fpUpdatePduHeaderSize = 0;
 	UINT32 fpUpdateHeaderSize = 0;
-	FASTPATH_UPDATE_PDU_HEADER fpUpdatePduHeader = { 0 };
-	FASTPATH_UPDATE_HEADER fpUpdateHeader = { 0 };
+	FASTPATH_UPDATE_PDU_HEADER fpUpdatePduHeader = WINPR_C_ARRAY_INIT;
+	FASTPATH_UPDATE_HEADER fpUpdateHeader = WINPR_C_ARRAY_INIT;
+	UINT16 sec_flags = 0;
 
 	if (!fastpath || !fastpath->rdp || !fastpath->fs || !s)
 		return FALSE;
@@ -1187,7 +1197,7 @@ BOOL fastpath_send_update_pdu(rdpFastPath* fastpath, BYTE updateCode, wStream* s
 
 	UINT16 maxLength = FASTPATH_MAX_PACKET_SIZE - 20;
 
-	if (settings->CompressionEnabled && !skipCompression)
+	if (freerdp_settings_get_bool(rdp->settings, FreeRDP_CompressionEnabled) && !skipCompression)
 	{
 		const UINT16 CompressionMaxSize = bulk_compression_max_size(rdp->bulk);
 		maxLength = (maxLength < CompressionMaxSize) ? maxLength : CompressionMaxSize;
@@ -1195,40 +1205,41 @@ BOOL fastpath_send_update_pdu(rdpFastPath* fastpath, BYTE updateCode, wStream* s
 	}
 
 	size_t totalLength = Stream_GetPosition(s);
-	Stream_SetPosition(s, 0);
+	Stream_ResetPosition(s);
 
 	/* check if fast path output is possible */
-	if (!settings->FastPathOutput)
+	if (!freerdp_settings_get_bool(rdp->settings, FreeRDP_FastPathOutput))
 	{
 		WLog_ERR(TAG, "client does not support fast path output");
 		return FALSE;
 	}
 
 	/* check if the client's fast path pdu buffer is large enough */
-	if (totalLength > settings->MultifragMaxRequestSize)
+	if (totalLength > freerdp_settings_get_uint32(settings, FreeRDP_MultifragMaxRequestSize))
 	{
 		WLog_ERR(TAG,
 		         "fast path update size (%" PRIuz
 		         ") exceeds the client's maximum request size (%" PRIu32 ")",
-		         totalLength, settings->MultifragMaxRequestSize);
+		         totalLength,
+		         freerdp_settings_get_uint32(settings, FreeRDP_MultifragMaxRequestSize));
 		return FALSE;
 	}
 
 	if (rdp->do_crypt)
 	{
-		rdp->sec_flags |= SEC_ENCRYPT;
+		sec_flags |= SEC_ENCRYPT;
 
 		if (rdp->do_secure_checksum)
-			rdp->sec_flags |= SEC_SECURE_CHECKSUM;
+			sec_flags |= SEC_SECURE_CHECKSUM;
 	}
 
 	for (int fragment = 0; (totalLength > 0) || (fragment == 0); fragment++)
 	{
 		UINT32 DstSize = 0;
-		const BYTE* pDstData = NULL;
+		const BYTE* pDstData = nullptr;
 		UINT32 compressionFlags = 0;
 		BYTE pad = 0;
-		BYTE* pSignature = NULL;
+		BYTE* pSignature = nullptr;
 		fpUpdatePduHeader.action = 0;
 		fpUpdatePduHeader.secFlags = 0;
 		fpUpdateHeader.compression = 0;
@@ -1237,14 +1248,15 @@ BOOL fastpath_send_update_pdu(rdpFastPath* fastpath, BYTE updateCode, wStream* s
 		fpUpdateHeader.size = (UINT16)(totalLength > maxLength) ? maxLength : (UINT16)totalLength;
 		const BYTE* pSrcData = Stream_Pointer(s);
 		UINT32 SrcSize = DstSize = fpUpdateHeader.size;
+		BOOL should_unlock = FALSE;
 
-		if (rdp->sec_flags & SEC_ENCRYPT)
+		if (sec_flags & SEC_ENCRYPT)
 			fpUpdatePduHeader.secFlags |= FASTPATH_OUTPUT_ENCRYPTED;
 
-		if (rdp->sec_flags & SEC_SECURE_CHECKSUM)
+		if (sec_flags & SEC_SECURE_CHECKSUM)
 			fpUpdatePduHeader.secFlags |= FASTPATH_OUTPUT_SECURE_CHECKSUM;
 
-		if (settings->CompressionEnabled && !skipCompression)
+		if (freerdp_settings_get_bool(settings, FreeRDP_CompressionEnabled) && !skipCompression)
 		{
 			if (bulk_compress(rdp->bulk, pSrcData, SrcSize, &pDstData, &DstSize,
 			                  &compressionFlags) >= 0)
@@ -1280,11 +1292,12 @@ BOOL fastpath_send_update_pdu(rdpFastPath* fastpath, BYTE updateCode, wStream* s
 		fpUpdatePduHeaderSize = fastpath_get_update_pdu_header_size(&fpUpdatePduHeader, rdp);
 		fpHeaderSize = fpUpdateHeaderSize + fpUpdatePduHeaderSize;
 
-		if (rdp->sec_flags & SEC_ENCRYPT)
+		if (sec_flags & SEC_ENCRYPT)
 		{
 			pSignature = Stream_Buffer(fs) + 3;
 
-			if (rdp->settings->EncryptionMethods == ENCRYPTION_METHOD_FIPS)
+			if (freerdp_settings_get_uint32(rdp->settings, FreeRDP_EncryptionMethods) ==
+			    ENCRYPTION_METHOD_FIPS)
 			{
 				pSignature += 4;
 
@@ -1303,7 +1316,7 @@ BOOL fastpath_send_update_pdu(rdpFastPath* fastpath, BYTE updateCode, wStream* s
 			return FALSE;
 
 		fpUpdatePduHeader.length = (UINT16)len;
-		Stream_SetPosition(fs, 0);
+		Stream_ResetPosition(fs);
 		if (!fastpath_write_update_pdu_header(fs, &fpUpdatePduHeader, rdp))
 			return FALSE;
 		if (!fastpath_write_update_header(fs, &fpUpdateHeader))
@@ -1316,15 +1329,17 @@ BOOL fastpath_send_update_pdu(rdpFastPath* fastpath, BYTE updateCode, wStream* s
 		if (pad)
 			Stream_Zero(fs, pad);
 
-		if (rdp->sec_flags & SEC_ENCRYPT)
+		BOOL res = FALSE;
+		if (sec_flags & SEC_ENCRYPT)
 		{
-			BOOL res = FALSE;
-			if (!security_lock(rdp))
-				return FALSE;
+			security_lock(rdp);
+
+			should_unlock = TRUE;
 			UINT32 dataSize = fpUpdateHeaderSize + DstSize + pad;
 			BYTE* data = Stream_PointerAs(fs, BYTE) - dataSize;
 
-			if (rdp->settings->EncryptionMethods == ENCRYPTION_METHOD_FIPS)
+			if (freerdp_settings_get_uint32(rdp->settings, FreeRDP_EncryptionMethods) ==
+			    ENCRYPTION_METHOD_FIPS)
 			{
 				// TODO: Ensure stream capacity
 				if (!security_hmac_signature(data, dataSize - pad, pSignature, 8, rdp))
@@ -1336,7 +1351,7 @@ BOOL fastpath_send_update_pdu(rdpFastPath* fastpath, BYTE updateCode, wStream* s
 			else
 			{
 				// TODO: Ensure stream capacity
-				if (rdp->sec_flags & SEC_SECURE_CHECKSUM)
+				if (sec_flags & SEC_SECURE_CHECKSUM)
 					status =
 					    security_salted_mac_signature(rdp, data, dataSize, TRUE, pSignature, 8);
 				else
@@ -1345,45 +1360,44 @@ BOOL fastpath_send_update_pdu(rdpFastPath* fastpath, BYTE updateCode, wStream* s
 				if (!status || !security_encrypt(data, dataSize, rdp))
 					goto unlock;
 			}
-			res = TRUE;
-
-		unlock:
-			if (!security_unlock(rdp))
-				return FALSE;
-			if (!res)
-				return FALSE;
 		}
+		res = TRUE;
 
 		Stream_SealLength(fs);
 
 		if (transport_write(rdp->transport, fs) < 0)
 		{
 			status = FALSE;
-			break;
 		}
+
+	unlock:
+		if (should_unlock)
+			security_unlock(rdp);
+
+		if (!res || !status)
+			return FALSE;
 
 		Stream_Seek(s, SrcSize);
 	}
 
-	rdp->sec_flags = 0;
 	return status;
 }
 
 rdpFastPath* fastpath_new(rdpRdp* rdp)
 {
-	rdpFastPath* fastpath = NULL;
+	rdpFastPath* fastpath = nullptr;
 
 	WINPR_ASSERT(rdp);
 
 	fastpath = (rdpFastPath*)calloc(1, sizeof(rdpFastPath));
 
 	if (!fastpath)
-		return NULL;
+		return nullptr;
 
 	fastpath->rdp = rdp;
 	fastpath->fragmentation = -1;
-	fastpath->fs = Stream_New(NULL, FASTPATH_MAX_PACKET_SIZE);
-	fastpath->updateData = Stream_New(NULL, FASTPATH_MAX_PACKET_SIZE);
+	fastpath->fs = Stream_New(nullptr, FASTPATH_MAX_PACKET_SIZE);
+	fastpath->updateData = Stream_New(nullptr, FASTPATH_MAX_PACKET_SIZE);
 
 	if (!fastpath->fs || !fastpath->updateData)
 		goto out_free;
@@ -1391,7 +1405,7 @@ rdpFastPath* fastpath_new(rdpRdp* rdp)
 	return fastpath;
 out_free:
 	fastpath_free(fastpath);
-	return NULL;
+	return nullptr;
 }
 
 void fastpath_free(rdpFastPath* fastpath)

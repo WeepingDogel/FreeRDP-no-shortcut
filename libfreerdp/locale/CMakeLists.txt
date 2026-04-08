@@ -20,9 +20,11 @@ set(MODULE_PREFIX "FREERDP_LOCALE")
 
 set(SRCS keyboard_layout.c keyboard.c locale.c liblocale.h)
 
-set(X11_SRCS keyboard_x11.c keyboard_x11.h xkb_layout_ids.c xkb_layout_ids.h)
+if(NOT WITHOUT_FREERDP_3x_DEPRECATED)
+  set(X11_SRCS keyboard_x11.c keyboard_x11.h xkb_layout_ids.c xkb_layout_ids.h)
 
-set(XKBFILE_SRCS keyboard_xkbfile.c keyboard_xkbfile.h)
+  set(XKBFILE_SRCS keyboard_xkbfile.c keyboard_xkbfile.h)
+endif()
 
 set(SUN_SRCS keyboard_sun.c keyboard_sun.h)
 
@@ -52,8 +54,9 @@ if(APPLE)
   freerdp_library_add(${CORE_FOUNDATION})
 endif()
 
-if(WITH_X11)
+if(WITH_X11 AND NOT WITHOUT_FREERDP_3x_DEPRECATED)
   find_package(X11 REQUIRED)
+  freerdp_pc_add_requires_private("x11")
 
   freerdp_definition_add(WITH_X11)
   freerdp_include_directory_add(${X11_INCLUDE_DIR})
@@ -66,6 +69,7 @@ if(WITH_X11)
   endif()
 
   if(X11_Xkbfile_FOUND AND (NOT APPLE))
+    freerdp_pc_add_requires_private("xkbfile")
     freerdp_definition_add(WITH_XKBFILE)
     freerdp_include_directory_add(${X11_Xkbfile_INCLUDE_PATH})
     list(APPEND SRCS ${XKBFILE_SRCS})
@@ -75,7 +79,7 @@ if(WITH_X11)
   endif()
 endif()
 
-if(WITH_WAYLAND)
+if(WITH_WAYLAND AND NOT WITHOUT_FREERDP_3x_DEPRECATED)
   freerdp_definition_add(WITH_WAYLAND)
 endif()
 

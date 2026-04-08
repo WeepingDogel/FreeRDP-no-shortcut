@@ -33,18 +33,18 @@ static char* SCHANNEL_PACKAGE_NAME = "Schannel";
 
 SCHANNEL_CONTEXT* schannel_ContextNew(void)
 {
-	SCHANNEL_CONTEXT* context = NULL;
+	SCHANNEL_CONTEXT* context = nullptr;
 	context = (SCHANNEL_CONTEXT*)calloc(1, sizeof(SCHANNEL_CONTEXT));
 
 	if (!context)
-		return NULL;
+		return nullptr;
 
 	context->openssl = schannel_openssl_new();
 
 	if (!context->openssl)
 	{
 		free(context);
-		return NULL;
+		return nullptr;
 	}
 
 	return context;
@@ -61,7 +61,7 @@ void schannel_ContextFree(SCHANNEL_CONTEXT* context)
 
 static SCHANNEL_CREDENTIALS* schannel_CredentialsNew(void)
 {
-	SCHANNEL_CREDENTIALS* credentials = NULL;
+	SCHANNEL_CREDENTIALS* credentials = nullptr;
 	credentials = (SCHANNEL_CREDENTIALS*)calloc(1, sizeof(SCHANNEL_CREDENTIALS));
 	return credentials;
 }
@@ -88,9 +88,8 @@ static ALG_ID schannel_SupportedAlgs[] = { CALG_AES_128,
 	                                       CALG_DSS_SIGN,
 	                                       CALG_ECDSA };
 
-static SECURITY_STATUS SEC_ENTRY schannel_QueryCredentialsAttributesW(PCredHandle phCredential,
-                                                                      ULONG ulAttribute,
-                                                                      void* pBuffer)
+static SECURITY_STATUS SEC_ENTRY schannel_QueryCredentialsAttributesW(
+    WINPR_ATTR_UNUSED PCredHandle phCredential, ULONG ulAttribute, void* pBuffer)
 {
 	if (ulAttribute == SECPKG_ATTR_SUPPORTED_ALGS)
 	{
@@ -126,15 +125,16 @@ static SECURITY_STATUS SEC_ENTRY schannel_QueryCredentialsAttributesA(PCredHandl
 }
 
 static SECURITY_STATUS SEC_ENTRY schannel_AcquireCredentialsHandleW(
-    SEC_WCHAR* pszPrincipal, SEC_WCHAR* pszPackage, ULONG fCredentialUse, void* pvLogonID,
-    void* pAuthData, SEC_GET_KEY_FN pGetKeyFn, void* pvGetKeyArgument, PCredHandle phCredential,
-    PTimeStamp ptsExpiry)
+    WINPR_ATTR_UNUSED SEC_WCHAR* pszPrincipal, WINPR_ATTR_UNUSED SEC_WCHAR* pszPackage,
+    ULONG fCredentialUse, WINPR_ATTR_UNUSED void* pvLogonID, void* pAuthData,
+    WINPR_ATTR_UNUSED SEC_GET_KEY_FN pGetKeyFn, WINPR_ATTR_UNUSED void* pvGetKeyArgument,
+    PCredHandle phCredential, WINPR_ATTR_UNUSED PTimeStamp ptsExpiry)
 {
-	SCHANNEL_CREDENTIALS* credentials = NULL;
+	SCHANNEL_CREDENTIALS* credentials = nullptr;
 
 	if (fCredentialUse == SECPKG_CRED_OUTBOUND)
 	{
-		SCHANNEL_CRED* cred = NULL;
+		SCHANNEL_CRED* cred = nullptr;
 		credentials = schannel_CredentialsNew();
 		credentials->fCredentialUse = fCredentialUse;
 		cred = (SCHANNEL_CRED*)pAuthData;
@@ -166,12 +166,12 @@ static SECURITY_STATUS SEC_ENTRY schannel_AcquireCredentialsHandleA(
     PTimeStamp ptsExpiry)
 {
 	SECURITY_STATUS status = 0;
-	SEC_WCHAR* pszPrincipalW = NULL;
-	SEC_WCHAR* pszPackageW = NULL;
+	SEC_WCHAR* pszPrincipalW = nullptr;
+	SEC_WCHAR* pszPackageW = nullptr;
 	if (pszPrincipal)
-		pszPrincipalW = ConvertUtf8ToWCharAlloc(pszPrincipal, NULL);
+		pszPrincipalW = ConvertUtf8ToWCharAlloc(pszPrincipal, nullptr);
 	if (pszPackage)
-		pszPackageW = ConvertUtf8ToWCharAlloc(pszPackage, NULL);
+		pszPackageW = ConvertUtf8ToWCharAlloc(pszPackage, nullptr);
 
 	status = schannel_AcquireCredentialsHandleW(pszPrincipalW, pszPackageW, fCredentialUse,
 	                                            pvLogonID, pAuthData, pGetKeyFn, pvGetKeyArgument,
@@ -183,13 +183,12 @@ static SECURITY_STATUS SEC_ENTRY schannel_AcquireCredentialsHandleA(
 
 static SECURITY_STATUS SEC_ENTRY schannel_FreeCredentialsHandle(PCredHandle phCredential)
 {
-	SCHANNEL_CREDENTIALS* credentials = NULL;
-
 	if (!phCredential)
 		return SEC_E_INVALID_HANDLE;
 
-	credentials = (SCHANNEL_CREDENTIALS*)sspi_SecureHandleGetLowerPointer(phCredential);
-
+	SCHANNEL_CREDENTIALS* credentials =
+	    (SCHANNEL_CREDENTIALS*)sspi_SecureHandleGetLowerPointer(phCredential);
+	sspi_SecureHandleInvalidate(phCredential);
 	if (!credentials)
 		return SEC_E_INVALID_HANDLE;
 
@@ -198,13 +197,15 @@ static SECURITY_STATUS SEC_ENTRY schannel_FreeCredentialsHandle(PCredHandle phCr
 }
 
 static SECURITY_STATUS SEC_ENTRY schannel_InitializeSecurityContextW(
-    PCredHandle phCredential, PCtxtHandle phContext, SEC_WCHAR* pszTargetName, ULONG fContextReq,
-    ULONG Reserved1, ULONG TargetDataRep, PSecBufferDesc pInput, ULONG Reserved2,
-    PCtxtHandle phNewContext, PSecBufferDesc pOutput, PULONG pfContextAttr, PTimeStamp ptsExpiry)
+    PCredHandle phCredential, PCtxtHandle phContext, WINPR_ATTR_UNUSED SEC_WCHAR* pszTargetName,
+    WINPR_ATTR_UNUSED ULONG fContextReq, WINPR_ATTR_UNUSED ULONG Reserved1,
+    WINPR_ATTR_UNUSED ULONG TargetDataRep, PSecBufferDesc pInput, WINPR_ATTR_UNUSED ULONG Reserved2,
+    PCtxtHandle phNewContext, PSecBufferDesc pOutput, WINPR_ATTR_UNUSED PULONG pfContextAttr,
+    WINPR_ATTR_UNUSED PTimeStamp ptsExpiry)
 {
 	SECURITY_STATUS status = 0;
-	SCHANNEL_CONTEXT* context = NULL;
-	SCHANNEL_CREDENTIALS* credentials = NULL;
+	SCHANNEL_CONTEXT* context = nullptr;
+	SCHANNEL_CREDENTIALS* credentials = nullptr;
 
 	/* behave like windows SSPIs that don't want empty context */
 	if (phContext && !phContext->dwLower && !phContext->dwUpper)
@@ -237,11 +238,11 @@ static SECURITY_STATUS SEC_ENTRY schannel_InitializeSecurityContextA(
     PCtxtHandle phNewContext, PSecBufferDesc pOutput, PULONG pfContextAttr, PTimeStamp ptsExpiry)
 {
 	SECURITY_STATUS status = 0;
-	SEC_WCHAR* pszTargetNameW = NULL;
+	SEC_WCHAR* pszTargetNameW = nullptr;
 
-	if (pszTargetName != NULL)
+	if (pszTargetName != nullptr)
 	{
-		pszTargetNameW = ConvertUtf8ToWCharAlloc(pszTargetName, NULL);
+		pszTargetNameW = ConvertUtf8ToWCharAlloc(pszTargetName, nullptr);
 		if (!pszTargetNameW)
 			return SEC_E_INSUFFICIENT_MEMORY;
 	}
@@ -254,12 +255,13 @@ static SECURITY_STATUS SEC_ENTRY schannel_InitializeSecurityContextA(
 }
 
 static SECURITY_STATUS SEC_ENTRY schannel_AcceptSecurityContext(
-    PCredHandle phCredential, PCtxtHandle phContext, PSecBufferDesc pInput, ULONG fContextReq,
-    ULONG TargetDataRep, PCtxtHandle phNewContext, PSecBufferDesc pOutput, PULONG pfContextAttr,
-    PTimeStamp ptsTimeStamp)
+    WINPR_ATTR_UNUSED PCredHandle phCredential, PCtxtHandle phContext, PSecBufferDesc pInput,
+    WINPR_ATTR_UNUSED ULONG fContextReq, WINPR_ATTR_UNUSED ULONG TargetDataRep,
+    PCtxtHandle phNewContext, PSecBufferDesc pOutput, WINPR_ATTR_UNUSED PULONG pfContextAttr,
+    WINPR_ATTR_UNUSED PTimeStamp ptsTimeStamp)
 {
 	SECURITY_STATUS status = 0;
-	SCHANNEL_CONTEXT* context = NULL;
+	SCHANNEL_CONTEXT* context = nullptr;
 
 	/* behave like windows SSPIs that don't want empty context */
 	if (phContext && !phContext->dwLower && !phContext->dwUpper)
@@ -286,8 +288,8 @@ static SECURITY_STATUS SEC_ENTRY schannel_AcceptSecurityContext(
 
 static SECURITY_STATUS SEC_ENTRY schannel_DeleteSecurityContext(PCtxtHandle phContext)
 {
-	SCHANNEL_CONTEXT* context = NULL;
-	context = (SCHANNEL_CONTEXT*)sspi_SecureHandleGetLowerPointer(phContext);
+	SCHANNEL_CONTEXT* context = (SCHANNEL_CONTEXT*)sspi_SecureHandleGetLowerPointer(phContext);
+	sspi_SecureHandleInvalidate(phContext);
 
 	if (!context)
 		return SEC_E_INVALID_HANDLE;
@@ -329,25 +331,29 @@ static SECURITY_STATUS SEC_ENTRY schannel_QueryContextAttributes(PCtxtHandle phC
 	return SEC_E_UNSUPPORTED_FUNCTION;
 }
 
-static SECURITY_STATUS SEC_ENTRY schannel_MakeSignature(PCtxtHandle phContext, ULONG fQOP,
-                                                        PSecBufferDesc pMessage, ULONG MessageSeqNo)
+static SECURITY_STATUS SEC_ENTRY schannel_MakeSignature(WINPR_ATTR_UNUSED PCtxtHandle phContext,
+                                                        WINPR_ATTR_UNUSED ULONG fQOP,
+                                                        WINPR_ATTR_UNUSED PSecBufferDesc pMessage,
+                                                        WINPR_ATTR_UNUSED ULONG MessageSeqNo)
 {
 	return SEC_E_OK;
 }
 
-static SECURITY_STATUS SEC_ENTRY schannel_VerifySignature(PCtxtHandle phContext,
-                                                          PSecBufferDesc pMessage,
-                                                          ULONG MessageSeqNo, ULONG* pfQOP)
+static SECURITY_STATUS SEC_ENTRY schannel_VerifySignature(WINPR_ATTR_UNUSED PCtxtHandle phContext,
+                                                          WINPR_ATTR_UNUSED PSecBufferDesc pMessage,
+                                                          WINPR_ATTR_UNUSED ULONG MessageSeqNo,
+                                                          WINPR_ATTR_UNUSED ULONG* pfQOP)
 {
 	return SEC_E_OK;
 }
 
-static SECURITY_STATUS SEC_ENTRY schannel_EncryptMessage(PCtxtHandle phContext, ULONG fQOP,
+static SECURITY_STATUS SEC_ENTRY schannel_EncryptMessage(WINPR_ATTR_UNUSED PCtxtHandle phContext,
+                                                         WINPR_ATTR_UNUSED ULONG fQOP,
                                                          PSecBufferDesc pMessage,
-                                                         ULONG MessageSeqNo)
+                                                         WINPR_ATTR_UNUSED ULONG MessageSeqNo)
 {
 	SECURITY_STATUS status = 0;
-	SCHANNEL_CONTEXT* context = NULL;
+	SCHANNEL_CONTEXT* context = nullptr;
 	context = (SCHANNEL_CONTEXT*)sspi_SecureHandleGetLowerPointer(phContext);
 
 	if (!context)
@@ -359,10 +365,11 @@ static SECURITY_STATUS SEC_ENTRY schannel_EncryptMessage(PCtxtHandle phContext, 
 
 static SECURITY_STATUS SEC_ENTRY schannel_DecryptMessage(PCtxtHandle phContext,
                                                          PSecBufferDesc pMessage,
-                                                         ULONG MessageSeqNo, ULONG* pfQOP)
+                                                         WINPR_ATTR_UNUSED ULONG MessageSeqNo,
+                                                         WINPR_ATTR_UNUSED ULONG* pfQOP)
 {
 	SECURITY_STATUS status = 0;
-	SCHANNEL_CONTEXT* context = NULL;
+	SCHANNEL_CONTEXT* context = nullptr;
 	context = (SCHANNEL_CONTEXT*)sspi_SecureHandleGetLowerPointer(phContext);
 
 	if (!context)
@@ -374,66 +381,66 @@ static SECURITY_STATUS SEC_ENTRY schannel_DecryptMessage(PCtxtHandle phContext,
 
 const SecurityFunctionTableA SCHANNEL_SecurityFunctionTableA = {
 	3,                                    /* dwVersion */
-	NULL,                                 /* EnumerateSecurityPackages */
+	nullptr,                              /* EnumerateSecurityPackages */
 	schannel_QueryCredentialsAttributesA, /* QueryCredentialsAttributes */
 	schannel_AcquireCredentialsHandleA,   /* AcquireCredentialsHandle */
 	schannel_FreeCredentialsHandle,       /* FreeCredentialsHandle */
-	NULL,                                 /* Reserved2 */
+	nullptr,                              /* Reserved2 */
 	schannel_InitializeSecurityContextA,  /* InitializeSecurityContext */
 	schannel_AcceptSecurityContext,       /* AcceptSecurityContext */
-	NULL,                                 /* CompleteAuthToken */
+	nullptr,                              /* CompleteAuthToken */
 	schannel_DeleteSecurityContext,       /* DeleteSecurityContext */
-	NULL,                                 /* ApplyControlToken */
+	nullptr,                              /* ApplyControlToken */
 	schannel_QueryContextAttributes,      /* QueryContextAttributes */
-	NULL,                                 /* ImpersonateSecurityContext */
-	NULL,                                 /* RevertSecurityContext */
+	nullptr,                              /* ImpersonateSecurityContext */
+	nullptr,                              /* RevertSecurityContext */
 	schannel_MakeSignature,               /* MakeSignature */
 	schannel_VerifySignature,             /* VerifySignature */
-	NULL,                                 /* FreeContextBuffer */
-	NULL,                                 /* QuerySecurityPackageInfo */
-	NULL,                                 /* Reserved3 */
-	NULL,                                 /* Reserved4 */
-	NULL,                                 /* ExportSecurityContext */
-	NULL,                                 /* ImportSecurityContext */
-	NULL,                                 /* AddCredentials */
-	NULL,                                 /* Reserved8 */
-	NULL,                                 /* QuerySecurityContextToken */
+	nullptr,                              /* FreeContextBuffer */
+	nullptr,                              /* QuerySecurityPackageInfo */
+	nullptr,                              /* Reserved3 */
+	nullptr,                              /* Reserved4 */
+	nullptr,                              /* ExportSecurityContext */
+	nullptr,                              /* ImportSecurityContext */
+	nullptr,                              /* AddCredentials */
+	nullptr,                              /* Reserved8 */
+	nullptr,                              /* QuerySecurityContextToken */
 	schannel_EncryptMessage,              /* EncryptMessage */
 	schannel_DecryptMessage,              /* DecryptMessage */
-	NULL,                                 /* SetContextAttributes */
-	NULL,                                 /* SetCredentialsAttributes */
+	nullptr,                              /* SetContextAttributes */
+	nullptr,                              /* SetCredentialsAttributes */
 };
 
 const SecurityFunctionTableW SCHANNEL_SecurityFunctionTableW = {
 	3,                                    /* dwVersion */
-	NULL,                                 /* EnumerateSecurityPackages */
+	nullptr,                              /* EnumerateSecurityPackages */
 	schannel_QueryCredentialsAttributesW, /* QueryCredentialsAttributes */
 	schannel_AcquireCredentialsHandleW,   /* AcquireCredentialsHandle */
 	schannel_FreeCredentialsHandle,       /* FreeCredentialsHandle */
-	NULL,                                 /* Reserved2 */
+	nullptr,                              /* Reserved2 */
 	schannel_InitializeSecurityContextW,  /* InitializeSecurityContext */
 	schannel_AcceptSecurityContext,       /* AcceptSecurityContext */
-	NULL,                                 /* CompleteAuthToken */
+	nullptr,                              /* CompleteAuthToken */
 	schannel_DeleteSecurityContext,       /* DeleteSecurityContext */
-	NULL,                                 /* ApplyControlToken */
+	nullptr,                              /* ApplyControlToken */
 	schannel_QueryContextAttributes,      /* QueryContextAttributes */
-	NULL,                                 /* ImpersonateSecurityContext */
-	NULL,                                 /* RevertSecurityContext */
+	nullptr,                              /* ImpersonateSecurityContext */
+	nullptr,                              /* RevertSecurityContext */
 	schannel_MakeSignature,               /* MakeSignature */
 	schannel_VerifySignature,             /* VerifySignature */
-	NULL,                                 /* FreeContextBuffer */
-	NULL,                                 /* QuerySecurityPackageInfo */
-	NULL,                                 /* Reserved3 */
-	NULL,                                 /* Reserved4 */
-	NULL,                                 /* ExportSecurityContext */
-	NULL,                                 /* ImportSecurityContext */
-	NULL,                                 /* AddCredentials */
-	NULL,                                 /* Reserved8 */
-	NULL,                                 /* QuerySecurityContextToken */
+	nullptr,                              /* FreeContextBuffer */
+	nullptr,                              /* QuerySecurityPackageInfo */
+	nullptr,                              /* Reserved3 */
+	nullptr,                              /* Reserved4 */
+	nullptr,                              /* ExportSecurityContext */
+	nullptr,                              /* ImportSecurityContext */
+	nullptr,                              /* AddCredentials */
+	nullptr,                              /* Reserved8 */
+	nullptr,                              /* QuerySecurityContextToken */
 	schannel_EncryptMessage,              /* EncryptMessage */
 	schannel_DecryptMessage,              /* DecryptMessage */
-	NULL,                                 /* SetContextAttributes */
-	NULL,                                 /* SetCredentialsAttributes */
+	nullptr,                              /* SetContextAttributes */
+	nullptr,                              /* SetCredentialsAttributes */
 };
 
 const SecPkgInfoA SCHANNEL_SecPkgInfoA = {
@@ -445,8 +452,8 @@ const SecPkgInfoA SCHANNEL_SecPkgInfoA = {
 	"Schannel Security Package" /* Comment */
 };
 
-static WCHAR SCHANNEL_SecPkgInfoW_NameBuffer[32] = { 0 };
-static WCHAR SCHANNEL_SecPkgInfoW_CommentBuffer[32] = { 0 };
+static WCHAR SCHANNEL_SecPkgInfoW_NameBuffer[32] = WINPR_C_ARRAY_INIT;
+static WCHAR SCHANNEL_SecPkgInfoW_CommentBuffer[32] = WINPR_C_ARRAY_INIT;
 
 const SecPkgInfoW SCHANNEL_SecPkgInfoW = {
 	0x000107B3,                        /* fCapabilities */

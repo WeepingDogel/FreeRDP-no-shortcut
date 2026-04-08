@@ -42,6 +42,7 @@
 #include <freerdp/channels/log.h>
 #include <freerdp/codec/h264.h>
 #include <freerdp/codec/yuv.h>
+#include <freerdp/timer.h>
 
 #define TAG CHANNELS_TAG("video")
 
@@ -58,6 +59,7 @@ typedef struct
 
 	VideoClientContext* context;
 	BOOL initialized;
+	rdpContext* rdpcontext;
 } VIDEO_PLUGIN;
 
 #define XF_VIDEO_UNLIMITED_RATE 31
@@ -105,11 +107,13 @@ struct s_VideoClientContextPriv
 	UINT32 lastSentRate;
 	UINT64 nextFeedbackTime;
 	PresentationContext* currentPresentation;
+	FreeRDP_TimerID timerID;
 };
 
 static void PresentationContext_unref(PresentationContext** presentation);
 static void VideoClientContextPriv_free(VideoClientContextPriv* priv);
 
+WINPR_ATTR_NODISCARD
 static const char* video_command_name(BYTE cmd)
 {
 	switch (cmd)
@@ -131,14 +135,15 @@ static void video_client_context_set_geometry(VideoClientContext* video,
 	video->priv->geometry = geometry;
 }
 
+WINPR_ATTR_MALLOC(VideoClientContextPriv_free, 1)
 static VideoClientContextPriv* VideoClientContextPriv_new(VideoClientContext* video)
 {
-	VideoClientContextPriv* ret = NULL;
+	VideoClientContextPriv* ret = nullptr;
 
 	WINPR_ASSERT(video);
 	ret = calloc(1, sizeof(*ret));
 	if (!ret)
-		return NULL;
+		return nullptr;
 
 	ret->frames = Queue_New(TRUE, 10, 2);
 	if (!ret->frames)
@@ -170,9 +175,10 @@ static VideoClientContextPriv* VideoClientContextPriv_new(VideoClientContext* vi
 
 fail:
 	VideoClientContextPriv_free(ret);
-	return NULL;
+	return nullptr;
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL PresentationContext_ref(PresentationContext* presentation)
 {
 	WINPR_ASSERT(presentation);
@@ -181,24 +187,21 @@ static BOOL PresentationContext_ref(PresentationContext* presentation)
 	return TRUE;
 }
 
+WINPR_ATTR_NODISCARD
 static PresentationContext* PresentationContext_new(VideoClientContext* video, BYTE PresentationId,
                                                     UINT32 x, UINT32 y, UINT32 width, UINT32 height)
 {
 	size_t s = 4ULL * width * height;
-	VideoClientContextPriv* priv = NULL;
-	PresentationContext* ret = NULL;
+	PresentationContext* ret = nullptr;
 
 	WINPR_ASSERT(video);
 
-	priv = video->priv;
-	WINPR_ASSERT(priv);
-
 	if (s > INT32_MAX)
-		return NULL;
+		return nullptr;
 
 	ret = calloc(1, sizeof(*ret));
 	if (!ret)
-		return NULL;
+		return nullptr;
 
 	ret->video = video;
 	ret->PresentationId = PresentationId;
@@ -212,7 +215,7 @@ static PresentationContext* PresentationContext_new(VideoClientContext* video, B
 	if (!h264_context_reset(ret->h264, width, height))
 		goto fail;
 
-	ret->currentSample = Stream_New(NULL, 4096);
+	ret->currentSample = Stream_New(nullptr, 4096);
 	if (!ret->currentSample)
 	{
 		WLog_ERR(TAG, "unable to create current packet stream");
@@ -233,29 +236,26 @@ static PresentationContext* PresentationContext_new(VideoClientContext* video, B
 
 fail:
 	PresentationContext_unref(&ret);
-	return NULL;
+	return nullptr;
 }
 
 static void PresentationContext_unref(PresentationContext** ppresentation)
 {
-	PresentationContext* presentation = NULL;
-	MAPPED_GEOMETRY* geometry = NULL;
-
 	WINPR_ASSERT(ppresentation);
 
-	presentation = *ppresentation;
+	PresentationContext* presentation = *ppresentation;
 	if (!presentation)
 		return;
 
 	if (InterlockedDecrement(&presentation->refCounter) > 0)
 		return;
 
-	geometry = presentation->geometry;
+	MAPPED_GEOMETRY* geometry = presentation->geometry;
 	if (geometry)
 	{
-		geometry->MappedGeometryUpdate = NULL;
-		geometry->MappedGeometryClear = NULL;
-		geometry->custom = NULL;
+		geometry->MappedGeometryUpdate = nullptr;
+		geometry->MappedGeometryClear = nullptr;
+		geometry->custom = nullptr;
 		mappedGeometryUnref(geometry);
 	}
 
@@ -263,15 +263,11 @@ static void PresentationContext_unref(PresentationContext** ppresentation)
 	Stream_Free(presentation->currentSample, TRUE);
 	presentation->video->deleteSurface(presentation->video, presentation->surface);
 	free(presentation);
-	*ppresentation = NULL;
+	*ppresentation = nullptr;
 }
 
-static void VideoFrame_free(VideoFrame** pframe)
+static void VideoFrame_free(VideoFrame* frame)
 {
-	VideoFrame* frame = NULL;
-
-	WINPR_ASSERT(pframe);
-	frame = *pframe;
 	if (!frame)
 		return;
 
@@ -283,23 +279,20 @@ static void VideoFrame_free(VideoFrame** pframe)
 	BufferPool_Return(frame->presentation->video->priv->surfacePool, frame->surfaceData);
 	PresentationContext_unref(&frame->presentation);
 	free(frame);
-	*pframe = NULL;
 }
 
+WINPR_ATTR_MALLOC(VideoFrame_free, 1)
 static VideoFrame* VideoFrame_new(VideoClientContextPriv* priv, PresentationContext* presentation,
                                   MAPPED_GEOMETRY* geom)
 {
-	VideoFrame* frame = NULL;
-	const VideoSurface* surface = NULL;
-
 	WINPR_ASSERT(priv);
 	WINPR_ASSERT(presentation);
 	WINPR_ASSERT(geom);
 
-	surface = presentation->surface;
+	const VideoSurface* surface = presentation->surface;
 	WINPR_ASSERT(surface);
 
-	frame = calloc(1, sizeof(VideoFrame));
+	VideoFrame* frame = calloc(1, sizeof(VideoFrame));
 	if (!frame)
 		goto fail;
 
@@ -322,8 +315,8 @@ static VideoFrame* VideoFrame_new(VideoClientContextPriv* priv, PresentationCont
 	return frame;
 
 fail:
-	VideoFrame_free(&frame);
-	return NULL;
+	VideoFrame_free(frame);
+	return nullptr;
 }
 
 void VideoClientContextPriv_free(VideoClientContextPriv* priv)
@@ -339,7 +332,7 @@ void VideoClientContextPriv_free(VideoClientContextPriv* priv)
 		{
 			VideoFrame* frame = Queue_Dequeue(priv->frames);
 			if (frame)
-				VideoFrame_free(&frame);
+				VideoFrame_free(frame);
 		}
 	}
 
@@ -355,22 +348,32 @@ void VideoClientContextPriv_free(VideoClientContextPriv* priv)
 	free(priv);
 }
 
+WINPR_ATTR_NODISCARD
+static UINT video_channel_write(VIDEO_PLUGIN* video, const BYTE* data, UINT32 length)
+{
+	WINPR_ASSERT(video);
+
+	if (!video->control_callback || !video->control_callback->channel_callback)
+		return ERROR_BAD_CONFIGURATION;
+	IWTSVirtualChannel* channel = video->control_callback->channel_callback->channel;
+	if (!channel || !channel->Write)
+		return ERROR_BAD_CONFIGURATION;
+	return channel->Write(channel, length, data, nullptr);
+}
+
+WINPR_ATTR_NODISCARD
 static UINT video_control_send_presentation_response(VideoClientContext* context,
                                                      TSMM_PRESENTATION_RESPONSE* resp)
 {
-	BYTE buf[12] = { 0 };
-	wStream* s = NULL;
-	VIDEO_PLUGIN* video = NULL;
-	IWTSVirtualChannel* channel = NULL;
-	UINT ret = 0;
+	BYTE buf[12] = WINPR_C_ARRAY_INIT;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(resp);
 
-	video = (VIDEO_PLUGIN*)context->handle;
+	VIDEO_PLUGIN* video = (VIDEO_PLUGIN*)context->handle;
 	WINPR_ASSERT(video);
 
-	s = Stream_New(buf, 12);
+	wStream* s = Stream_New(buf, 12);
 	if (!s)
 		return CHANNEL_RC_NO_MEMORY;
 
@@ -379,25 +382,20 @@ static UINT video_control_send_presentation_response(VideoClientContext* context
 	Stream_Write_UINT8(s, resp->PresentationId);
 	Stream_Zero(s, 3);
 	Stream_SealLength(s);
-
-	channel = video->control_callback->channel_callback->channel;
-	ret = channel->Write(channel, 12, buf, NULL);
 	Stream_Free(s, FALSE);
 
-	return ret;
+	return video_channel_write(video, buf, sizeof(buf));
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL video_onMappedGeometryUpdate(MAPPED_GEOMETRY* geometry)
 {
-	PresentationContext* presentation = NULL;
-	RDP_RECT* r = NULL;
-
 	WINPR_ASSERT(geometry);
 
-	presentation = (PresentationContext*)geometry->custom;
+	PresentationContext* presentation = (PresentationContext*)geometry->custom;
 	WINPR_ASSERT(presentation);
 
-	r = &geometry->geometry.boundingRect;
+	RDP_RECT* r = &geometry->geometry.boundingRect;
 	WLog_DBG(TAG,
 	         "geometry updated topGeom=(%" PRId32 ",%" PRId32 "-%" PRId32 "x%" PRId32
 	         ") geom=(%" PRId32 ",%" PRId32 "-%" PRId32 "x%" PRId32 ") rects=(%" PRId16 ",%" PRId16
@@ -411,6 +409,7 @@ static BOOL video_onMappedGeometryUpdate(MAPPED_GEOMETRY* geometry)
 
 	         r->x, r->y, r->width, r->height);
 
+	WINPR_ASSERT(presentation->surface);
 	presentation->surface->x =
 	    WINPR_ASSERTING_INT_CAST(uint32_t, geometry->topLevelLeft + geometry->left);
 	presentation->surface->y =
@@ -419,20 +418,20 @@ static BOOL video_onMappedGeometryUpdate(MAPPED_GEOMETRY* geometry)
 	return TRUE;
 }
 
+WINPR_ATTR_NODISCARD
 static BOOL video_onMappedGeometryClear(MAPPED_GEOMETRY* geometry)
 {
-	PresentationContext* presentation = NULL;
-
 	WINPR_ASSERT(geometry);
 
-	presentation = (PresentationContext*)geometry->custom;
+	PresentationContext* presentation = (PresentationContext*)geometry->custom;
 	WINPR_ASSERT(presentation);
 
 	mappedGeometryUnref(presentation->geometry);
-	presentation->geometry = NULL;
+	presentation->geometry = nullptr;
 	return TRUE;
 }
 
+WINPR_ATTR_NODISCARD
 static UINT video_PresentationRequest(VideoClientContext* video,
                                       const TSMM_PRESENTATION_REQUEST* req)
 {
@@ -446,8 +445,8 @@ static UINT video_PresentationRequest(VideoClientContext* video,
 
 	if (req->Command == TSMM_START_PRESENTATION)
 	{
-		MAPPED_GEOMETRY* geom = NULL;
-		TSMM_PRESENTATION_RESPONSE resp;
+		MAPPED_GEOMETRY* geom = nullptr;
+		TSMM_PRESENTATION_RESPONSE resp = WINPR_C_ARRAY_INIT;
 
 		if (memcmp(req->VideoSubtypeId, MFVideoFormat_H264, 16) != 0)
 		{
@@ -525,9 +524,10 @@ static UINT video_PresentationRequest(VideoClientContext* video,
 	return ret;
 }
 
+WINPR_ATTR_NODISCARD
 static UINT video_read_tsmm_presentation_req(VideoClientContext* context, wStream* s)
 {
-	TSMM_PRESENTATION_REQUEST req = { 0 };
+	TSMM_PRESENTATION_REQUEST req = WINPR_C_ARRAY_INIT;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(s);
@@ -574,11 +574,10 @@ static UINT video_read_tsmm_presentation_req(VideoClientContext* context, wStrea
  *
  * @return 0 on success, otherwise a Win32 error code
  */
+WINPR_ATTR_NODISCARD
 static UINT video_control_on_data_received(IWTSVirtualChannelCallback* pChannelCallback, wStream* s)
 {
 	GENERIC_CHANNEL_CALLBACK* callback = (GENERIC_CHANNEL_CALLBACK*)pChannelCallback;
-	VIDEO_PLUGIN* video = NULL;
-	VideoClientContext* context = NULL;
 	UINT ret = CHANNEL_RC_OK;
 	UINT32 cbSize = 0;
 	UINT32 packetType = 0;
@@ -586,10 +585,10 @@ static UINT video_control_on_data_received(IWTSVirtualChannelCallback* pChannelC
 	WINPR_ASSERT(callback);
 	WINPR_ASSERT(s);
 
-	video = (VIDEO_PLUGIN*)callback->plugin;
+	VIDEO_PLUGIN* video = (VIDEO_PLUGIN*)callback->plugin;
 	WINPR_ASSERT(video);
 
-	context = (VideoClientContext*)video->wtsPlugin.pInterface;
+	VideoClientContext* context = (VideoClientContext*)video->wtsPlugin.pInterface;
 	WINPR_ASSERT(context);
 
 	if (!Stream_CheckAndLogRequiredLength(TAG, s, 4))
@@ -622,24 +621,19 @@ static UINT video_control_on_data_received(IWTSVirtualChannelCallback* pChannelC
 static UINT video_control_send_client_notification(VideoClientContext* context,
                                                    const TSMM_CLIENT_NOTIFICATION* notif)
 {
-	BYTE buf[100];
-	wStream* s = NULL;
-	VIDEO_PLUGIN* video = NULL;
-	IWTSVirtualChannel* channel = NULL;
-	UINT ret = 0;
-	UINT32 cbSize = 0;
+	BYTE buf[100] = WINPR_C_ARRAY_INIT;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(notif);
 
-	video = (VIDEO_PLUGIN*)context->handle;
+	VIDEO_PLUGIN* video = (VIDEO_PLUGIN*)context->handle;
 	WINPR_ASSERT(video);
 
-	s = Stream_New(buf, 32);
+	wStream* s = Stream_New(buf, 32);
 	if (!s)
 		return CHANNEL_RC_NO_MEMORY;
 
-	cbSize = 16;
+	UINT32 cbSize = 16;
 	Stream_Seek_UINT32(s);                                        /* cbSize */
 	Stream_Write_UINT32(s, TSMM_PACKET_TYPE_CLIENT_NOTIFICATION); /* PacketType */
 	Stream_Write_UINT8(s, notif->PresentationId);
@@ -662,38 +656,26 @@ static UINT video_control_send_client_notification(VideoClientContext* context,
 	}
 
 	Stream_SealLength(s);
-	Stream_SetPosition(s, 0);
+	Stream_ResetPosition(s);
 	Stream_Write_UINT32(s, cbSize);
 	Stream_Free(s, FALSE);
 
-	WINPR_ASSERT(video->control_callback);
-	WINPR_ASSERT(video->control_callback->channel_callback);
-
-	channel = video->control_callback->channel_callback->channel;
-	WINPR_ASSERT(channel);
-	WINPR_ASSERT(channel->Write);
-
-	ret = channel->Write(channel, cbSize, buf, NULL);
-
-	return ret;
+	return video_channel_write(video, buf, cbSize);
 }
 
 static void video_timer(VideoClientContext* video, UINT64 now)
 {
-	PresentationContext* presentation = NULL;
-	VideoClientContextPriv* priv = NULL;
-	VideoFrame* peekFrame = NULL;
-	VideoFrame* frame = NULL;
+	VideoFrame* frame = nullptr;
 
 	WINPR_ASSERT(video);
 
-	priv = video->priv;
+	VideoClientContextPriv* priv = video->priv;
 	WINPR_ASSERT(priv);
 
 	EnterCriticalSection(&priv->framesLock);
 	do
 	{
-		peekFrame = (VideoFrame*)Queue_Peek(priv->frames);
+		const VideoFrame* peekFrame = (VideoFrame*)Queue_Peek(priv->frames);
 		if (!peekFrame)
 			break;
 
@@ -704,28 +686,27 @@ static void video_timer(VideoClientContext* video, UINT64 now)
 		{
 			WLog_DBG(TAG, "dropping frame @%" PRIu64, frame->publishTime);
 			priv->droppedFrames++;
-			VideoFrame_free(&frame);
+			VideoFrame_free(frame);
 		}
-		frame = peekFrame;
-		Queue_Dequeue(priv->frames);
+		frame = Queue_Dequeue(priv->frames);
 	} while (1);
 	LeaveCriticalSection(&priv->framesLock);
 
-	if (!frame)
-		goto treat_feedback;
+	if (frame)
+	{
+		PresentationContext* presentation = frame->presentation;
 
-	presentation = frame->presentation;
+		priv->publishedFrames++;
+		memcpy(presentation->surface->data, frame->surfaceData, 1ull * frame->scanline * frame->h);
 
-	priv->publishedFrames++;
-	memcpy(presentation->surface->data, frame->surfaceData, 1ull * frame->scanline * frame->h);
+		WINPR_ASSERT(video->showSurface);
+		if (!video->showSurface(video, presentation->surface, presentation->ScaledWidth,
+		                        presentation->ScaledHeight))
+			WLog_WARN(TAG, "showSurface failed");
 
-	WINPR_ASSERT(video->showSurface);
-	video->showSurface(video, presentation->surface, presentation->ScaledWidth,
-	                   presentation->ScaledHeight);
+		VideoFrame_free(frame);
+	}
 
-	VideoFrame_free(&frame);
-
-treat_feedback:
 	if (priv->nextFeedbackTime < now)
 	{
 		/* we can compute some feedback only if we have some published frames and
@@ -735,7 +716,8 @@ treat_feedback:
 		{
 			UINT32 computedRate = 0;
 
-			PresentationContext_ref(priv->currentPresentation);
+			if (!PresentationContext_ref(priv->currentPresentation))
+				WLog_WARN(TAG, "PresentationContext_ref(priv->currentPresentation) failed");
 
 			if (priv->droppedFrames)
 			{
@@ -771,7 +753,7 @@ treat_feedback:
 
 			if (computedRate != priv->lastSentRate)
 			{
-				TSMM_CLIENT_NOTIFICATION notif;
+				TSMM_CLIENT_NOTIFICATION notif = WINPR_C_ARRAY_INIT;
 
 				WINPR_ASSERT(priv->currentPresentation);
 				notif.PresentationId = priv->currentPresentation->PresentationId;
@@ -790,7 +772,7 @@ treat_feedback:
 				video_control_send_client_notification(video, &notif);
 				priv->lastSentRate = computedRate;
 
-				WLog_DBG(TAG,
+				WLog_VRB(TAG,
 				         "server notified with rate %" PRIu32 " published=%" PRIu32
 				         " dropped=%" PRIu32,
 				         priv->lastSentRate, priv->publishedFrames, priv->droppedFrames);
@@ -799,28 +781,24 @@ treat_feedback:
 			PresentationContext_unref(&priv->currentPresentation);
 		}
 
-		WLog_DBG(TAG, "currentRate=%" PRIu32 " published=%" PRIu32 " dropped=%" PRIu32,
-		         priv->lastSentRate, priv->publishedFrames, priv->droppedFrames);
-
 		priv->droppedFrames = 0;
 		priv->publishedFrames = 0;
 		priv->nextFeedbackTime = now + 1000;
 	}
 }
 
+WINPR_ATTR_NODISCARD
 static UINT video_VideoData(VideoClientContext* context, const TSMM_VIDEO_DATA* data)
 {
-	VideoClientContextPriv* priv = NULL;
-	PresentationContext* presentation = NULL;
 	int status = 0;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(data);
 
-	priv = context->priv;
+	VideoClientContextPriv* priv = context->priv;
 	WINPR_ASSERT(priv);
 
-	presentation = priv->currentPresentation;
+	PresentationContext* presentation = priv->currentPresentation;
 	if (!presentation)
 	{
 		WLog_ERR(TAG, "no current presentation");
@@ -846,23 +824,22 @@ static UINT video_VideoData(VideoClientContext* context, const TSMM_VIDEO_DATA* 
 	{
 		VideoSurface* surface = presentation->surface;
 		H264_CONTEXT* h264 = presentation->h264;
-		UINT64 startTime = GetTickCount64();
-		UINT64 timeAfterH264 = 0;
+		const UINT64 startTime = winpr_GetTickCount64NS();
 		MAPPED_GEOMETRY* geom = presentation->geometry;
 
 		const RECTANGLE_16 rect = { 0, 0, WINPR_ASSERTING_INT_CAST(UINT16, surface->alignedWidth),
 			                        WINPR_ASSERTING_INT_CAST(UINT16, surface->alignedHeight) };
 		Stream_SealLength(presentation->currentSample);
-		Stream_SetPosition(presentation->currentSample, 0);
+		Stream_ResetPosition(presentation->currentSample);
 
-		timeAfterH264 = GetTickCount64();
+		const UINT64 timeAfterH264 = winpr_GetTickCount64NS();
 		if (data->SampleNumber == 1)
 		{
 			presentation->lastPublishTime = startTime;
 		}
 
-		presentation->lastPublishTime += (data->hnsDuration / 10000);
-		if (presentation->lastPublishTime <= timeAfterH264 + 10)
+		presentation->lastPublishTime += 100ull * data->hnsDuration;
+		if (presentation->lastPublishTime <= (10000000ull + timeAfterH264))
 		{
 			int dropped = 0;
 
@@ -880,8 +857,9 @@ static UINT video_VideoData(VideoClientContext* context, const TSMM_VIDEO_DATA* 
 				return CHANNEL_RC_OK;
 
 			WINPR_ASSERT(context->showSurface);
-			context->showSurface(context, presentation->surface, presentation->ScaledWidth,
-			                     presentation->ScaledHeight);
+			if (!context->showSurface(context, presentation->surface, presentation->ScaledWidth,
+			                          presentation->ScaledHeight))
+				return CHANNEL_RC_NOT_INITIALIZED;
 
 			priv->publishedFrames++;
 
@@ -893,7 +871,7 @@ static UINT video_VideoData(VideoClientContext* context, const TSMM_VIDEO_DATA* 
 				if (frame)
 				{
 					priv->droppedFrames++;
-					VideoFrame_free(&frame);
+					VideoFrame_free(frame);
 					dropped++;
 				}
 			}
@@ -922,7 +900,7 @@ static UINT video_VideoData(VideoClientContext* context, const TSMM_VIDEO_DATA* 
 			                      surface->alignedWidth, surface->alignedHeight, &rect, 1);
 			if (status < 0)
 			{
-				VideoFrame_free(&frame);
+				VideoFrame_free(frame);
 				return CHANNEL_RC_OK;
 			}
 
@@ -933,29 +911,30 @@ static UINT video_VideoData(VideoClientContext* context, const TSMM_VIDEO_DATA* 
 			if (!enqueueResult)
 			{
 				WLog_ERR(TAG, "unable to enqueue frame");
-				VideoFrame_free(&frame);
+				VideoFrame_free(frame);
 				return CHANNEL_RC_NO_MEMORY;
 			}
 
 			// NOLINTNEXTLINE(clang-analyzer-unix.Malloc): Queue_Enqueue owns frame
-			WLog_DBG(TAG, "scheduling frame in %" PRIu32 " ms", (frame->publishTime - startTime));
+			WLog_DBG(TAG, "scheduling frame in %" PRIu64 " ms", (frame->publishTime - startTime));
 		}
 	}
 
 	return CHANNEL_RC_OK;
 }
 
+WINPR_ATTR_NODISCARD
 static UINT video_data_on_data_received(IWTSVirtualChannelCallback* pChannelCallback, wStream* s)
 {
 	GENERIC_CHANNEL_CALLBACK* callback = (GENERIC_CHANNEL_CALLBACK*)pChannelCallback;
-	VIDEO_PLUGIN* video = NULL;
-	VideoClientContext* context = NULL;
 	UINT32 cbSize = 0;
 	UINT32 packetType = 0;
 	TSMM_VIDEO_DATA data;
 
-	video = (VIDEO_PLUGIN*)callback->plugin;
-	context = (VideoClientContext*)video->wtsPlugin.pInterface;
+	VIDEO_PLUGIN* video = (VIDEO_PLUGIN*)callback->plugin;
+	WINPR_ASSERT(video);
+
+	VideoClientContext* context = (VideoClientContext*)video->wtsPlugin.pInterface;
 
 	if (!Stream_CheckAndLogRequiredLength(TAG, s, 4))
 		return ERROR_INVALID_DATA;
@@ -1010,14 +989,34 @@ static UINT video_data_on_data_received(IWTSVirtualChannelCallback* pChannelCall
  *
  * @return 0 on success, otherwise a Win32 error code
  */
+WINPR_ATTR_NODISCARD
 static UINT video_control_on_close(IWTSVirtualChannelCallback* pChannelCallback)
 {
+	if (pChannelCallback)
+	{
+		GENERIC_CHANNEL_CALLBACK* listener_callback = (GENERIC_CHANNEL_CALLBACK*)pChannelCallback;
+		VIDEO_PLUGIN* video = (VIDEO_PLUGIN*)listener_callback->plugin;
+		if (video && video->control_callback)
+		{
+			video->control_callback->channel_callback = nullptr;
+		}
+	}
 	free(pChannelCallback);
 	return CHANNEL_RC_OK;
 }
 
+WINPR_ATTR_NODISCARD
 static UINT video_data_on_close(IWTSVirtualChannelCallback* pChannelCallback)
 {
+	if (pChannelCallback)
+	{
+		GENERIC_CHANNEL_CALLBACK* listener_callback = (GENERIC_CHANNEL_CALLBACK*)pChannelCallback;
+		VIDEO_PLUGIN* video = (VIDEO_PLUGIN*)listener_callback->plugin;
+		if (video && video->data_callback)
+		{
+			video->data_callback->channel_callback = nullptr;
+		}
+	}
 	free(pChannelCallback);
 	return CHANNEL_RC_OK;
 }
@@ -1028,19 +1027,18 @@ static UINT video_data_on_close(IWTSVirtualChannelCallback* pChannelCallback)
  * @return 0 on success, otherwise a Win32 error code
  */
 // NOLINTBEGIN(readability-non-const-parameter)
+WINPR_ATTR_NODISCARD
 static UINT video_control_on_new_channel_connection(IWTSListenerCallback* listenerCallback,
-                                                    IWTSVirtualChannel* channel, BYTE* Data,
-                                                    BOOL* pbAccept,
+                                                    IWTSVirtualChannel* channel,
+                                                    WINPR_ATTR_UNUSED BYTE* Data,
+                                                    WINPR_ATTR_UNUSED BOOL* pbAccept,
                                                     IWTSVirtualChannelCallback** ppCallback)
 // NOLINTEND(readability-non-const-parameter)
 {
-	GENERIC_CHANNEL_CALLBACK* callback = NULL;
 	GENERIC_LISTENER_CALLBACK* listener_callback = (GENERIC_LISTENER_CALLBACK*)listenerCallback;
 
-	WINPR_UNUSED(Data);
-	WINPR_UNUSED(pbAccept);
-
-	callback = (GENERIC_CHANNEL_CALLBACK*)calloc(1, sizeof(GENERIC_CHANNEL_CALLBACK));
+	GENERIC_CHANNEL_CALLBACK* callback =
+	    (GENERIC_CHANNEL_CALLBACK*)calloc(1, sizeof(GENERIC_CHANNEL_CALLBACK));
 	if (!callback)
 	{
 		WLog_ERR(TAG, "calloc failed!");
@@ -1054,25 +1052,24 @@ static UINT video_control_on_new_channel_connection(IWTSListenerCallback* listen
 	callback->channel = channel;
 	listener_callback->channel_callback = callback;
 
-	*ppCallback = (IWTSVirtualChannelCallback*)callback;
+	*ppCallback = &callback->iface;
 
 	return CHANNEL_RC_OK;
 }
 
 // NOLINTBEGIN(readability-non-const-parameter)
+WINPR_ATTR_NODISCARD
 static UINT video_data_on_new_channel_connection(IWTSListenerCallback* pListenerCallback,
-                                                 IWTSVirtualChannel* pChannel, BYTE* Data,
-                                                 BOOL* pbAccept,
+                                                 IWTSVirtualChannel* pChannel,
+                                                 WINPR_ATTR_UNUSED BYTE* Data,
+                                                 WINPR_ATTR_UNUSED BOOL* pbAccept,
                                                  IWTSVirtualChannelCallback** ppCallback)
 // NOLINTEND(readability-non-const-parameter)
 {
-	GENERIC_CHANNEL_CALLBACK* callback = NULL;
 	GENERIC_LISTENER_CALLBACK* listener_callback = (GENERIC_LISTENER_CALLBACK*)pListenerCallback;
 
-	WINPR_UNUSED(Data);
-	WINPR_UNUSED(pbAccept);
-
-	callback = (GENERIC_CHANNEL_CALLBACK*)calloc(1, sizeof(GENERIC_CHANNEL_CALLBACK));
+	GENERIC_CHANNEL_CALLBACK* callback =
+	    (GENERIC_CHANNEL_CALLBACK*)calloc(1, sizeof(GENERIC_CHANNEL_CALLBACK));
 	if (!callback)
 	{
 		WLog_ERR(TAG, "calloc failed!");
@@ -1086,9 +1083,25 @@ static UINT video_data_on_new_channel_connection(IWTSListenerCallback* pListener
 	callback->channel = pChannel;
 	listener_callback->channel_callback = callback;
 
-	*ppCallback = (IWTSVirtualChannelCallback*)callback;
+	*ppCallback = &callback->iface;
 
 	return CHANNEL_RC_OK;
+}
+
+WINPR_ATTR_NODISCARD
+static uint64_t timer_cb(WINPR_ATTR_UNUSED rdpContext* context, void* userdata,
+                         WINPR_ATTR_UNUSED FreeRDP_TimerID timerID, uint64_t timestamp,
+                         uint64_t interval)
+{
+	VideoClientContext* video = userdata;
+	if (!video)
+		return 0;
+	if (!video->timer)
+		return 0;
+
+	video->timer(video, timestamp);
+
+	return interval;
 }
 
 /**
@@ -1096,55 +1109,65 @@ static UINT video_data_on_new_channel_connection(IWTSListenerCallback* pListener
  *
  * @return 0 on success, otherwise a Win32 error code
  */
+WINPR_ATTR_NODISCARD
 static UINT video_plugin_initialize(IWTSPlugin* plugin, IWTSVirtualChannelManager* channelMgr)
 {
 	UINT status = 0;
 	VIDEO_PLUGIN* video = (VIDEO_PLUGIN*)plugin;
-	GENERIC_LISTENER_CALLBACK* callback = NULL;
 
 	if (video->initialized)
 	{
 		WLog_ERR(TAG, "[%s] channel initialized twice, aborting", VIDEO_CONTROL_DVC_CHANNEL_NAME);
 		return ERROR_INVALID_DATA;
 	}
-	video->control_callback = callback =
-	    (GENERIC_LISTENER_CALLBACK*)calloc(1, sizeof(GENERIC_LISTENER_CALLBACK));
-	if (!callback)
+
 	{
-		WLog_ERR(TAG, "calloc for control callback failed!");
-		return CHANNEL_RC_NO_MEMORY;
+		GENERIC_LISTENER_CALLBACK* callback =
+		    (GENERIC_LISTENER_CALLBACK*)calloc(1, sizeof(GENERIC_LISTENER_CALLBACK));
+		if (!callback)
+		{
+			WLog_ERR(TAG, "calloc for control callback failed!");
+			return CHANNEL_RC_NO_MEMORY;
+		}
+
+		callback->iface.OnNewChannelConnection = video_control_on_new_channel_connection;
+		callback->plugin = plugin;
+		callback->channel_mgr = channelMgr;
+
+		status = channelMgr->CreateListener(channelMgr, VIDEO_CONTROL_DVC_CHANNEL_NAME, 0,
+		                                    &callback->iface, &(video->controlListener));
+		video->control_callback = callback;
+		if (status != CHANNEL_RC_OK)
+			return status;
 	}
-
-	callback->iface.OnNewChannelConnection = video_control_on_new_channel_connection;
-	callback->plugin = plugin;
-	callback->channel_mgr = channelMgr;
-
-	status = channelMgr->CreateListener(channelMgr, VIDEO_CONTROL_DVC_CHANNEL_NAME, 0,
-	                                    &callback->iface, &(video->controlListener));
-
-	if (status != CHANNEL_RC_OK)
-		return status;
 	video->controlListener->pInterface = video->wtsPlugin.pInterface;
 
-	video->data_callback = callback =
-	    (GENERIC_LISTENER_CALLBACK*)calloc(1, sizeof(GENERIC_LISTENER_CALLBACK));
-	if (!callback)
 	{
-		WLog_ERR(TAG, "calloc for data callback failed!");
-		return CHANNEL_RC_NO_MEMORY;
+		GENERIC_LISTENER_CALLBACK* callback =
+		    (GENERIC_LISTENER_CALLBACK*)calloc(1, sizeof(GENERIC_LISTENER_CALLBACK));
+		if (!callback)
+		{
+			WLog_ERR(TAG, "calloc for data callback failed!");
+			return CHANNEL_RC_NO_MEMORY;
+		}
+
+		callback->iface.OnNewChannelConnection = video_data_on_new_channel_connection;
+		callback->plugin = plugin;
+		callback->channel_mgr = channelMgr;
+
+		status = channelMgr->CreateListener(channelMgr, VIDEO_DATA_DVC_CHANNEL_NAME, 0,
+		                                    &callback->iface, &(video->dataListener));
+		video->data_callback = callback;
+		if (status == CHANNEL_RC_OK)
+			video->dataListener->pInterface = video->wtsPlugin.pInterface;
 	}
 
-	callback->iface.OnNewChannelConnection = video_data_on_new_channel_connection;
-	callback->plugin = plugin;
-	callback->channel_mgr = channelMgr;
-
-	status = channelMgr->CreateListener(channelMgr, VIDEO_DATA_DVC_CHANNEL_NAME, 0,
-	                                    &callback->iface, &(video->dataListener));
-
 	if (status == CHANNEL_RC_OK)
-		video->dataListener->pInterface = video->wtsPlugin.pInterface;
-
-	video->initialized = status == CHANNEL_RC_OK;
+		video->context->priv->timerID =
+		    freerdp_timer_add(video->rdpcontext, 20000000, timer_cb, video->context, true);
+	video->initialized = video->context->priv->timerID != 0;
+	if (!video->initialized)
+		status = ERROR_INTERNAL_ERROR;
 	return status;
 }
 
@@ -1153,9 +1176,15 @@ static UINT video_plugin_initialize(IWTSPlugin* plugin, IWTSVirtualChannelManage
  *
  * @return 0 on success, otherwise a Win32 error code
  */
+WINPR_ATTR_NODISCARD
 static UINT video_plugin_terminated(IWTSPlugin* pPlugin)
 {
 	VIDEO_PLUGIN* video = (VIDEO_PLUGIN*)pPlugin;
+	if (!video)
+		return CHANNEL_RC_INVALID_INSTANCE;
+
+	if (video->context && video->context->priv)
+		freerdp_timer_remove(video->rdpcontext, video->context->priv->timerID);
 
 	if (video->control_callback)
 	{
@@ -1188,14 +1217,12 @@ static UINT video_plugin_terminated(IWTSPlugin* pPlugin)
  *
  * @return 0 on success, otherwise a Win32 error code
  */
+WINPR_ATTR_NODISCARD
 FREERDP_ENTRY_POINT(UINT VCAPITYPE video_DVCPluginEntry(IDRDYNVC_ENTRY_POINTS* pEntryPoints))
 {
-	UINT error = CHANNEL_RC_OK;
-	VIDEO_PLUGIN* videoPlugin = NULL;
-	VideoClientContext* videoContext = NULL;
-	VideoClientContextPriv* priv = NULL;
+	UINT error = ERROR_INTERNAL_ERROR;
 
-	videoPlugin = (VIDEO_PLUGIN*)pEntryPoints->GetPlugin(pEntryPoints, "video");
+	VIDEO_PLUGIN* videoPlugin = (VIDEO_PLUGIN*)pEntryPoints->GetPlugin(pEntryPoints, "video");
 	if (!videoPlugin)
 	{
 		videoPlugin = (VIDEO_PLUGIN*)calloc(1, sizeof(VIDEO_PLUGIN));
@@ -1206,11 +1233,12 @@ FREERDP_ENTRY_POINT(UINT VCAPITYPE video_DVCPluginEntry(IDRDYNVC_ENTRY_POINTS* p
 		}
 
 		videoPlugin->wtsPlugin.Initialize = video_plugin_initialize;
-		videoPlugin->wtsPlugin.Connected = NULL;
-		videoPlugin->wtsPlugin.Disconnected = NULL;
+		videoPlugin->wtsPlugin.Connected = nullptr;
+		videoPlugin->wtsPlugin.Disconnected = nullptr;
 		videoPlugin->wtsPlugin.Terminated = video_plugin_terminated;
 
-		videoContext = (VideoClientContext*)calloc(1, sizeof(VideoClientContext));
+		VideoClientContext* videoContext =
+		    (VideoClientContext*)calloc(1, sizeof(VideoClientContext));
 		if (!videoContext)
 		{
 			WLog_ERR(TAG, "calloc failed!");
@@ -1218,7 +1246,7 @@ FREERDP_ENTRY_POINT(UINT VCAPITYPE video_DVCPluginEntry(IDRDYNVC_ENTRY_POINTS* p
 			return CHANNEL_RC_NO_MEMORY;
 		}
 
-		priv = VideoClientContextPriv_new(videoContext);
+		VideoClientContextPriv* priv = VideoClientContextPriv_new(videoContext);
 		if (!priv)
 		{
 			WLog_ERR(TAG, "VideoClientContextPriv_new failed!");
@@ -1234,8 +1262,9 @@ FREERDP_ENTRY_POINT(UINT VCAPITYPE video_DVCPluginEntry(IDRDYNVC_ENTRY_POINTS* p
 
 		videoPlugin->wtsPlugin.pInterface = (void*)videoContext;
 		videoPlugin->context = videoContext;
-
-		error = pEntryPoints->RegisterPlugin(pEntryPoints, "video", &videoPlugin->wtsPlugin);
+		videoPlugin->rdpcontext = pEntryPoints->GetRdpContext(pEntryPoints);
+		if (videoPlugin->rdpcontext)
+			error = pEntryPoints->RegisterPlugin(pEntryPoints, "video", &videoPlugin->wtsPlugin);
 	}
 	else
 	{

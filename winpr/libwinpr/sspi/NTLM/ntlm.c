@@ -36,10 +36,12 @@
 
 #include "ntlm_message.h"
 
+#include "../../utils.h"
+
 #include "../../log.h"
 #define TAG WINPR_TAG("sspi.NTLM")
 
-#define WINPR_KEY "Software\\" WINPR_VENDOR_STRING "\\" WINPR_PRODUCT_STRING "\\WinPR\\NTLM"
+#define WINPR_KEY "Software\\%s\\WinPR\\NTLM"
 
 static char* NTLM_PACKAGE_NAME = "NTLM";
 
@@ -53,8 +55,7 @@ static BOOL check_context_(NTLM_CONTEXT* context, const char* file, const char* 
 	if (!context)
 	{
 		if (WLog_IsLevelActive(log, log_level))
-			WLog_PrintMessage(log, WLOG_MESSAGE_TEXT, log_level, line, file, fkt,
-			                  "invalid context");
+			WLog_PrintTextMessage(log, log_level, line, file, fkt, "invalid context");
 
 		return FALSE;
 	}
@@ -62,44 +63,42 @@ static BOOL check_context_(NTLM_CONTEXT* context, const char* file, const char* 
 	if (!context->RecvRc4Seal)
 	{
 		if (WLog_IsLevelActive(log, log_level))
-			WLog_PrintMessage(log, WLOG_MESSAGE_TEXT, log_level, line, file, fkt,
-			                  "invalid context->RecvRc4Seal");
+			WLog_PrintTextMessage(log, log_level, line, file, fkt, "invalid context->RecvRc4Seal");
 		rc = FALSE;
 	}
 	if (!context->SendRc4Seal)
 	{
 		if (WLog_IsLevelActive(log, log_level))
-			WLog_PrintMessage(log, WLOG_MESSAGE_TEXT, log_level, line, file, fkt,
-			                  "invalid context->SendRc4Seal");
+			WLog_PrintTextMessage(log, log_level, line, file, fkt, "invalid context->SendRc4Seal");
 		rc = FALSE;
 	}
 
 	if (!context->SendSigningKey)
 	{
 		if (WLog_IsLevelActive(log, log_level))
-			WLog_PrintMessage(log, WLOG_MESSAGE_TEXT, log_level, line, file, fkt,
-			                  "invalid context->SendSigningKey");
+			WLog_PrintTextMessage(log, log_level, line, file, fkt,
+			                      "invalid context->SendSigningKey");
 		rc = FALSE;
 	}
 	if (!context->RecvSigningKey)
 	{
 		if (WLog_IsLevelActive(log, log_level))
-			WLog_PrintMessage(log, WLOG_MESSAGE_TEXT, log_level, line, file, fkt,
-			                  "invalid context->RecvSigningKey");
+			WLog_PrintTextMessage(log, log_level, line, file, fkt,
+			                      "invalid context->RecvSigningKey");
 		rc = FALSE;
 	}
 	if (!context->SendSealingKey)
 	{
 		if (WLog_IsLevelActive(log, log_level))
-			WLog_PrintMessage(log, WLOG_MESSAGE_TEXT, log_level, line, file, fkt,
-			                  "invalid context->SendSealingKey");
+			WLog_PrintTextMessage(log, log_level, line, file, fkt,
+			                      "invalid context->SendSealingKey");
 		rc = FALSE;
 	}
 	if (!context->RecvSealingKey)
 	{
 		if (WLog_IsLevelActive(log, log_level))
-			WLog_PrintMessage(log, WLOG_MESSAGE_TEXT, log_level, line, file, fkt,
-			                  "invalid context->RecvSealingKey");
+			WLog_PrintTextMessage(log, log_level, line, file, fkt,
+			                      "invalid context->RecvSealingKey");
 		rc = FALSE;
 	}
 	return rc;
@@ -109,21 +108,21 @@ static char* get_name(COMPUTER_NAME_FORMAT type)
 {
 	DWORD nSize = 0;
 
-	if (GetComputerNameExA(type, NULL, &nSize))
-		return NULL;
+	if (GetComputerNameExA(type, nullptr, &nSize))
+		return nullptr;
 
 	if (GetLastError() != ERROR_MORE_DATA)
-		return NULL;
+		return nullptr;
 
 	char* computerName = calloc(1, nSize);
 
 	if (!computerName)
-		return NULL;
+		return nullptr;
 
 	if (!GetComputerNameExA(type, computerName, &nSize))
 	{
 		free(computerName);
-		return NULL;
+		return nullptr;
 	}
 
 	return computerName;
@@ -132,7 +131,7 @@ static char* get_name(COMPUTER_NAME_FORMAT type)
 static int ntlm_SetContextWorkstation(NTLM_CONTEXT* context, char* Workstation)
 {
 	char* ws = Workstation;
-	CHAR* computerName = NULL;
+	CHAR* computerName = nullptr;
 
 	WINPR_ASSERT(context);
 
@@ -162,7 +161,7 @@ static int ntlm_SetContextServicePrincipalNameW(NTLM_CONTEXT* context, LPWSTR Se
 
 	if (!ServicePrincipalName)
 	{
-		context->ServicePrincipalName.Buffer = NULL;
+		context->ServicePrincipalName.Buffer = nullptr;
 		context->ServicePrincipalName.Length = 0;
 		return 1;
 	}
@@ -182,13 +181,13 @@ static int ntlm_SetContextTargetName(NTLM_CONTEXT* context, char* TargetName)
 {
 	char* name = TargetName;
 	DWORD nSize = 0;
-	CHAR* computerName = NULL;
+	CHAR* computerName = nullptr;
 
 	WINPR_ASSERT(context);
 
 	if (!name)
 	{
-		if (GetComputerNameExA(ComputerNameNetBIOS, NULL, &nSize) ||
+		if (GetComputerNameExA(ComputerNameNetBIOS, nullptr, &nSize) ||
 		    GetLastError() != ERROR_MORE_DATA)
 			return -1;
 
@@ -220,7 +219,7 @@ static int ntlm_SetContextTargetName(NTLM_CONTEXT* context, char* TargetName)
 	if (!context->TargetName.pvBuffer || (len > UINT16_MAX / sizeof(WCHAR)))
 	{
 		free(context->TargetName.pvBuffer);
-		context->TargetName.pvBuffer = NULL;
+		context->TargetName.pvBuffer = nullptr;
 
 		if (!TargetName)
 			free(name);
@@ -238,15 +237,14 @@ static int ntlm_SetContextTargetName(NTLM_CONTEXT* context, char* TargetName)
 
 static NTLM_CONTEXT* ntlm_ContextNew(void)
 {
-	HKEY hKey = 0;
-	LONG status = 0;
+	HKEY hKey = nullptr;
 	DWORD dwType = 0;
 	DWORD dwSize = 0;
 	DWORD dwValue = 0;
 	NTLM_CONTEXT* context = (NTLM_CONTEXT*)calloc(1, sizeof(NTLM_CONTEXT));
 
 	if (!context)
-		return NULL;
+		return nullptr;
 
 	context->NTLMv2 = TRUE;
 	context->UseMIC = FALSE;
@@ -255,58 +253,67 @@ static NTLM_CONTEXT* ntlm_ContextNew(void)
 	context->SendWorkstationName = TRUE;
 	context->NegotiateKeyExchange = TRUE;
 	context->UseSamFileDatabase = TRUE;
-	status = RegOpenKeyExA(HKEY_LOCAL_MACHINE, WINPR_KEY, 0, KEY_READ | KEY_WOW64_64KEY, &hKey);
 
-	if (status == ERROR_SUCCESS)
 	{
-		if (RegQueryValueEx(hKey, _T("NTLMv2"), NULL, &dwType, (BYTE*)&dwValue, &dwSize) ==
-		    ERROR_SUCCESS)
-			context->NTLMv2 = dwValue ? 1 : 0;
-
-		if (RegQueryValueEx(hKey, _T("UseMIC"), NULL, &dwType, (BYTE*)&dwValue, &dwSize) ==
-		    ERROR_SUCCESS)
-			context->UseMIC = dwValue ? 1 : 0;
-
-		if (RegQueryValueEx(hKey, _T("SendVersionInfo"), NULL, &dwType, (BYTE*)&dwValue, &dwSize) ==
-		    ERROR_SUCCESS)
-			context->SendVersionInfo = dwValue ? 1 : 0;
-
-		if (RegQueryValueEx(hKey, _T("SendSingleHostData"), NULL, &dwType, (BYTE*)&dwValue,
-		                    &dwSize) == ERROR_SUCCESS)
-			context->SendSingleHostData = dwValue ? 1 : 0;
-
-		if (RegQueryValueEx(hKey, _T("SendWorkstationName"), NULL, &dwType, (BYTE*)&dwValue,
-		                    &dwSize) == ERROR_SUCCESS)
-			context->SendWorkstationName = dwValue ? 1 : 0;
-
-		if (RegQueryValueEx(hKey, _T("WorkstationName"), NULL, &dwType, NULL, &dwSize) ==
-		    ERROR_SUCCESS)
+		char* key = winpr_getApplicatonDetailsRegKey(WINPR_KEY);
+		if (key)
 		{
-			char* workstation = (char*)malloc(dwSize + 1);
+			const LONG status =
+			    RegOpenKeyExA(HKEY_LOCAL_MACHINE, key, 0, KEY_READ | KEY_WOW64_64KEY, &hKey);
+			free(key);
 
-			if (!workstation)
+			if (status == ERROR_SUCCESS)
 			{
-				free(context);
-				return NULL;
+				if (RegQueryValueEx(hKey, _T("NTLMv2"), nullptr, &dwType, (BYTE*)&dwValue,
+				                    &dwSize) == ERROR_SUCCESS)
+					context->NTLMv2 = dwValue ? 1 : 0;
+
+				if (RegQueryValueEx(hKey, _T("UseMIC"), nullptr, &dwType, (BYTE*)&dwValue,
+				                    &dwSize) == ERROR_SUCCESS)
+					context->UseMIC = dwValue ? 1 : 0;
+
+				if (RegQueryValueEx(hKey, _T("SendVersionInfo"), nullptr, &dwType, (BYTE*)&dwValue,
+				                    &dwSize) == ERROR_SUCCESS)
+					context->SendVersionInfo = dwValue ? 1 : 0;
+
+				if (RegQueryValueEx(hKey, _T("SendSingleHostData"), nullptr, &dwType,
+				                    (BYTE*)&dwValue, &dwSize) == ERROR_SUCCESS)
+					context->SendSingleHostData = dwValue ? 1 : 0;
+
+				if (RegQueryValueEx(hKey, _T("SendWorkstationName"), nullptr, &dwType,
+				                    (BYTE*)&dwValue, &dwSize) == ERROR_SUCCESS)
+					context->SendWorkstationName = dwValue ? 1 : 0;
+
+				if (RegQueryValueEx(hKey, _T("WorkstationName"), nullptr, &dwType, nullptr,
+				                    &dwSize) == ERROR_SUCCESS)
+				{
+					char* workstation = (char*)malloc(dwSize + 1);
+
+					if (!workstation)
+					{
+						free(context);
+						return nullptr;
+					}
+
+					const LONG rc = RegQueryValueExA(hKey, "WorkstationName", nullptr, &dwType,
+					                                 (BYTE*)workstation, &dwSize);
+					if (rc != ERROR_SUCCESS)
+						WLog_WARN(TAG, "Key ''WorkstationName' not found");
+					workstation[dwSize] = '\0';
+
+					if (ntlm_SetContextWorkstation(context, workstation) < 0)
+					{
+						free(workstation);
+						free(context);
+						return nullptr;
+					}
+
+					free(workstation);
+				}
+
+				RegCloseKey(hKey);
 			}
-
-			status = RegQueryValueExA(hKey, "WorkstationName", NULL, &dwType, (BYTE*)workstation,
-			                          &dwSize);
-			if (status != ERROR_SUCCESS)
-				WLog_WARN(TAG, "Key ''WorkstationName' not found");
-			workstation[dwSize] = '\0';
-
-			if (ntlm_SetContextWorkstation(context, workstation) < 0)
-			{
-				free(workstation);
-				free(context);
-				return NULL;
-			}
-
-			free(workstation);
 		}
-
-		RegCloseKey(hKey);
 	}
 
 	/*
@@ -314,13 +321,14 @@ static NTLM_CONTEXT* ntlm_ContextNew(void)
 	 * but enabling it in WinPR breaks TS Gateway at this point
 	 */
 	context->SuppressExtendedProtection = FALSE;
-	status = RegOpenKeyEx(HKEY_LOCAL_MACHINE, _T("System\\CurrentControlSet\\Control\\LSA"), 0,
-	                      KEY_READ | KEY_WOW64_64KEY, &hKey);
+	const LONG status =
+	    RegOpenKeyEx(HKEY_LOCAL_MACHINE, _T("System\\CurrentControlSet\\Control\\LSA"), 0,
+	                 KEY_READ | KEY_WOW64_64KEY, &hKey);
 
 	if (status == ERROR_SUCCESS)
 	{
-		if (RegQueryValueEx(hKey, _T("SuppressExtendedProtection"), NULL, &dwType, (BYTE*)&dwValue,
-		                    &dwSize) == ERROR_SUCCESS)
+		if (RegQueryValueEx(hKey, _T("SuppressExtendedProtection"), nullptr, &dwType,
+		                    (BYTE*)&dwValue, &dwSize) == ERROR_SUCCESS)
 			context->SuppressExtendedProtection = dwValue ? 1 : 0;
 
 		RegCloseKey(hKey);
@@ -353,15 +361,26 @@ static void ntlm_ContextFree(NTLM_CONTEXT* context)
 	sspi_SecBufferFree(&context->LmChallengeResponse);
 	free(context->ServicePrincipalName.Buffer);
 	free(context->Workstation.Buffer);
+
+	/* Zero sensitive key material before freeing the context */
+	memset(context->NtlmHash, 0, sizeof(context->NtlmHash));
+	memset(context->NtlmV2Hash, 0, sizeof(context->NtlmV2Hash));
+	memset(context->SessionBaseKey, 0, sizeof(context->SessionBaseKey));
+	memset(context->KeyExchangeKey, 0, sizeof(context->KeyExchangeKey));
+	memset(context->RandomSessionKey, 0, sizeof(context->RandomSessionKey));
+	memset(context->ExportedSessionKey, 0, sizeof(context->ExportedSessionKey));
+	memset(context->EncryptedRandomSessionKey, 0, sizeof(context->EncryptedRandomSessionKey));
+	memset(context->NtProofString, 0, sizeof(context->NtProofString));
 	free(context);
 }
 
 static SECURITY_STATUS SEC_ENTRY ntlm_AcquireCredentialsHandleW(
-    SEC_WCHAR* pszPrincipal, SEC_WCHAR* pszPackage, ULONG fCredentialUse, void* pvLogonID,
-    void* pAuthData, SEC_GET_KEY_FN pGetKeyFn, void* pvGetKeyArgument, PCredHandle phCredential,
-    PTimeStamp ptsExpiry)
+    WINPR_ATTR_UNUSED SEC_WCHAR* pszPrincipal, WINPR_ATTR_UNUSED SEC_WCHAR* pszPackage,
+    ULONG fCredentialUse, WINPR_ATTR_UNUSED void* pvLogonID, void* pAuthData,
+    SEC_GET_KEY_FN pGetKeyFn, void* pvGetKeyArgument, PCredHandle phCredential,
+    WINPR_ATTR_UNUSED PTimeStamp ptsExpiry)
 {
-	SEC_WINPR_NTLM_SETTINGS* settings = NULL;
+	SEC_WINPR_NTLM_SETTINGS* settings = nullptr;
 
 	if ((fCredentialUse != SECPKG_CRED_OUTBOUND) && (fCredentialUse != SECPKG_CRED_INBOUND) &&
 	    (fCredentialUse != SECPKG_CRED_BOTH))
@@ -382,8 +401,12 @@ static SECURITY_STATUS SEC_ENTRY ntlm_AcquireCredentialsHandleW(
 	{
 		UINT32 identityFlags = sspi_GetAuthIdentityFlags(pAuthData);
 
-		sspi_CopyAuthIdentity(&(credentials->identity),
-		                      (const SEC_WINNT_AUTH_IDENTITY_INFO*)pAuthData);
+		if (sspi_CopyAuthIdentity(&(credentials->identity),
+		                          (const SEC_WINNT_AUTH_IDENTITY_INFO*)pAuthData) < 0)
+		{
+			sspi_CredentialsFree(credentials);
+			return SEC_E_INVALID_PARAMETER;
+		}
 
 		if (identityFlags & SEC_WINNT_AUTH_IDENTITY_EXTENDED)
 			settings = (((SEC_WINNT_AUTH_IDENTITY_WINPR*)pAuthData)->ntlmSettings);
@@ -415,18 +438,18 @@ static SECURITY_STATUS SEC_ENTRY ntlm_AcquireCredentialsHandleA(
     PTimeStamp ptsExpiry)
 {
 	SECURITY_STATUS status = SEC_E_INSUFFICIENT_MEMORY;
-	SEC_WCHAR* principal = NULL;
-	SEC_WCHAR* package = NULL;
+	SEC_WCHAR* principal = nullptr;
+	SEC_WCHAR* package = nullptr;
 
 	if (pszPrincipal)
 	{
-		principal = ConvertUtf8ToWCharAlloc(pszPrincipal, NULL);
+		principal = ConvertUtf8ToWCharAlloc(pszPrincipal, nullptr);
 		if (!principal)
 			goto fail;
 	}
 	if (pszPackage)
 	{
-		package = ConvertUtf8ToWCharAlloc(pszPackage, NULL);
+		package = ConvertUtf8ToWCharAlloc(pszPackage, nullptr);
 		if (!package)
 			goto fail;
 	}
@@ -449,7 +472,7 @@ static SECURITY_STATUS SEC_ENTRY ntlm_FreeCredentialsHandle(PCredHandle phCreden
 
 	SSPI_CREDENTIALS* credentials =
 	    (SSPI_CREDENTIALS*)sspi_SecureHandleGetLowerPointer(phCredential);
-
+	sspi_SecureHandleInvalidate(phCredential);
 	if (!credentials)
 		return SEC_E_INVALID_HANDLE;
 
@@ -457,8 +480,9 @@ static SECURITY_STATUS SEC_ENTRY ntlm_FreeCredentialsHandle(PCredHandle phCreden
 	return SEC_E_OK;
 }
 
-static SECURITY_STATUS SEC_ENTRY ntlm_QueryCredentialsAttributesW(PCredHandle phCredential,
-                                                                  ULONG ulAttribute, void* pBuffer)
+static SECURITY_STATUS SEC_ENTRY ntlm_QueryCredentialsAttributesW(
+    WINPR_ATTR_UNUSED PCredHandle phCredential, WINPR_ATTR_UNUSED ULONG ulAttribute,
+    WINPR_ATTR_UNUSED void* pBuffer)
 {
 	if (ulAttribute == SECPKG_CRED_ATTR_NAMES)
 	{
@@ -478,15 +502,15 @@ static SECURITY_STATUS SEC_ENTRY ntlm_QueryCredentialsAttributesA(PCredHandle ph
 /**
  * @see http://msdn.microsoft.com/en-us/library/windows/desktop/aa374707
  */
-static SECURITY_STATUS SEC_ENTRY
-ntlm_AcceptSecurityContext(PCredHandle phCredential, PCtxtHandle phContext, PSecBufferDesc pInput,
-                           ULONG fContextReq, ULONG TargetDataRep, PCtxtHandle phNewContext,
-                           PSecBufferDesc pOutput, PULONG pfContextAttr, PTimeStamp ptsTimeStamp)
+static SECURITY_STATUS SEC_ENTRY ntlm_AcceptSecurityContext(
+    PCredHandle phCredential, PCtxtHandle phContext, PSecBufferDesc pInput, ULONG fContextReq,
+    WINPR_ATTR_UNUSED ULONG TargetDataRep, PCtxtHandle phNewContext, PSecBufferDesc pOutput,
+    WINPR_ATTR_UNUSED PULONG pfContextAttr, WINPR_ATTR_UNUSED PTimeStamp ptsTimeStamp)
 {
 	SECURITY_STATUS status = 0;
-	SSPI_CREDENTIALS* credentials = NULL;
-	PSecBuffer input_buffer = NULL;
-	PSecBuffer output_buffer = NULL;
+	SSPI_CREDENTIALS* credentials = nullptr;
+	PSecBuffer input_buffer = nullptr;
+	PSecBuffer output_buffer = nullptr;
 
 	/* behave like windows SSPIs that don't want empty context */
 	if (phContext && !phContext->dwLower && !phContext->dwUpper)
@@ -512,7 +536,7 @@ ntlm_AcceptSecurityContext(PCredHandle phCredential, PCtxtHandle phContext, PSec
 		context->HashCallback = credentials->ntlmSettings.hashCallback;
 		context->HashCallbackArg = credentials->ntlmSettings.hashCallbackArg;
 
-		ntlm_SetContextTargetName(context, NULL);
+		ntlm_SetContextTargetName(context, nullptr);
 		sspi_SecureHandleSetLowerPointer(phNewContext, context);
 		sspi_SecureHandleSetUpperPointer(phNewContext, (void*)NTLM_PACKAGE_NAME);
 	}
@@ -598,20 +622,22 @@ ntlm_AcceptSecurityContext(PCredHandle phCredential, PCtxtHandle phContext, PSec
 	}
 }
 
-static SECURITY_STATUS SEC_ENTRY ntlm_ImpersonateSecurityContext(PCtxtHandle phContext)
+static SECURITY_STATUS SEC_ENTRY
+ntlm_ImpersonateSecurityContext(WINPR_ATTR_UNUSED PCtxtHandle phContext)
 {
 	return SEC_E_OK;
 }
 
 static SECURITY_STATUS SEC_ENTRY ntlm_InitializeSecurityContextW(
     PCredHandle phCredential, PCtxtHandle phContext, SEC_WCHAR* pszTargetName, ULONG fContextReq,
-    ULONG Reserved1, ULONG TargetDataRep, PSecBufferDesc pInput, ULONG Reserved2,
-    PCtxtHandle phNewContext, PSecBufferDesc pOutput, PULONG pfContextAttr, PTimeStamp ptsExpiry)
+    WINPR_ATTR_UNUSED ULONG Reserved1, WINPR_ATTR_UNUSED ULONG TargetDataRep, PSecBufferDesc pInput,
+    WINPR_ATTR_UNUSED ULONG Reserved2, PCtxtHandle phNewContext, PSecBufferDesc pOutput,
+    WINPR_ATTR_UNUSED PULONG pfContextAttr, WINPR_ATTR_UNUSED PTimeStamp ptsExpiry)
 {
 	SECURITY_STATUS status = 0;
-	SSPI_CREDENTIALS* credentials = NULL;
-	PSecBuffer input_buffer = NULL;
-	PSecBuffer output_buffer = NULL;
+	SSPI_CREDENTIALS* credentials = nullptr;
+	PSecBuffer input_buffer = nullptr;
+	PSecBuffer output_buffer = nullptr;
 
 	/* behave like windows SSPIs that don't want empty context */
 	if (phContext && !phContext->dwLower && !phContext->dwUpper)
@@ -639,7 +665,7 @@ static SECURITY_STATUS SEC_ENTRY ntlm_InitializeSecurityContextW(
 
 		if (context->Workstation.Length < 1)
 		{
-			if (ntlm_SetContextWorkstation(context, NULL) < 0)
+			if (ntlm_SetContextWorkstation(context, nullptr) < 0)
 			{
 				ntlm_ContextFree(context);
 				return SEC_E_INTERNAL_ERROR;
@@ -736,11 +762,11 @@ static SECURITY_STATUS SEC_ENTRY ntlm_InitializeSecurityContextA(
     PCtxtHandle phNewContext, PSecBufferDesc pOutput, PULONG pfContextAttr, PTimeStamp ptsExpiry)
 {
 	SECURITY_STATUS status = 0;
-	SEC_WCHAR* pszTargetNameW = NULL;
+	SEC_WCHAR* pszTargetNameW = nullptr;
 
 	if (pszTargetName)
 	{
-		pszTargetNameW = ConvertUtf8ToWCharAlloc(pszTargetName, NULL);
+		pszTargetNameW = ConvertUtf8ToWCharAlloc(pszTargetName, nullptr);
 		if (!pszTargetNameW)
 			return SEC_E_INTERNAL_ERROR;
 	}
@@ -757,14 +783,15 @@ static SECURITY_STATUS SEC_ENTRY ntlm_InitializeSecurityContextA(
 static SECURITY_STATUS SEC_ENTRY ntlm_DeleteSecurityContext(PCtxtHandle phContext)
 {
 	NTLM_CONTEXT* context = (NTLM_CONTEXT*)sspi_SecureHandleGetLowerPointer(phContext);
+	sspi_SecureHandleInvalidate(phContext);
 	ntlm_ContextFree(context);
 	return SEC_E_OK;
 }
 
 SECURITY_STATUS ntlm_computeProofValue(NTLM_CONTEXT* ntlm, SecBuffer* ntproof)
 {
-	BYTE* blob = NULL;
-	SecBuffer* target = NULL;
+	BYTE* blob = nullptr;
+	SecBuffer* target = nullptr;
 
 	WINPR_ASSERT(ntlm);
 	WINPR_ASSERT(ntproof);
@@ -789,7 +816,7 @@ SECURITY_STATUS ntlm_computeProofValue(NTLM_CONTEXT* ntlm, SecBuffer* ntproof)
 
 SECURITY_STATUS ntlm_computeMicValue(NTLM_CONTEXT* ntlm, SecBuffer* micvalue)
 {
-	BYTE* blob = NULL;
+	BYTE* blob = nullptr;
 	ULONG msgSize = 0;
 
 	WINPR_ASSERT(ntlm);
@@ -839,8 +866,8 @@ static SECURITY_STATUS SEC_ENTRY ntlm_QueryContextAttributesW(PCtxtHandle phCont
 	}
 	else if (ulAttribute == SECPKG_ATTR_AUTH_IDENTITY)
 	{
-		SSPI_CREDENTIALS* credentials = NULL;
-		const SecPkgContext_AuthIdentity empty = { 0 };
+		SSPI_CREDENTIALS* credentials = nullptr;
+		const SecPkgContext_AuthIdentity empty = WINPR_C_ARRAY_INIT;
 		SecPkgContext_AuthIdentity* AuthIdentity = (SecPkgContext_AuthIdentity*)pBuffer;
 
 		WINPR_ASSERT(AuthIdentity);
@@ -872,7 +899,7 @@ static SECURITY_STATUS SEC_ENTRY ntlm_QueryContextAttributesW(PCtxtHandle phCont
 	}
 	else if (ulAttribute == SECPKG_ATTR_AUTH_NTLM_RANDKEY)
 	{
-		SecBuffer* randkey = NULL;
+		SecBuffer* randkey = nullptr;
 		randkey = (SecBuffer*)pBuffer;
 
 		if (!sspi_SecBufferAlloc(randkey, 16))
@@ -895,6 +922,31 @@ static SECURITY_STATUS SEC_ENTRY ntlm_QueryContextAttributesW(PCtxtHandle phCont
 	else if (ulAttribute == SECPKG_ATTR_AUTH_NTLM_MIC_VALUE)
 	{
 		return ntlm_computeMicValue(context, (SecBuffer*)pBuffer);
+	}
+	else if (ulAttribute == SECPKG_ATTR_PACKAGE_INFO)
+	{
+		SecPkgContext_PackageInfo* PackageInfo = (SecPkgContext_PackageInfo*)pBuffer;
+		size_t size = sizeof(SecPkgInfoA);
+		SecPkgInfoA* pPackageInfo =
+		    (SecPkgInfoA*)sspi_ContextBufferAlloc(QuerySecurityPackageInfoIndex, size);
+
+		if (!pPackageInfo)
+			return SEC_E_INSUFFICIENT_MEMORY;
+
+		pPackageInfo->fCapabilities = NTLM_SecPkgInfoA.fCapabilities;
+		pPackageInfo->wVersion = NTLM_SecPkgInfoA.wVersion;
+		pPackageInfo->wRPCID = NTLM_SecPkgInfoA.wRPCID;
+		pPackageInfo->cbMaxToken = NTLM_SecPkgInfoA.cbMaxToken;
+		pPackageInfo->Name = _strdup(NTLM_SecPkgInfoA.Name);
+		pPackageInfo->Comment = _strdup(NTLM_SecPkgInfoA.Comment);
+
+		if (!pPackageInfo->Name || !pPackageInfo->Comment)
+		{
+			sspi_ContextBufferFree(pPackageInfo);
+			return SEC_E_INSUFFICIENT_MEMORY;
+		}
+		PackageInfo->PackageInfo = pPackageInfo;
+		return SEC_E_OK;
 	}
 
 	WLog_ERR(TAG, "TODO: Implement ulAttribute=0x%08" PRIx32, ulAttribute);
@@ -1024,35 +1076,36 @@ static SECURITY_STATUS SEC_ENTRY ntlm_SetContextAttributesA(PCtxtHandle phContex
 	return ntlm_SetContextAttributesW(phContext, ulAttribute, pBuffer, cbBuffer);
 }
 
-static SECURITY_STATUS SEC_ENTRY ntlm_SetCredentialsAttributesW(PCredHandle phCredential,
-                                                                ULONG ulAttribute, void* pBuffer,
-                                                                ULONG cbBuffer)
+static SECURITY_STATUS SEC_ENTRY ntlm_SetCredentialsAttributesW(
+    WINPR_ATTR_UNUSED PCredHandle phCredential, WINPR_ATTR_UNUSED ULONG ulAttribute,
+    WINPR_ATTR_UNUSED void* pBuffer, WINPR_ATTR_UNUSED ULONG cbBuffer)
 {
 	return SEC_E_UNSUPPORTED_FUNCTION;
 }
 
-static SECURITY_STATUS SEC_ENTRY ntlm_SetCredentialsAttributesA(PCredHandle phCredential,
-                                                                ULONG ulAttribute, void* pBuffer,
-                                                                ULONG cbBuffer)
+static SECURITY_STATUS SEC_ENTRY ntlm_SetCredentialsAttributesA(
+    WINPR_ATTR_UNUSED PCredHandle phCredential, WINPR_ATTR_UNUSED ULONG ulAttribute,
+    WINPR_ATTR_UNUSED void* pBuffer, WINPR_ATTR_UNUSED ULONG cbBuffer)
 {
 	return SEC_E_UNSUPPORTED_FUNCTION;
 }
 
-static SECURITY_STATUS SEC_ENTRY ntlm_RevertSecurityContext(PCtxtHandle phContext)
+static SECURITY_STATUS SEC_ENTRY ntlm_RevertSecurityContext(WINPR_ATTR_UNUSED PCtxtHandle phContext)
 {
 	return SEC_E_OK;
 }
 
-static SECURITY_STATUS SEC_ENTRY ntlm_EncryptMessage(PCtxtHandle phContext, ULONG fQOP,
+static SECURITY_STATUS SEC_ENTRY ntlm_EncryptMessage(PCtxtHandle phContext,
+                                                     WINPR_ATTR_UNUSED ULONG fQOP,
                                                      PSecBufferDesc pMessage, ULONG MessageSeqNo)
 {
 	const UINT32 SeqNo = MessageSeqNo;
 	UINT32 value = 0;
-	BYTE digest[WINPR_MD5_DIGEST_LENGTH] = { 0 };
-	BYTE checksum[8] = { 0 };
+	BYTE digest[WINPR_MD5_DIGEST_LENGTH] = WINPR_C_ARRAY_INIT;
+	BYTE checksum[8] = WINPR_C_ARRAY_INIT;
 	ULONG version = 1;
-	PSecBuffer data_buffer = NULL;
-	PSecBuffer signature_buffer = NULL;
+	PSecBuffer data_buffer = nullptr;
+	PSecBuffer signature_buffer = nullptr;
 	NTLM_CONTEXT* context = (NTLM_CONTEXT*)sspi_SecureHandleGetLowerPointer(phContext);
 	if (!check_context(context))
 		return SEC_E_INVALID_HANDLE;
@@ -1084,18 +1137,29 @@ static SECURITY_STATUS SEC_ENTRY ntlm_EncryptMessage(PCtxtHandle phContext, ULON
 	/* Compute the HMAC-MD5 hash of ConcatenationOf(seq_num,data) using the client signing key */
 	WINPR_HMAC_CTX* hmac = winpr_HMAC_New();
 
-	if (hmac &&
-	    winpr_HMAC_Init(hmac, WINPR_MD_MD5, context->SendSigningKey, WINPR_MD5_DIGEST_LENGTH))
+	BOOL success = FALSE;
 	{
+		if (!hmac)
+			goto hmac_fail;
+		if (!winpr_HMAC_Init(hmac, WINPR_MD_MD5, context->SendSigningKey, WINPR_MD5_DIGEST_LENGTH))
+			goto hmac_fail;
+
 		winpr_Data_Write_UINT32(&value, SeqNo);
-		winpr_HMAC_Update(hmac, (void*)&value, 4);
-		winpr_HMAC_Update(hmac, data, length);
-		winpr_HMAC_Final(hmac, digest, WINPR_MD5_DIGEST_LENGTH);
-		winpr_HMAC_Free(hmac);
+
+		if (!winpr_HMAC_Update(hmac, (void*)&value, 4))
+			goto hmac_fail;
+		if (!winpr_HMAC_Update(hmac, data, length))
+			goto hmac_fail;
+		if (!winpr_HMAC_Final(hmac, digest, WINPR_MD5_DIGEST_LENGTH))
+			goto hmac_fail;
 	}
-	else
+
+	success = TRUE;
+
+hmac_fail:
+	winpr_HMAC_Free(hmac);
+	if (!success)
 	{
-		winpr_HMAC_Free(hmac);
 		free(data);
 		return SEC_E_INSUFFICIENT_MEMORY;
 	}
@@ -1104,21 +1168,28 @@ static SECURITY_STATUS SEC_ENTRY ntlm_EncryptMessage(PCtxtHandle phContext, ULON
 	if ((data_buffer->BufferType & SECBUFFER_READONLY) == 0)
 	{
 		if (context->confidentiality)
-			winpr_RC4_Update(context->SendRc4Seal, length, (BYTE*)data,
-			                 (BYTE*)data_buffer->pvBuffer);
+		{
+			if (!winpr_RC4_Update(context->SendRc4Seal, length, (BYTE*)data,
+			                      (BYTE*)data_buffer->pvBuffer))
+			{
+				free(data);
+				return SEC_E_INSUFFICIENT_MEMORY;
+			}
+		}
 		else
 			CopyMemory(data_buffer->pvBuffer, data, length);
 	}
 
 #ifdef WITH_DEBUG_NTLM
-	WLog_DBG(TAG, "Data Buffer (length = %" PRIuz ")", length);
+	WLog_DBG(TAG, "Data Buffer (length = %" PRIu32 ")", length);
 	winpr_HexDump(TAG, WLOG_DEBUG, data, length);
 	WLog_DBG(TAG, "Encrypted Data Buffer (length = %" PRIu32 ")", data_buffer->cbBuffer);
 	winpr_HexDump(TAG, WLOG_DEBUG, data_buffer->pvBuffer, data_buffer->cbBuffer);
 #endif
 	free(data);
 	/* RC4-encrypt first 8 bytes of digest */
-	winpr_RC4_Update(context->SendRc4Seal, 8, digest, checksum);
+	if (!winpr_RC4_Update(context->SendRc4Seal, 8, digest, checksum))
+		return SEC_E_INSUFFICIENT_MEMORY;
 	if ((signature_buffer->BufferType & SECBUFFER_READONLY) == 0)
 	{
 		BYTE* signature = signature_buffer->pvBuffer;
@@ -1136,16 +1207,17 @@ static SECURITY_STATUS SEC_ENTRY ntlm_EncryptMessage(PCtxtHandle phContext, ULON
 }
 
 static SECURITY_STATUS SEC_ENTRY ntlm_DecryptMessage(PCtxtHandle phContext, PSecBufferDesc pMessage,
-                                                     ULONG MessageSeqNo, PULONG pfQOP)
+                                                     ULONG MessageSeqNo,
+                                                     WINPR_ATTR_UNUSED PULONG pfQOP)
 {
 	const UINT32 SeqNo = (UINT32)MessageSeqNo;
 	UINT32 value = 0;
-	BYTE digest[WINPR_MD5_DIGEST_LENGTH] = { 0 };
-	BYTE checksum[8] = { 0 };
+	BYTE digest[WINPR_MD5_DIGEST_LENGTH] = WINPR_C_ARRAY_INIT;
+	BYTE checksum[8] = WINPR_C_ARRAY_INIT;
 	UINT32 version = 1;
-	BYTE expected_signature[WINPR_MD5_DIGEST_LENGTH] = { 0 };
-	PSecBuffer data_buffer = NULL;
-	PSecBuffer signature_buffer = NULL;
+	BYTE expected_signature[WINPR_MD5_DIGEST_LENGTH] = WINPR_C_ARRAY_INIT;
+	PSecBuffer data_buffer = nullptr;
+	PSecBuffer signature_buffer = nullptr;
 	NTLM_CONTEXT* context = (NTLM_CONTEXT*)sspi_SecureHandleGetLowerPointer(phContext);
 	if (!check_context(context))
 		return SEC_E_INVALID_HANDLE;
@@ -1176,38 +1248,58 @@ static SECURITY_STATUS SEC_ENTRY ntlm_DecryptMessage(PCtxtHandle phContext, PSec
 	/* Decrypt message using with RC4, result overwrites original buffer */
 
 	if (context->confidentiality)
-		winpr_RC4_Update(context->RecvRc4Seal, length, (BYTE*)data, (BYTE*)data_buffer->pvBuffer);
+	{
+		if (!winpr_RC4_Update(context->RecvRc4Seal, length, (BYTE*)data,
+		                      (BYTE*)data_buffer->pvBuffer))
+		{
+			free(data);
+			return SEC_E_INSUFFICIENT_MEMORY;
+		}
+	}
 	else
 		CopyMemory(data_buffer->pvBuffer, data, length);
 
 	/* Compute the HMAC-MD5 hash of ConcatenationOf(seq_num,data) using the client signing key */
 	WINPR_HMAC_CTX* hmac = winpr_HMAC_New();
 
-	if (hmac &&
-	    winpr_HMAC_Init(hmac, WINPR_MD_MD5, context->RecvSigningKey, WINPR_MD5_DIGEST_LENGTH))
+	BOOL success = FALSE;
 	{
+		if (!hmac)
+			goto hmac_fail;
+
+		if (!winpr_HMAC_Init(hmac, WINPR_MD_MD5, context->RecvSigningKey, WINPR_MD5_DIGEST_LENGTH))
+			goto hmac_fail;
+
 		winpr_Data_Write_UINT32(&value, SeqNo);
-		winpr_HMAC_Update(hmac, (void*)&value, 4);
-		winpr_HMAC_Update(hmac, data_buffer->pvBuffer, data_buffer->cbBuffer);
-		winpr_HMAC_Final(hmac, digest, WINPR_MD5_DIGEST_LENGTH);
-		winpr_HMAC_Free(hmac);
+
+		if (!winpr_HMAC_Update(hmac, (void*)&value, 4))
+			goto hmac_fail;
+		if (!winpr_HMAC_Update(hmac, data_buffer->pvBuffer, data_buffer->cbBuffer))
+			goto hmac_fail;
+		if (!winpr_HMAC_Final(hmac, digest, WINPR_MD5_DIGEST_LENGTH))
+			goto hmac_fail;
+
+		success = TRUE;
 	}
-	else
+hmac_fail:
+	winpr_HMAC_Free(hmac);
+	if (!success)
 	{
-		winpr_HMAC_Free(hmac);
 		free(data);
 		return SEC_E_INSUFFICIENT_MEMORY;
 	}
 
 #ifdef WITH_DEBUG_NTLM
-	WLog_DBG(TAG, "Encrypted Data Buffer (length = %" PRIuz ")", length);
+	WLog_DBG(TAG, "Encrypted Data Buffer (length = %" PRIu32 ")", length);
 	winpr_HexDump(TAG, WLOG_DEBUG, data, length);
 	WLog_DBG(TAG, "Data Buffer (length = %" PRIu32 ")", data_buffer->cbBuffer);
 	winpr_HexDump(TAG, WLOG_DEBUG, data_buffer->pvBuffer, data_buffer->cbBuffer);
 #endif
 	free(data);
 	/* RC4-encrypt first 8 bytes of digest */
-	winpr_RC4_Update(context->RecvRc4Seal, 8, digest, checksum);
+	if (!winpr_RC4_Update(context->RecvRc4Seal, 8, digest, checksum))
+		return SEC_E_MESSAGE_ALTERED;
+
 	/* Concatenate version, ciphertext and sequence number to build signature */
 	winpr_Data_Write_UINT32(expected_signature, version);
 	CopyMemory(&expected_signature[4], (void*)checksum, 8);
@@ -1230,14 +1322,16 @@ static SECURITY_STATUS SEC_ENTRY ntlm_DecryptMessage(PCtxtHandle phContext, PSec
 	return SEC_E_OK;
 }
 
-static SECURITY_STATUS SEC_ENTRY ntlm_MakeSignature(PCtxtHandle phContext, ULONG fQOP,
+static SECURITY_STATUS SEC_ENTRY ntlm_MakeSignature(PCtxtHandle phContext,
+                                                    WINPR_ATTR_UNUSED ULONG fQOP,
                                                     PSecBufferDesc pMessage, ULONG MessageSeqNo)
 {
-	PSecBuffer data_buffer = NULL;
-	PSecBuffer sig_buffer = NULL;
+	SECURITY_STATUS status = SEC_E_INTERNAL_ERROR;
+	PSecBuffer data_buffer = nullptr;
+	PSecBuffer sig_buffer = nullptr;
 	UINT32 seq_no = 0;
-	BYTE digest[WINPR_MD5_DIGEST_LENGTH] = { 0 };
-	BYTE checksum[8] = { 0 };
+	BYTE digest[WINPR_MD5_DIGEST_LENGTH] = WINPR_C_ARRAY_INIT;
+	BYTE checksum[8] = WINPR_C_ARRAY_INIT;
 
 	NTLM_CONTEXT* context = sspi_SecureHandleGetLowerPointer(phContext);
 	if (!check_context(context))
@@ -1257,18 +1351,18 @@ static SECURITY_STATUS SEC_ENTRY ntlm_MakeSignature(PCtxtHandle phContext, ULONG
 	WINPR_HMAC_CTX* hmac = winpr_HMAC_New();
 
 	if (!winpr_HMAC_Init(hmac, WINPR_MD_MD5, context->SendSigningKey, WINPR_MD5_DIGEST_LENGTH))
-	{
-		winpr_HMAC_Free(hmac);
-		return SEC_E_INTERNAL_ERROR;
-	}
+		goto fail;
 
 	winpr_Data_Write_UINT32(&seq_no, MessageSeqNo);
-	winpr_HMAC_Update(hmac, (BYTE*)&seq_no, 4);
-	winpr_HMAC_Update(hmac, data_buffer->pvBuffer, data_buffer->cbBuffer);
-	winpr_HMAC_Final(hmac, digest, WINPR_MD5_DIGEST_LENGTH);
-	winpr_HMAC_Free(hmac);
+	if (!winpr_HMAC_Update(hmac, (BYTE*)&seq_no, 4))
+		goto fail;
+	if (!winpr_HMAC_Update(hmac, data_buffer->pvBuffer, data_buffer->cbBuffer))
+		goto fail;
+	if (!winpr_HMAC_Final(hmac, digest, WINPR_MD5_DIGEST_LENGTH))
+		goto fail;
 
-	winpr_RC4_Update(context->SendRc4Seal, 8, digest, checksum);
+	if (!winpr_RC4_Update(context->SendRc4Seal, 8, digest, checksum))
+		goto fail;
 
 	BYTE* signature = sig_buffer->pvBuffer;
 	winpr_Data_Write_UINT32(signature, 1L);
@@ -1276,19 +1370,24 @@ static SECURITY_STATUS SEC_ENTRY ntlm_MakeSignature(PCtxtHandle phContext, ULONG
 	winpr_Data_Write_UINT32(&signature[12], seq_no);
 	sig_buffer->cbBuffer = 16;
 
-	return SEC_E_OK;
+	status = SEC_E_OK;
+
+fail:
+	winpr_HMAC_Free(hmac);
+	return status;
 }
 
 static SECURITY_STATUS SEC_ENTRY ntlm_VerifySignature(PCtxtHandle phContext,
                                                       PSecBufferDesc pMessage, ULONG MessageSeqNo,
-                                                      PULONG pfQOP)
+                                                      WINPR_ATTR_UNUSED PULONG pfQOP)
 {
-	PSecBuffer data_buffer = NULL;
-	PSecBuffer sig_buffer = NULL;
+	SECURITY_STATUS status = SEC_E_INTERNAL_ERROR;
+	PSecBuffer data_buffer = nullptr;
+	PSecBuffer sig_buffer = nullptr;
 	UINT32 seq_no = 0;
-	BYTE digest[WINPR_MD5_DIGEST_LENGTH] = { 0 };
-	BYTE checksum[8] = { 0 };
-	BYTE signature[16] = { 0 };
+	BYTE digest[WINPR_MD5_DIGEST_LENGTH] = WINPR_C_ARRAY_INIT;
+	BYTE checksum[8] = WINPR_C_ARRAY_INIT;
+	BYTE signature[16] = WINPR_C_ARRAY_INIT;
 
 	NTLM_CONTEXT* context = sspi_SecureHandleGetLowerPointer(phContext);
 	if (!check_context(context))
@@ -1308,55 +1407,58 @@ static SECURITY_STATUS SEC_ENTRY ntlm_VerifySignature(PCtxtHandle phContext,
 	WINPR_HMAC_CTX* hmac = winpr_HMAC_New();
 
 	if (!winpr_HMAC_Init(hmac, WINPR_MD_MD5, context->RecvSigningKey, WINPR_MD5_DIGEST_LENGTH))
-	{
-		winpr_HMAC_Free(hmac);
-		return SEC_E_INTERNAL_ERROR;
-	}
+		goto fail;
 
 	winpr_Data_Write_UINT32(&seq_no, MessageSeqNo);
-	winpr_HMAC_Update(hmac, (BYTE*)&seq_no, 4);
-	winpr_HMAC_Update(hmac, data_buffer->pvBuffer, data_buffer->cbBuffer);
-	winpr_HMAC_Final(hmac, digest, WINPR_MD5_DIGEST_LENGTH);
-	winpr_HMAC_Free(hmac);
+	if (!winpr_HMAC_Update(hmac, (BYTE*)&seq_no, 4))
+		goto fail;
+	if (!winpr_HMAC_Update(hmac, data_buffer->pvBuffer, data_buffer->cbBuffer))
+		goto fail;
+	if (!winpr_HMAC_Final(hmac, digest, WINPR_MD5_DIGEST_LENGTH))
+		goto fail;
 
-	winpr_RC4_Update(context->RecvRc4Seal, 8, digest, checksum);
+	if (!winpr_RC4_Update(context->RecvRc4Seal, 8, digest, checksum))
+		goto fail;
 
 	winpr_Data_Write_UINT32(signature, 1L);
 	CopyMemory(&signature[4], checksum, 8);
 	winpr_Data_Write_UINT32(&signature[12], seq_no);
 
+	status = SEC_E_OK;
 	if (memcmp(sig_buffer->pvBuffer, signature, 16) != 0)
-		return SEC_E_MESSAGE_ALTERED;
+		status = SEC_E_MESSAGE_ALTERED;
 
-	return SEC_E_OK;
+fail:
+	winpr_HMAC_Free(hmac);
+	return status;
 }
 
 const SecurityFunctionTableA NTLM_SecurityFunctionTableA = {
 	3,                                /* dwVersion */
-	NULL,                             /* EnumerateSecurityPackages */
+	nullptr,                          /* EnumerateSecurityPackages */
 	ntlm_QueryCredentialsAttributesA, /* QueryCredentialsAttributes */
 	ntlm_AcquireCredentialsHandleA,   /* AcquireCredentialsHandle */
 	ntlm_FreeCredentialsHandle,       /* FreeCredentialsHandle */
-	NULL,                             /* Reserved2 */
+	nullptr,                          /* Reserved2 */
 	ntlm_InitializeSecurityContextA,  /* InitializeSecurityContext */
 	ntlm_AcceptSecurityContext,       /* AcceptSecurityContext */
-	NULL,                             /* CompleteAuthToken */
+	nullptr,                          /* CompleteAuthToken */
 	ntlm_DeleteSecurityContext,       /* DeleteSecurityContext */
-	NULL,                             /* ApplyControlToken */
+	nullptr,                          /* ApplyControlToken */
 	ntlm_QueryContextAttributesA,     /* QueryContextAttributes */
 	ntlm_ImpersonateSecurityContext,  /* ImpersonateSecurityContext */
 	ntlm_RevertSecurityContext,       /* RevertSecurityContext */
 	ntlm_MakeSignature,               /* MakeSignature */
 	ntlm_VerifySignature,             /* VerifySignature */
-	NULL,                             /* FreeContextBuffer */
-	NULL,                             /* QuerySecurityPackageInfo */
-	NULL,                             /* Reserved3 */
-	NULL,                             /* Reserved4 */
-	NULL,                             /* ExportSecurityContext */
-	NULL,                             /* ImportSecurityContext */
-	NULL,                             /* AddCredentials */
-	NULL,                             /* Reserved8 */
-	NULL,                             /* QuerySecurityContextToken */
+	nullptr,                          /* FreeContextBuffer */
+	nullptr,                          /* QuerySecurityPackageInfo */
+	nullptr,                          /* Reserved3 */
+	nullptr,                          /* Reserved4 */
+	nullptr,                          /* ExportSecurityContext */
+	nullptr,                          /* ImportSecurityContext */
+	nullptr,                          /* AddCredentials */
+	nullptr,                          /* Reserved8 */
+	nullptr,                          /* QuerySecurityContextToken */
 	ntlm_EncryptMessage,              /* EncryptMessage */
 	ntlm_DecryptMessage,              /* DecryptMessage */
 	ntlm_SetContextAttributesA,       /* SetContextAttributes */
@@ -1365,30 +1467,30 @@ const SecurityFunctionTableA NTLM_SecurityFunctionTableA = {
 
 const SecurityFunctionTableW NTLM_SecurityFunctionTableW = {
 	3,                                /* dwVersion */
-	NULL,                             /* EnumerateSecurityPackages */
+	nullptr,                          /* EnumerateSecurityPackages */
 	ntlm_QueryCredentialsAttributesW, /* QueryCredentialsAttributes */
 	ntlm_AcquireCredentialsHandleW,   /* AcquireCredentialsHandle */
 	ntlm_FreeCredentialsHandle,       /* FreeCredentialsHandle */
-	NULL,                             /* Reserved2 */
+	nullptr,                          /* Reserved2 */
 	ntlm_InitializeSecurityContextW,  /* InitializeSecurityContext */
 	ntlm_AcceptSecurityContext,       /* AcceptSecurityContext */
-	NULL,                             /* CompleteAuthToken */
+	nullptr,                          /* CompleteAuthToken */
 	ntlm_DeleteSecurityContext,       /* DeleteSecurityContext */
-	NULL,                             /* ApplyControlToken */
+	nullptr,                          /* ApplyControlToken */
 	ntlm_QueryContextAttributesW,     /* QueryContextAttributes */
 	ntlm_ImpersonateSecurityContext,  /* ImpersonateSecurityContext */
 	ntlm_RevertSecurityContext,       /* RevertSecurityContext */
 	ntlm_MakeSignature,               /* MakeSignature */
 	ntlm_VerifySignature,             /* VerifySignature */
-	NULL,                             /* FreeContextBuffer */
-	NULL,                             /* QuerySecurityPackageInfo */
-	NULL,                             /* Reserved3 */
-	NULL,                             /* Reserved4 */
-	NULL,                             /* ExportSecurityContext */
-	NULL,                             /* ImportSecurityContext */
-	NULL,                             /* AddCredentials */
-	NULL,                             /* Reserved8 */
-	NULL,                             /* QuerySecurityContextToken */
+	nullptr,                          /* FreeContextBuffer */
+	nullptr,                          /* QuerySecurityPackageInfo */
+	nullptr,                          /* Reserved3 */
+	nullptr,                          /* Reserved4 */
+	nullptr,                          /* ExportSecurityContext */
+	nullptr,                          /* ImportSecurityContext */
+	nullptr,                          /* AddCredentials */
+	nullptr,                          /* Reserved8 */
+	nullptr,                          /* QuerySecurityContextToken */
 	ntlm_EncryptMessage,              /* EncryptMessage */
 	ntlm_DecryptMessage,              /* DecryptMessage */
 	ntlm_SetContextAttributesW,       /* SetContextAttributes */
@@ -1404,8 +1506,8 @@ const SecPkgInfoA NTLM_SecPkgInfoA = {
 	"NTLM Security Package" /* Comment */
 };
 
-static WCHAR NTLM_SecPkgInfoW_NameBuffer[32] = { 0 };
-static WCHAR NTLM_SecPkgInfoW_CommentBuffer[32] = { 0 };
+static WCHAR NTLM_SecPkgInfoW_NameBuffer[32] = WINPR_C_ARRAY_INIT;
+static WCHAR NTLM_SecPkgInfoW_CommentBuffer[32] = WINPR_C_ARRAY_INIT;
 
 const SecPkgInfoW NTLM_SecPkgInfoW = {
 	0x00082B37,                    /* fCapabilities */
@@ -1425,7 +1527,7 @@ char* ntlm_negotiate_flags_string(char* buffer, size_t size, UINT32 flags)
 
 	for (int x = 0; x < 31; x++)
 	{
-		const UINT32 mask = 1 << x;
+		const UINT32 mask = 1u << x;
 		size_t len = strnlen(buffer, size);
 		if (flags & mask)
 		{
@@ -1436,13 +1538,13 @@ char* ntlm_negotiate_flags_string(char* buffer, size_t size, UINT32 flags)
 			{
 				if (size - len < 1)
 					break;
-				winpr_str_append("|", buffer, size, NULL);
+				winpr_str_append("|", buffer, size, nullptr);
 				len++;
 			}
 
 			if (size - len < flen)
 				break;
-			winpr_str_append(str, buffer, size, NULL);
+			winpr_str_append(str, buffer, size, nullptr);
 		}
 	}
 

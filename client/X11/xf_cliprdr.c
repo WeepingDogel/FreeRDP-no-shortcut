@@ -54,14 +54,7 @@
 
 #define MAX_CLIPBOARD_FORMATS 255
 
-#ifdef WITH_DEBUG_CLIPRDR
 #define DEBUG_CLIPRDR(...) WLog_DBG(TAG, __VA_ARGS__)
-#else
-#define DEBUG_CLIPRDR(...) \
-	do                     \
-	{                      \
-	} while (0)
-#endif
 
 typedef struct
 {
@@ -69,6 +62,7 @@ typedef struct
 	UINT32 formatToRequest;
 	UINT32 localFormat;
 	char* formatName;
+	BOOL isImage;
 } xfCliprdrFormat;
 
 typedef struct
@@ -111,7 +105,7 @@ struct xf_clipboard
 	size_t numTargets;
 	Atom targets[20];
 
-	int requestedFormatId;
+	UINT32 requestedFormatId;
 
 	wHashTable* cachedData;
 	wHashTable* cachedRawData;
@@ -141,6 +135,7 @@ struct xf_clipboard
 	CLIPRDR_FORMAT* lastSentFormats;
 	UINT32 lastSentNumFormats;
 	CliprdrFileContext* file;
+	BOOL isImageContent;
 };
 
 static const char mime_text_plain[] = "text/plain";
@@ -173,11 +168,11 @@ static void requested_format_free(RequestedFormat** ppRequestedFormat)
 
 	free((*ppRequestedFormat)->formatName);
 	free(*ppRequestedFormat);
-	*ppRequestedFormat = NULL;
+	*ppRequestedFormat = nullptr;
 }
 
-static BOOL requested_format_replace(RequestedFormat** ppRequestedFormat, UINT32 formatId,
-                                     const char* formatName)
+static BOOL requested_format_replace(RequestedFormat** ppRequestedFormat, UINT32 remoteFormatId,
+                                     UINT32 localFormatId, const char* formatName)
 {
 	if (!ppRequestedFormat)
 		return FALSE;
@@ -186,8 +181,8 @@ static BOOL requested_format_replace(RequestedFormat** ppRequestedFormat, UINT32
 	RequestedFormat* requested = calloc(1, sizeof(RequestedFormat));
 	if (!requested)
 		return FALSE;
-	requested->localFormat = formatId;
-	requested->formatToRequest = formatId;
+	requested->localFormat = localFormatId;
+	requested->formatToRequest = remoteFormatId;
 	if (formatName)
 	{
 		requested->formatName = _strdup(formatName);
@@ -199,23 +194,6 @@ static BOOL requested_format_replace(RequestedFormat** ppRequestedFormat, UINT32
 	}
 
 	*ppRequestedFormat = requested;
-	return TRUE;
-}
-
-static BOOL requested_format_matches(const RequestedFormat* pRequestedFormat, UINT32 formatId,
-                                     const char* formatName)
-{
-	if (!pRequestedFormat)
-		return FALSE;
-	if (pRequestedFormat->formatToRequest != formatId)
-		return FALSE;
-	if (formatName || pRequestedFormat->formatName)
-	{
-		if (!formatName || !pRequestedFormat->formatName)
-			return FALSE;
-		if (strcmp(formatName, pRequestedFormat->formatName) != 0)
-			return FALSE;
-	}
 	return TRUE;
 }
 
@@ -232,11 +210,11 @@ static void xf_cached_data_free(void* ptr)
 static xfCachedData* xf_cached_data_new(BYTE* data, size_t data_length)
 {
 	if (data_length > UINT32_MAX)
-		return NULL;
+		return nullptr;
 
 	xfCachedData* cached_data = calloc(1, sizeof(xfCachedData));
 	if (!cached_data)
-		return NULL;
+		return nullptr;
 
 	cached_data->data = data;
 	cached_data->data_length = (UINT32)data_length;
@@ -246,12 +224,12 @@ static xfCachedData* xf_cached_data_new(BYTE* data, size_t data_length)
 
 static xfCachedData* xf_cached_data_new_copy(const BYTE* data, size_t data_length)
 {
-	BYTE* copy = NULL;
+	BYTE* copy = nullptr;
 	if (data_length > 0)
 	{
 		copy = calloc(data_length + 1, sizeof(BYTE));
 		if (!copy)
-			return NULL;
+			return nullptr;
 		memcpy(copy, data, data_length);
 	}
 
@@ -273,7 +251,7 @@ static void xf_clipboard_free_server_formats(xfClipboard* clipboard)
 		}
 
 		free(clipboard->serverFormats);
-		clipboard->serverFormats = NULL;
+		clipboard->serverFormats = nullptr;
 	}
 }
 
@@ -287,7 +265,7 @@ static BOOL xf_cliprdr_update_owner(xfClipboard* clipboard)
 	if (!clipboard->sync)
 		return FALSE;
 
-	Window owner = XGetSelectionOwner(xfc->display, clipboard->clipboard_atom);
+	Window owner = LogDynAndXGetSelectionOwner(xfc->log, xfc->display, clipboard->clipboard_atom);
 	if (clipboard->owner == owner)
 		return FALSE;
 
@@ -303,26 +281,27 @@ static void xf_cliprdr_check_owner(xfClipboard* clipboard)
 
 static BOOL xf_cliprdr_is_self_owned(xfClipboard* clipboard)
 {
-	xfContext* xfc = NULL;
+	xfContext* xfc = nullptr;
 
 	WINPR_ASSERT(clipboard);
 
 	xfc = clipboard->xfc;
 	WINPR_ASSERT(xfc);
-	return XGetSelectionOwner(xfc->display, clipboard->clipboard_atom) == xfc->drawable;
+	return LogDynAndXGetSelectionOwner(xfc->log, xfc->display, clipboard->clipboard_atom) ==
+	       xfc->drawable;
 }
 
 static void xf_cliprdr_set_raw_transfer_enabled(xfClipboard* clipboard, BOOL enabled)
 {
 	UINT32 data = WINPR_ASSERTING_INT_CAST(uint32_t, enabled);
-	xfContext* xfc = NULL;
+	xfContext* xfc = nullptr;
 
 	WINPR_ASSERT(clipboard);
 
 	xfc = clipboard->xfc;
 	WINPR_ASSERT(xfc);
-	LogTagAndXChangeProperty(TAG, xfc->display, xfc->drawable, clipboard->raw_transfer_atom,
-	                         XA_INTEGER, 32, PropModeReplace, (BYTE*)&data, 1);
+	LogDynAndXChangeProperty(xfc->log, xfc->display, xfc->drawable, clipboard->raw_transfer_atom,
+	                         XA_INTEGER, 32, PropModeReplace, (const BYTE*)&data, 1);
 }
 
 static BOOL xf_cliprdr_is_raw_transfer_available(xfClipboard* clipboard)
@@ -332,23 +311,23 @@ static BOOL xf_cliprdr_is_raw_transfer_available(xfClipboard* clipboard)
 	int result = 0;
 	unsigned long length = 0;
 	unsigned long bytes_left = 0;
-	UINT32* data = NULL;
+	UINT32* data = nullptr;
 	UINT32 is_enabled = 0;
 	Window owner = None;
-	xfContext* xfc = NULL;
+	xfContext* xfc = nullptr;
 
 	WINPR_ASSERT(clipboard);
 
 	xfc = clipboard->xfc;
 	WINPR_ASSERT(xfc);
 
-	owner = XGetSelectionOwner(xfc->display, clipboard->clipboard_atom);
+	owner = LogDynAndXGetSelectionOwner(xfc->log, xfc->display, clipboard->clipboard_atom);
 
 	if (owner != None)
 	{
-		result = LogTagAndXGetWindowProperty(TAG, xfc->display, owner, clipboard->raw_transfer_atom,
-		                                     0, 4, 0, XA_INTEGER, &type, &format, &length,
-		                                     &bytes_left, (BYTE**)&data);
+		result = LogDynAndXGetWindowProperty(xfc->log, xfc->display, owner,
+		                                     clipboard->raw_transfer_atom, 0, 4, 0, XA_INTEGER,
+		                                     &type, &format, &length, &bytes_left, (BYTE**)&data);
 	}
 
 	if (data)
@@ -363,7 +342,7 @@ static BOOL xf_cliprdr_is_raw_transfer_available(xfClipboard* clipboard)
 	if (result != Success)
 		return FALSE;
 
-	return is_enabled ? TRUE : FALSE;
+	return is_enabled != 0;
 }
 
 static BOOL xf_cliprdr_formats_equal(const CLIPRDR_FORMAT* server, const xfCliprdrFormat* client)
@@ -390,15 +369,20 @@ static const xfCliprdrFormat* xf_cliprdr_get_client_format_by_id(xfClipboard* cl
 {
 	WINPR_ASSERT(clipboard);
 
+	const BOOL formatIsHtml = formatId == ClipboardGetFormatId(clipboard->system, type_HtmlFormat);
+	const BOOL fetchImage = clipboard->isImageContent && formatIsHtml;
 	for (size_t index = 0; index < clipboard->numClientFormats; index++)
 	{
 		const xfCliprdrFormat* format = &(clipboard->clientFormats[index]);
+
+		if (fetchImage && format->isImage)
+			return format;
 
 		if (format->formatToRequest == formatId)
 			return format;
 	}
 
-	return NULL;
+	return nullptr;
 }
 
 static const xfCliprdrFormat* xf_cliprdr_get_client_format_by_atom(xfClipboard* clipboard,
@@ -414,7 +398,7 @@ static const xfCliprdrFormat* xf_cliprdr_get_client_format_by_atom(xfClipboard* 
 			return format;
 	}
 
-	return NULL;
+	return nullptr;
 }
 
 static const CLIPRDR_FORMAT* xf_cliprdr_get_server_format_by_atom(xfClipboard* clipboard, Atom atom)
@@ -437,7 +421,7 @@ static const CLIPRDR_FORMAT* xf_cliprdr_get_server_format_by_atom(xfClipboard* c
 		}
 	}
 
-	return NULL;
+	return nullptr;
 }
 
 /**
@@ -446,9 +430,9 @@ static const CLIPRDR_FORMAT* xf_cliprdr_get_server_format_by_atom(xfClipboard* c
  * @return 0 on success, otherwise a Win32 error code
  */
 static UINT xf_cliprdr_send_data_request(xfClipboard* clipboard, UINT32 formatId,
-                                         const xfCliprdrFormat* cformat)
+                                         WINPR_ATTR_UNUSED const xfCliprdrFormat* cformat)
 {
-	CLIPRDR_FORMAT_DATA_REQUEST request = { 0 };
+	CLIPRDR_FORMAT_DATA_REQUEST request = WINPR_C_ARRAY_INIT;
 	request.requestedFormatId = formatId;
 
 	DEBUG_CLIPRDR("requesting format 0x%08" PRIx32 " [%s] {local 0x%08" PRIx32 "} [%s]", formatId,
@@ -468,12 +452,12 @@ static UINT xf_cliprdr_send_data_request(xfClipboard* clipboard, UINT32 formatId
 static UINT xf_cliprdr_send_data_response(xfClipboard* clipboard, const xfCliprdrFormat* format,
                                           const BYTE* data, size_t size)
 {
-	CLIPRDR_FORMAT_DATA_RESPONSE response = { 0 };
+	CLIPRDR_FORMAT_DATA_RESPONSE response = WINPR_C_ARRAY_INIT;
 
 	WINPR_ASSERT(clipboard);
 
 	/* No request currently pending, do not send a response. */
-	if (clipboard->requestedFormatId < 0)
+	if (clipboard->requestedFormatId == UINT32_MAX)
 		return CHANNEL_RC_OK;
 
 	if (size == 0)
@@ -490,12 +474,14 @@ static UINT xf_cliprdr_send_data_response(xfClipboard* clipboard, const xfCliprd
 	else
 	{
 		WINPR_ASSERT(format);
-		DEBUG_CLIPRDR("send response format 0x%08" PRIx32 " [%s] {local 0x%08" PRIx32 "} [%s]",
+		DEBUG_CLIPRDR("send response format 0x%08" PRIx32 " [%s] {local 0x%08" PRIx32 " [%s]} [%s]",
 		              format->formatToRequest, ClipboardGetFormatIdString(format->formatToRequest),
-		              format->localFormat, format->formatName);
+		              format->localFormat,
+		              ClipboardGetFormatName(clipboard->system, format->localFormat),
+		              format->formatName);
 	}
 	/* Request handled, reset to invalid */
-	clipboard->requestedFormatId = -1;
+	clipboard->requestedFormatId = UINT32_MAX;
 
 	response.common.msgFlags = (data) ? CB_RESPONSE_OK : CB_RESPONSE_FAIL;
 
@@ -511,12 +497,12 @@ static UINT xf_cliprdr_send_data_response(xfClipboard* clipboard, const xfCliprd
 static wStream* xf_cliprdr_serialize_server_format_list(xfClipboard* clipboard)
 {
 	UINT32 formatCount = 0;
-	wStream* s = NULL;
+	wStream* s = nullptr;
 
 	WINPR_ASSERT(clipboard);
 
 	/* Typical MS Word format list is about 80 bytes long. */
-	if (!(s = Stream_New(NULL, 128)))
+	if (!(s = Stream_New(nullptr, 128)))
 	{
 		WLog_ERR(TAG, "failed to allocate serialized format list");
 		goto error;
@@ -551,14 +537,14 @@ static wStream* xf_cliprdr_serialize_server_format_list(xfClipboard* clipboard)
 	return s;
 error:
 	Stream_Free(s, TRUE);
-	return NULL;
+	return nullptr;
 }
 
 static CLIPRDR_FORMAT* xf_cliprdr_parse_server_format_list(BYTE* data, size_t length,
                                                            UINT32* numFormats)
 {
-	wStream* s = NULL;
-	CLIPRDR_FORMAT* formats = NULL;
+	wStream* s = nullptr;
+	CLIPRDR_FORMAT* formats = nullptr;
 
 	WINPR_ASSERT(data || (length == 0));
 	WINPR_ASSERT(numFormats);
@@ -588,7 +574,7 @@ static CLIPRDR_FORMAT* xf_cliprdr_parse_server_format_list(BYTE* data, size_t le
 
 	for (UINT32 i = 0; i < *numFormats; i++)
 	{
-		const char* formatName = NULL;
+		const char* formatName = nullptr;
 		size_t formatNameLength = 0;
 
 		if (!Stream_CheckAndLogRequiredLength(TAG, s, sizeof(UINT32)))
@@ -615,7 +601,7 @@ error:
 	Stream_Free(s, FALSE);
 	free(formats);
 	*numFormats = 0;
-	return NULL;
+	return nullptr;
 }
 
 static void xf_cliprdr_free_formats(CLIPRDR_FORMAT* formats, UINT32 numFormats)
@@ -636,9 +622,9 @@ static CLIPRDR_FORMAT* xf_cliprdr_get_raw_server_formats(xfClipboard* clipboard,
 	int format = 0;
 	unsigned long length = 0;
 	unsigned long remaining = 0;
-	BYTE* data = NULL;
-	CLIPRDR_FORMAT* formats = NULL;
-	xfContext* xfc = NULL;
+	BYTE* data = nullptr;
+	CLIPRDR_FORMAT* formats = nullptr;
+	xfContext* xfc = nullptr;
 
 	WINPR_ASSERT(clipboard);
 	WINPR_ASSERT(numFormats);
@@ -648,10 +634,10 @@ static CLIPRDR_FORMAT* xf_cliprdr_get_raw_server_formats(xfClipboard* clipboard,
 
 	*numFormats = 0;
 
-	Window owner = XGetSelectionOwner(xfc->display, clipboard->clipboard_atom);
-	LogTagAndXGetWindowProperty(TAG, xfc->display, owner, clipboard->raw_format_list_atom, 0, 4096,
-	                            False, clipboard->raw_format_list_atom, &type, &format, &length,
-	                            &remaining, &data);
+	Window owner = LogDynAndXGetSelectionOwner(xfc->log, xfc->display, clipboard->clipboard_atom);
+	LogDynAndXGetWindowProperty(xfc->log, xfc->display, owner, clipboard->raw_format_list_atom, 0,
+	                            4096, False, clipboard->raw_format_list_atom, &type, &format,
+	                            &length, &remaining, &data);
 
 	if (data && length > 0 && format == 8 && type == clipboard->raw_format_list_atom)
 	{
@@ -693,11 +679,11 @@ static CLIPRDR_FORMAT* xf_cliprdr_get_formats_from_targets(xfClipboard* clipboar
                                                            UINT32* numFormats)
 {
 	Atom atom = None;
-	BYTE* data = NULL;
+	BYTE* data = nullptr;
 	int format_property = 0;
-	unsigned long length = 0;
+	unsigned long proplength = 0;
 	unsigned long bytes_left = 0;
-	CLIPRDR_FORMAT* formats = NULL;
+	CLIPRDR_FORMAT* formats = nullptr;
 
 	WINPR_ASSERT(clipboard);
 	WINPR_ASSERT(numFormats);
@@ -706,14 +692,16 @@ static CLIPRDR_FORMAT* xf_cliprdr_get_formats_from_targets(xfClipboard* clipboar
 	WINPR_ASSERT(xfc);
 
 	*numFormats = 0;
-	LogTagAndXGetWindowProperty(TAG, xfc->display, xfc->drawable, clipboard->property_atom, 0, 200,
-	                            0, XA_ATOM, &atom, &format_property, &length, &bytes_left, &data);
+	LogDynAndXGetWindowProperty(xfc->log, xfc->display, xfc->drawable, clipboard->property_atom, 0,
+	                            200, 0, XA_ATOM, &atom, &format_property, &proplength, &bytes_left,
+	                            &data);
 
-	if (length > 0)
+	if (proplength > 0)
 	{
+		unsigned long length = proplength + 1;
 		if (!data)
 		{
-			WLog_ERR(TAG, "XGetWindowProperty set length = %lu but data is NULL", length);
+			WLog_ERR(TAG, "XGetWindowProperty set length = %lu but data is nullptr", length);
 			goto out;
 		}
 
@@ -724,27 +712,57 @@ static CLIPRDR_FORMAT* xf_cliprdr_get_formats_from_targets(xfClipboard* clipboar
 		}
 	}
 
-	for (unsigned long i = 0; i < length; i++)
 	{
-		Atom tatom = ((Atom*)data)[i];
-		const xfCliprdrFormat* format = xf_cliprdr_get_client_format_by_atom(clipboard, tatom);
+		BOOL isImage = FALSE;
+		BOOL hasHtml = FALSE;
+		const uint32_t htmlFormatId = ClipboardRegisterFormat(clipboard->system, type_HtmlFormat);
+		for (unsigned long i = 0; i < proplength; i++)
+		{
+			Atom tatom = ((Atom*)data)[i];
+			const xfCliprdrFormat* format = xf_cliprdr_get_client_format_by_atom(clipboard, tatom);
 
-		if (xf_cliprdr_should_add_format(formats, *numFormats, format))
+			if (xf_cliprdr_should_add_format(formats, *numFormats, format))
+			{
+				CLIPRDR_FORMAT* cformat = &formats[*numFormats];
+				cformat->formatId = format->formatToRequest;
+
+				/* We do not want to double register a format, so check if HTML was already
+				 * registered.
+				 */
+				if (cformat->formatId == htmlFormatId)
+					hasHtml = TRUE;
+
+				/* These are standard image types that will always be registered regardless of
+				 * actual image format. */
+				if (cformat->formatId == CF_TIFF)
+					isImage = TRUE;
+				else if (cformat->formatId == CF_DIB)
+					isImage = TRUE;
+				else if (cformat->formatId == CF_DIBV5)
+					isImage = TRUE;
+
+				if (format->formatName)
+				{
+					cformat->formatName = _strdup(format->formatName);
+					WINPR_ASSERT(cformat->formatName);
+				}
+				else
+					cformat->formatName = nullptr;
+
+				*numFormats += 1;
+			}
+		}
+
+		clipboard->isImageContent = isImage;
+		if (isImage && !hasHtml)
 		{
 			CLIPRDR_FORMAT* cformat = &formats[*numFormats];
-			cformat->formatId = format->formatToRequest;
-			if (format->formatName)
-			{
-				cformat->formatName = _strdup(format->formatName);
-				WINPR_ASSERT(cformat->formatName);
-			}
-			else
-				cformat->formatName = NULL;
+			cformat->formatId = htmlFormatId;
+			cformat->formatName = _strdup(type_HtmlFormat);
 
 			*numFormats += 1;
 		}
 	}
-
 out:
 
 	if (data)
@@ -755,7 +773,7 @@ out:
 
 static CLIPRDR_FORMAT* xf_cliprdr_get_client_formats(xfClipboard* clipboard, UINT32* numFormats)
 {
-	CLIPRDR_FORMAT* formats = NULL;
+	CLIPRDR_FORMAT* formats = nullptr;
 
 	WINPR_ASSERT(clipboard);
 	WINPR_ASSERT(numFormats);
@@ -778,8 +796,8 @@ static CLIPRDR_FORMAT* xf_cliprdr_get_client_formats(xfClipboard* clipboard, UIN
 
 static void xf_cliprdr_provide_server_format_list(xfClipboard* clipboard)
 {
-	wStream* formats = NULL;
-	xfContext* xfc = NULL;
+	wStream* formats = nullptr;
+	xfContext* xfc = nullptr;
 
 	WINPR_ASSERT(clipboard);
 
@@ -792,13 +810,14 @@ static void xf_cliprdr_provide_server_format_list(xfClipboard* clipboard)
 	{
 		const size_t len = Stream_Length(formats);
 		WINPR_ASSERT(len <= INT32_MAX);
-		LogTagAndXChangeProperty(TAG, xfc->display, xfc->drawable, clipboard->raw_format_list_atom,
-		                         clipboard->raw_format_list_atom, 8, PropModeReplace,
-		                         Stream_Buffer(formats), (int)len);
+		LogDynAndXChangeProperty(xfc->log, xfc->display, xfc->drawable,
+		                         clipboard->raw_format_list_atom, clipboard->raw_format_list_atom,
+		                         8, PropModeReplace, Stream_Buffer(formats), (int)len);
 	}
 	else
 	{
-		LogTagAndXDeleteProperty(TAG, xfc->display, xfc->drawable, clipboard->raw_format_list_atom);
+		LogDynAndXDeleteProperty(xfc->log, xfc->display, xfc->drawable,
+		                         clipboard->raw_format_list_atom);
 	}
 
 	Stream_Free(formats, TRUE);
@@ -850,8 +869,12 @@ static void xf_clipboard_formats_free(xfClipboard* clipboard)
 {
 	WINPR_ASSERT(clipboard);
 
+	/* Synchronize RDP/X11 thread with channel thread */
+	xf_lock_x11(clipboard->xfc);
 	xf_cliprdr_free_formats(clipboard->lastSentFormats, clipboard->lastSentNumFormats);
-	clipboard->lastSentFormats = NULL;
+	xf_unlock_x11(clipboard->xfc);
+
+	clipboard->lastSentFormats = nullptr;
 	clipboard->lastSentNumFormats = 0;
 }
 
@@ -909,7 +932,7 @@ static UINT xf_cliprdr_send_format_list(xfClipboard* clipboard, const CLIPRDR_FO
 
 	xf_clipboard_copy_formats(clipboard, formats, numFormats);
 	/* Ensure all pending requests are answered. */
-	xf_cliprdr_send_data_response(clipboard, NULL, NULL, 0);
+	xf_cliprdr_send_data_response(clipboard, nullptr, nullptr, 0);
 
 	xf_cliprdr_clear_cached_data(clipboard);
 
@@ -937,8 +960,8 @@ static void xf_cliprdr_process_requested_data(xfClipboard* clipboard, BOOL hasDa
 	UINT32 SrcSize = 0;
 	UINT32 DstSize = 0;
 	INT64 srcFormatId = -1;
-	BYTE* pDstData = NULL;
-	const xfCliprdrFormat* format = NULL;
+	BYTE* pDstData = nullptr;
+	const xfCliprdrFormat* format = nullptr;
 
 	WINPR_ASSERT(clipboard);
 
@@ -949,12 +972,11 @@ static void xf_cliprdr_process_requested_data(xfClipboard* clipboard, BOOL hasDa
 	 * this ensures on next event that the buffer is not reused. */
 	clipboard->incr_data_length = 0;
 
-	format = xf_cliprdr_get_client_format_by_id(
-	    clipboard, WINPR_ASSERTING_INT_CAST(uint32_t, clipboard->requestedFormatId));
+	format = xf_cliprdr_get_client_format_by_id(clipboard, clipboard->requestedFormatId);
 
 	if (!hasData || !data || !format)
 	{
-		xf_cliprdr_send_data_response(clipboard, format, NULL, 0);
+		xf_cliprdr_send_data_response(clipboard, format, nullptr, 0);
 		return;
 	}
 
@@ -977,7 +999,7 @@ static void xf_cliprdr_process_requested_data(xfClipboard* clipboard, BOOL hasDa
 
 	if (srcFormatId < 0)
 	{
-		xf_cliprdr_send_data_response(clipboard, format, NULL, 0);
+		xf_cliprdr_send_data_response(clipboard, format, nullptr, 0);
 		return;
 	}
 
@@ -988,13 +1010,14 @@ static void xf_cliprdr_process_requested_data(xfClipboard* clipboard, BOOL hasDa
 	if (bSuccess)
 	{
 		DstSize = 0;
-		pDstData = (BYTE*)ClipboardGetData(clipboard->system, format->formatToRequest, &DstSize);
+		pDstData =
+		    (BYTE*)ClipboardGetData(clipboard->system, clipboard->requestedFormatId, &DstSize);
 	}
 	ClipboardUnlock(clipboard->system);
 
 	if (!pDstData)
 	{
-		xf_cliprdr_send_data_response(clipboard, format, NULL, 0);
+		xf_cliprdr_send_data_response(clipboard, format, nullptr, 0);
 		return;
 	}
 
@@ -1013,7 +1036,7 @@ static void xf_cliprdr_process_requested_data(xfClipboard* clipboard, BOOL hasDa
 		UINT error = NO_ERROR;
 		FILEDESCRIPTORW* file_array = (FILEDESCRIPTORW*)pDstData;
 		UINT32 file_count = DstSize / sizeof(FILEDESCRIPTORW);
-		pDstData = NULL;
+		pDstData = nullptr;
 		DstSize = 0;
 
 		const UINT32 flags = cliprdr_file_context_remote_get_flags(clipboard->file);
@@ -1037,22 +1060,6 @@ static void xf_cliprdr_process_requested_data(xfClipboard* clipboard, BOOL hasDa
 
 	xf_cliprdr_send_data_response(clipboard, format, pDstData, DstSize);
 	free(pDstData);
-}
-
-static BOOL xf_add_input_flags(xfClipboard* clipboard, long mask)
-{
-	WINPR_ASSERT(clipboard);
-
-	xfContext* xfc = clipboard->xfc;
-	WINPR_ASSERT(xfc);
-
-	XWindowAttributes attr = { 0 };
-	XGetWindowAttributes(xfc->display, xfc->drawable, &attr);
-	if ((attr.all_event_masks & mask) == 0)
-		clipboard->event_mask = attr.all_event_masks;
-
-	XSelectInput(xfc->display, xfc->drawable, attr.all_event_masks | mask);
-	return TRUE;
 }
 
 static BOOL xf_restore_input_flags(xfClipboard* clipboard)
@@ -1100,12 +1107,12 @@ static BOOL xf_cliprdr_get_requested_data(xfClipboard* clipboard, Atom target)
 	xfContext* xfc = clipboard->xfc;
 	WINPR_ASSERT(xfc);
 
-	const xfCliprdrFormat* format = xf_cliprdr_get_client_format_by_id(
-	    clipboard, WINPR_ASSERTING_INT_CAST(uint32_t, clipboard->requestedFormatId));
+	const xfCliprdrFormat* format =
+	    xf_cliprdr_get_client_format_by_id(clipboard, clipboard->requestedFormatId);
 
 	if (!format || (format->atom != target))
 	{
-		xf_cliprdr_send_data_response(clipboard, format, NULL, 0);
+		xf_cliprdr_send_data_response(clipboard, format, nullptr, 0);
 		return FALSE;
 	}
 
@@ -1114,13 +1121,15 @@ static BOOL xf_cliprdr_get_requested_data(xfClipboard* clipboard, Atom target)
 	int format_property = 0;
 	unsigned long length = 0;
 	unsigned long total_bytes = 0;
-	BYTE* property_data = NULL;
-	const int rc = LogTagAndXGetWindowProperty(
-	    TAG, xfc->display, xfc->drawable, clipboard->property_atom, 0, 0, False, target, &type,
+	BYTE* property_data = nullptr;
+	const int rc = LogDynAndXGetWindowProperty(
+	    xfc->log, xfc->display, xfc->drawable, clipboard->property_atom, 0, 0, False, target, &type,
 	    &format_property, &length, &total_bytes, &property_data);
+	if (property_data)
+		XFree(property_data);
 	if (rc != Success)
 	{
-		xf_cliprdr_send_data_response(clipboard, format, NULL, 0);
+		xf_cliprdr_send_data_response(clipboard, format, nullptr, 0);
 		return FALSE;
 	}
 
@@ -1140,7 +1149,7 @@ static BOOL xf_cliprdr_get_requested_data(xfClipboard* clipboard, Atom target)
 	}
 	else
 	{
-		BYTE* incremental_data = NULL;
+		BYTE* incremental_data = nullptr;
 		unsigned long incremental_len = 0;
 
 		/* Incremental updates completed, pass data */
@@ -1151,8 +1160,8 @@ static BOOL xf_cliprdr_get_requested_data(xfClipboard* clipboard, Atom target)
 			has_data = TRUE;
 		}
 		/* Read incremental data batch */
-		else if (LogTagAndXGetWindowProperty(
-		             TAG, xfc->display, xfc->drawable, clipboard->property_atom, 0,
+		else if (LogDynAndXGetWindowProperty(
+		             xfc->log, xfc->display, xfc->drawable, clipboard->property_atom, 0,
 		             WINPR_ASSERTING_INT_CAST(int32_t, total_bytes), False, target, &type,
 		             &format_property, &incremental_len, &length, &incremental_data) == Success)
 		{
@@ -1164,7 +1173,7 @@ static BOOL xf_cliprdr_get_requested_data(xfClipboard* clipboard, Atom target)
 			XFree(incremental_data);
 	}
 
-	LogTagAndXDeleteProperty(TAG, xfc->display, xfc->drawable, clipboard->property_atom);
+	LogDynAndXDeleteProperty(xfc->log, xfc->display, xfc->drawable, clipboard->property_atom);
 	xf_cliprdr_process_requested_data(clipboard, has_data, clipboard->incr_data, len);
 
 	return TRUE;
@@ -1188,7 +1197,7 @@ static void xf_cliprdr_append_target(xfClipboard* clipboard, Atom target)
 
 static void xf_cliprdr_provide_targets(xfClipboard* clipboard, const XSelectionEvent* respond)
 {
-	xfContext* xfc = NULL;
+	xfContext* xfc = nullptr;
 
 	WINPR_ASSERT(clipboard);
 
@@ -1198,15 +1207,15 @@ static void xf_cliprdr_provide_targets(xfClipboard* clipboard, const XSelectionE
 	if (respond->property != None)
 	{
 		WINPR_ASSERT(clipboard->numTargets <= INT32_MAX);
-		LogTagAndXChangeProperty(TAG, xfc->display, respond->requestor, respond->property, XA_ATOM,
-		                         32, PropModeReplace, (BYTE*)clipboard->targets,
+		LogDynAndXChangeProperty(xfc->log, xfc->display, respond->requestor, respond->property,
+		                         XA_ATOM, 32, PropModeReplace, (const BYTE*)clipboard->targets,
 		                         (int)clipboard->numTargets);
 	}
 }
 
 static void xf_cliprdr_provide_timestamp(xfClipboard* clipboard, const XSelectionEvent* respond)
 {
-	xfContext* xfc = NULL;
+	xfContext* xfc = nullptr;
 
 	WINPR_ASSERT(clipboard);
 
@@ -1215,34 +1224,35 @@ static void xf_cliprdr_provide_timestamp(xfClipboard* clipboard, const XSelectio
 
 	if (respond->property != None)
 	{
-		LogTagAndXChangeProperty(TAG, xfc->display, respond->requestor, respond->property,
+		LogDynAndXChangeProperty(xfc->log, xfc->display, respond->requestor, respond->property,
 		                         XA_INTEGER, 32, PropModeReplace,
-		                         (BYTE*)&clipboard->selection_ownership_timestamp, 1);
+		                         (const BYTE*)&clipboard->selection_ownership_timestamp, 1);
 	}
 }
 
-static void xf_cliprdr_provide_data(xfClipboard* clipboard, const XSelectionEvent* respond,
-                                    const BYTE* data, UINT32 size)
+#define xf_cliprdr_provide_data(clipboard, respond, data, size) \
+	xf_cliprdr_provide_data_((clipboard), (respond), (data), (size), __FILE__, __func__, __LINE__)
+static void xf_cliprdr_provide_data_(xfClipboard* clipboard, const XSelectionEvent* respond,
+                                     const BYTE* data, UINT32 size, const char* file,
+                                     const char* fkt, size_t line)
 {
-	xfContext* xfc = NULL;
-
 	WINPR_ASSERT(clipboard);
 
-	xfc = clipboard->xfc;
+	xfContext* xfc = clipboard->xfc;
 	WINPR_ASSERT(xfc);
 
 	if (respond->property != None)
 	{
-		LogTagAndXChangeProperty(TAG, xfc->display, respond->requestor, respond->property,
-		                         respond->target, 8, PropModeReplace, data,
-		                         WINPR_ASSERTING_INT_CAST(int32_t, size));
+		LogDynAndXChangeProperty_ex(xfc->log, file, fkt, line, xfc->display, respond->requestor,
+		                            respond->property, respond->target, 8, PropModeReplace, data,
+		                            WINPR_ASSERTING_INT_CAST(int32_t, size));
 	}
 }
 
 static void log_selection_event(xfContext* xfc, const XEvent* event)
 {
 	const DWORD level = WLOG_TRACE;
-	static wLog* _log_cached_ptr = NULL;
+	static wLog* _log_cached_ptr = nullptr;
 	if (!_log_cached_ptr)
 		_log_cached_ptr = WLog_Get(TAG);
 	if (WLog_IsLevelActive(_log_cached_ptr, level))
@@ -1427,9 +1437,6 @@ static xfCachedData* convert_data_from_existing_raw_data(xfClipboard* clipboard,
                                                          UINT32 srcFormatId, BOOL nullTerminated,
                                                          UINT32 dstFormatId)
 {
-	xfCachedData* cached_data = NULL;
-	BOOL success = 0;
-	BYTE* dst_data = NULL;
 	UINT32 dst_size = 0;
 
 	WINPR_ASSERT(clipboard);
@@ -1437,22 +1444,23 @@ static xfCachedData* convert_data_from_existing_raw_data(xfClipboard* clipboard,
 	WINPR_ASSERT(cached_raw_data->data);
 
 	ClipboardLock(clipboard->system);
-	success = ClipboardSetData(clipboard->system, srcFormatId, cached_raw_data->data,
-	                           cached_raw_data->data_length);
+	BOOL success = ClipboardSetData(clipboard->system, srcFormatId, cached_raw_data->data,
+	                                cached_raw_data->data_length);
 	if (!success)
 	{
 		WLog_WARN(TAG, "Failed to set clipboard data (formatId: %u, data: %p, data_length: %u)",
-		          srcFormatId, cached_raw_data->data, cached_raw_data->data_length);
+		          srcFormatId, WINPR_CXX_COMPAT_CAST(const void*, cached_raw_data->data),
+		          cached_raw_data->data_length);
 		ClipboardUnlock(clipboard->system);
-		return NULL;
+		return nullptr;
 	}
 
-	dst_data = ClipboardGetData(clipboard->system, dstFormatId, &dst_size);
+	BYTE* dst_data = ClipboardGetData(clipboard->system, dstFormatId, &dst_size);
 	if (!dst_data)
 	{
 		WLog_WARN(TAG, "Failed to get converted clipboard data");
 		ClipboardUnlock(clipboard->system);
-		return NULL;
+		return nullptr;
 	}
 	ClipboardUnlock(clipboard->system);
 
@@ -1468,19 +1476,19 @@ static xfCachedData* convert_data_from_existing_raw_data(xfClipboard* clipboard,
 		}
 	}
 
-	cached_data = xf_cached_data_new(dst_data, dst_size);
+	xfCachedData* cached_data = xf_cached_data_new(dst_data, dst_size);
 	if (!cached_data)
 	{
 		WLog_WARN(TAG, "Failed to allocate cache entry");
 		free(dst_data);
-		return NULL;
+		return nullptr;
 	}
 
 	if (!HashTable_Insert(clipboard->cachedData, format_to_cache_slot(dstFormatId), cached_data))
 	{
 		WLog_WARN(TAG, "Failed to cache clipboard data");
 		xf_cached_data_free(cached_data);
-		return NULL;
+		return nullptr;
 	}
 
 	return cached_data;
@@ -1492,13 +1500,13 @@ static BOOL xf_cliprdr_process_selection_request(xfClipboard* clipboard,
 	int fmt = 0;
 	Atom type = 0;
 	UINT32 formatId = 0;
-	XSelectionEvent* respond = NULL;
-	BYTE* data = NULL;
+	XSelectionEvent* respond = nullptr;
+	BYTE* data = nullptr;
 	BOOL delayRespond = 0;
 	BOOL rawTransfer = 0;
 	unsigned long length = 0;
 	unsigned long bytes_left = 0;
-	xfContext* xfc = NULL;
+	xfContext* xfc = nullptr;
 
 	WINPR_ASSERT(clipboard);
 	WINPR_ASSERT(xevent);
@@ -1548,14 +1556,13 @@ static BOOL xf_cliprdr_process_selection_request(xfClipboard* clipboard,
 		{
 			formatId = format->formatId;
 			rawTransfer = FALSE;
-			xfCachedData* cached_data = NULL;
-			UINT32 dstFormatId = 0;
+			xfCachedData* cached_data = nullptr;
 
 			if (formatId == CF_RAW)
 			{
-				if (LogTagAndXGetWindowProperty(
-				        TAG, xfc->display, xevent->requestor, clipboard->property_atom, 0, 4, 0,
-				        XA_INTEGER, &type, &fmt, &length, &bytes_left, &data) != Success)
+				if (LogDynAndXGetWindowProperty(
+				        xfc->log, xfc->display, xevent->requestor, clipboard->property_atom, 0, 4,
+				        0, XA_INTEGER, &type, &fmt, &length, &bytes_left, &data) != Success)
 				{
 				}
 
@@ -1567,30 +1574,35 @@ static BOOL xf_cliprdr_process_selection_request(xfClipboard* clipboard,
 				}
 			}
 
-			dstFormatId = get_dst_format_id_for_local_request(clipboard, cformat);
-			DEBUG_CLIPRDR("formatId: %u, dstFormatId: %u", formatId, dstFormatId);
+			const UINT32 dstFormatId = get_dst_format_id_for_local_request(clipboard, cformat);
+			DEBUG_CLIPRDR("formatId: 0x%08" PRIx32 ", dstFormatId: 0x%08" PRIx32 "", formatId,
+			              dstFormatId);
+
+			wHashTable* table = clipboard->cachedData;
+			if (rawTransfer)
+				table = clipboard->cachedRawData;
+
+			HashTable_Lock(table);
 
 			if (!rawTransfer)
-				cached_data = HashTable_GetItemValue(clipboard->cachedData,
-				                                     format_to_cache_slot(dstFormatId));
+				cached_data = HashTable_GetItemValue(table, format_to_cache_slot(dstFormatId));
 			else
-				cached_data = HashTable_GetItemValue(clipboard->cachedRawData,
-				                                     format_to_cache_slot(formatId));
+				cached_data = HashTable_GetItemValue(table, format_to_cache_slot(formatId));
 
-			DEBUG_CLIPRDR("hasCachedData: %u, rawTransfer: %u", cached_data ? 1 : 0, rawTransfer);
+			DEBUG_CLIPRDR("hasCachedData: %u, rawTransfer: %d", cached_data ? 1u : 0u, rawTransfer);
 
 			if (!cached_data && !rawTransfer)
 			{
 				UINT32 srcFormatId = 0;
 				BOOL nullTerminated = FALSE;
-				xfCachedData* cached_raw_data = NULL;
+				xfCachedData* cached_raw_data = nullptr;
 
 				get_src_format_info_for_local_request(clipboard, cformat, &srcFormatId,
 				                                      &nullTerminated);
 				cached_raw_data =
 				    HashTable_GetItemValue(clipboard->cachedRawData, (void*)(UINT_PTR)srcFormatId);
 
-				DEBUG_CLIPRDR("hasCachedRawData: %u, rawDataLength: %u", cached_raw_data ? 1 : 0,
+				DEBUG_CLIPRDR("hasCachedRawData: %u, rawDataLength: %u", cached_raw_data ? 1u : 0u,
 				              cached_raw_data ? cached_raw_data->data_length : 0);
 
 				if (cached_raw_data && cached_raw_data->data_length != 0)
@@ -1598,7 +1610,7 @@ static BOOL xf_cliprdr_process_selection_request(xfClipboard* clipboard,
 					    clipboard, cached_raw_data, srcFormatId, nullTerminated, dstFormatId);
 			}
 
-			DEBUG_CLIPRDR("hasCachedData: %u", cached_data ? 1 : 0);
+			DEBUG_CLIPRDR("hasCachedData: %u", cached_data ? 1u : 0u);
 
 			if (cached_data)
 			{
@@ -1623,12 +1635,13 @@ static BOOL xf_cliprdr_process_selection_request(xfClipboard* clipboard,
 				 */
 				respond->property = xevent->property;
 				clipboard->respond = respond;
-				requested_format_replace(&clipboard->requestedFormat, formatId,
+				requested_format_replace(&clipboard->requestedFormat, formatId, dstFormatId,
 				                         cformat->formatName);
 				clipboard->data_raw_format = rawTransfer;
 				delayRespond = TRUE;
 				xf_cliprdr_send_data_request(clipboard, formatId, cformat);
 			}
+			HashTable_Unlock(table);
 		}
 	}
 
@@ -1641,8 +1654,8 @@ static BOOL xf_cliprdr_process_selection_request(xfClipboard* clipboard,
 		} conv;
 
 		conv.sev = respond;
-		XSendEvent(xfc->display, xevent->requestor, 0, 0, conv.ev);
-		XFlush(xfc->display);
+		LogDynAndXSendEvent(xfc->log, xfc->display, xevent->requestor, 0, 0, conv.ev);
+		LogDynAndXFlush(xfc->log, xfc->display);
 		free(respond);
 	}
 
@@ -1652,7 +1665,7 @@ static BOOL xf_cliprdr_process_selection_request(xfClipboard* clipboard,
 static BOOL xf_cliprdr_process_selection_clear(xfClipboard* clipboard,
                                                const XSelectionClearEvent* xevent)
 {
-	xfContext* xfc = NULL;
+	xfContext* xfc = nullptr;
 
 	WINPR_ASSERT(clipboard);
 	WINPR_ASSERT(xevent);
@@ -1665,14 +1678,15 @@ static BOOL xf_cliprdr_process_selection_clear(xfClipboard* clipboard,
 	if (xf_cliprdr_is_self_owned(clipboard))
 		return FALSE;
 
-	LogTagAndXDeleteProperty(TAG, xfc->display, clipboard->root_window, clipboard->property_atom);
+	LogDynAndXDeleteProperty(xfc->log, xfc->display, clipboard->root_window,
+	                         clipboard->property_atom);
 	return TRUE;
 }
 
 static BOOL xf_cliprdr_process_property_notify(xfClipboard* clipboard, const XPropertyEvent* xevent)
 {
-	const xfCliprdrFormat* format = NULL;
-	xfContext* xfc = NULL;
+	const xfCliprdrFormat* format = nullptr;
+	xfContext* xfc = nullptr;
 
 	if (!clipboard)
 		return TRUE;
@@ -1701,8 +1715,7 @@ static BOOL xf_cliprdr_process_property_notify(xfClipboard* clipboard, const XPr
 	else if ((xevent->window == xfc->drawable) && (xevent->state == PropertyNewValue) &&
 	         clipboard->incr_starts)
 	{
-		format = xf_cliprdr_get_client_format_by_id(
-		    clipboard, WINPR_ASSERTING_INT_CAST(uint32_t, clipboard->requestedFormatId));
+		format = xf_cliprdr_get_client_format_by_id(clipboard, clipboard->requestedFormatId);
 
 		if (format)
 			xf_cliprdr_get_requested_data(clipboard, format->atom);
@@ -1713,7 +1726,7 @@ static BOOL xf_cliprdr_process_property_notify(xfClipboard* clipboard, const XPr
 
 void xf_cliprdr_handle_xevent(xfContext* xfc, const XEvent* event)
 {
-	xfClipboard* clipboard = NULL;
+	xfClipboard* clipboard = nullptr;
 
 	if (!xfc || !event)
 		return;
@@ -1735,7 +1748,7 @@ void xf_cliprdr_handle_xevent(xfContext* xfc, const XEvent* event)
 			if (se->selection != clipboard->clipboard_atom)
 				return;
 
-			if (XGetSelectionOwner(xfc->display, se->selection) == xfc->drawable)
+			if (LogDynAndXGetSelectionOwner(xfc->log, xfc->display, se->selection) == xfc->drawable)
 				return;
 
 			clipboard->owner = None;
@@ -1788,8 +1801,8 @@ void xf_cliprdr_handle_xevent(xfContext* xfc, const XEvent* event)
  */
 static UINT xf_cliprdr_send_client_capabilities(xfClipboard* clipboard)
 {
-	CLIPRDR_CAPABILITIES capabilities = { 0 };
-	CLIPRDR_GENERAL_CAPABILITY_SET generalCapabilitySet = { 0 };
+	CLIPRDR_CAPABILITIES capabilities = WINPR_C_ARRAY_INIT;
+	CLIPRDR_GENERAL_CAPABILITY_SET generalCapabilitySet = WINPR_C_ARRAY_INIT;
 
 	WINPR_ASSERT(clipboard);
 
@@ -1828,7 +1841,7 @@ static UINT xf_cliprdr_send_client_format_list(xfClipboard* clipboard, BOOL forc
 	if (clipboard->owner && clipboard->owner != xfc->drawable)
 	{
 		/* Request the owner for TARGETS, and wait for SelectionNotify event */
-		LogTagAndXConvertSelection(TAG, xfc->display, clipboard->clipboard_atom,
+		LogDynAndXConvertSelection(xfc->log, xfc->display, clipboard->clipboard_atom,
 		                           clipboard->targets[1], clipboard->property_atom, xfc->drawable,
 		                           CurrentTime);
 	}
@@ -1845,7 +1858,7 @@ static UINT xf_cliprdr_send_client_format_list(xfClipboard* clipboard, BOOL forc
  */
 static UINT xf_cliprdr_send_client_format_list_response(xfClipboard* clipboard, BOOL status)
 {
-	CLIPRDR_FORMAT_LIST_RESPONSE formatListResponse = { 0 };
+	CLIPRDR_FORMAT_LIST_RESPONSE formatListResponse = WINPR_C_ARRAY_INIT;
 
 	formatListResponse.common.msgType = CB_FORMAT_LIST_RESPONSE;
 	formatListResponse.common.msgFlags = status ? CB_RESPONSE_OK : CB_RESPONSE_FAIL;
@@ -1865,24 +1878,23 @@ static UINT xf_cliprdr_send_client_format_list_response(xfClipboard* clipboard, 
 static UINT xf_cliprdr_monitor_ready(CliprdrClientContext* context,
                                      const CLIPRDR_MONITOR_READY* monitorReady)
 {
-	UINT ret = 0;
-	xfClipboard* clipboard = NULL;
-
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(monitorReady);
 
-	clipboard = cliprdr_file_context_get_context(context->custom);
+	xfClipboard* clipboard = cliprdr_file_context_get_context(context->custom);
 	WINPR_ASSERT(clipboard);
 
 	WINPR_UNUSED(monitorReady);
 
-	if ((ret = xf_cliprdr_send_client_capabilities(clipboard)) != CHANNEL_RC_OK)
+	const UINT ret = xf_cliprdr_send_client_capabilities(clipboard);
+	if (ret != CHANNEL_RC_OK)
 		return ret;
 
 	xf_clipboard_formats_free(clipboard);
 
-	if ((ret = xf_cliprdr_send_client_format_list(clipboard, TRUE)) != CHANNEL_RC_OK)
-		return ret;
+	const UINT ret2 = xf_cliprdr_send_client_format_list(clipboard, TRUE);
+	if (ret2 != CHANNEL_RC_OK)
+		return ret2;
 
 	clipboard->sync = TRUE;
 	return CHANNEL_RC_OK;
@@ -1896,20 +1908,17 @@ static UINT xf_cliprdr_monitor_ready(CliprdrClientContext* context,
 static UINT xf_cliprdr_server_capabilities(CliprdrClientContext* context,
                                            const CLIPRDR_CAPABILITIES* capabilities)
 {
-	const CLIPRDR_GENERAL_CAPABILITY_SET* generalCaps = NULL;
-	const BYTE* capsPtr = NULL;
-	xfClipboard* clipboard = NULL;
-
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(capabilities);
 
-	clipboard = cliprdr_file_context_get_context(context->custom);
+	xfClipboard* clipboard = cliprdr_file_context_get_context(context->custom);
 	WINPR_ASSERT(clipboard);
 
-	capsPtr = (const BYTE*)capabilities->capabilitySets;
+	const BYTE* capsPtr = (const BYTE*)capabilities->capabilitySets;
 	WINPR_ASSERT(capsPtr);
 
-	cliprdr_file_context_remote_set_flags(clipboard->file, 0);
+	if (!cliprdr_file_context_remote_set_flags(clipboard->file, 0))
+		return ERROR_INTERNAL_ERROR;
 
 	for (UINT32 i = 0; i < capabilities->cCapabilitiesSets; i++)
 	{
@@ -1917,9 +1926,11 @@ static UINT xf_cliprdr_server_capabilities(CliprdrClientContext* context,
 
 		if (caps->capabilitySetType == CB_CAPSTYPE_GENERAL)
 		{
-			generalCaps = (const CLIPRDR_GENERAL_CAPABILITY_SET*)caps;
+			const CLIPRDR_GENERAL_CAPABILITY_SET* generalCaps =
+			    (const CLIPRDR_GENERAL_CAPABILITY_SET*)caps;
 
-			cliprdr_file_context_remote_set_flags(clipboard->file, generalCaps->generalFlags);
+			if (!cliprdr_file_context_remote_set_flags(clipboard->file, generalCaps->generalFlags))
+				return ERROR_INTERNAL_ERROR;
 		}
 
 		capsPtr += caps->capabilitySetLength;
@@ -1950,9 +1961,10 @@ static void xf_cliprdr_prepare_to_set_selection_owner(xfContext* xfc, xfClipboar
 	 * anyway! */
 	Atom value = clipboard->timestamp_property_atom;
 
-	LogTagAndXChangeProperty(TAG, xfc->display, xfc->drawable, clipboard->timestamp_property_atom,
-	                         XA_ATOM, 32, PropModeReplace, (BYTE*)&value, 1);
-	XFlush(xfc->display);
+	LogDynAndXChangeProperty(xfc->log, xfc->display, xfc->drawable,
+	                         clipboard->timestamp_property_atom, XA_ATOM, 32, PropModeReplace,
+	                         (const BYTE*)&value, 1);
+	LogDynAndXFlush(xfc->log, xfc->display);
 }
 
 static void xf_cliprdr_set_selection_owner(xfContext* xfc, xfClipboard* clipboard, Time timestamp)
@@ -1965,8 +1977,9 @@ static void xf_cliprdr_set_selection_owner(xfContext* xfc, xfClipboard* clipboar
 	 */
 
 	clipboard->selection_ownership_timestamp = timestamp;
-	XSetSelectionOwner(xfc->display, clipboard->clipboard_atom, xfc->drawable, timestamp);
-	XFlush(xfc->display);
+	LogDynAndXSetSelectionOwner(xfc->log, xfc->display, clipboard->clipboard_atom, xfc->drawable,
+	                            timestamp);
+	LogDynAndXFlush(xfc->log, xfc->display);
 }
 
 /**
@@ -1977,9 +1990,9 @@ static void xf_cliprdr_set_selection_owner(xfContext* xfc, xfClipboard* clipboar
 static UINT xf_cliprdr_server_format_list(CliprdrClientContext* context,
                                           const CLIPRDR_FORMAT_LIST* formatList)
 {
-	xfContext* xfc = NULL;
+	xfContext* xfc = nullptr;
 	UINT ret = 0;
-	xfClipboard* clipboard = NULL;
+	xfClipboard* clipboard = nullptr;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(formatList);
@@ -1994,7 +2007,7 @@ static UINT xf_cliprdr_server_format_list(CliprdrClientContext* context,
 
 	/* Clear the active SelectionRequest, as it is now invalid */
 	free(clipboard->respond);
-	clipboard->respond = NULL;
+	clipboard->respond = nullptr;
 
 	xf_clipboard_formats_free(clipboard);
 	xf_cliprdr_clear_cached_data(clipboard);
@@ -2007,7 +2020,8 @@ static UINT xf_cliprdr_server_format_list(CliprdrClientContext* context,
 	if (!(clipboard->serverFormats =
 	          (CLIPRDR_FORMAT*)calloc(clipboard->numServerFormats, sizeof(CLIPRDR_FORMAT))))
 	{
-		WLog_ERR(TAG, "failed to allocate %d CLIPRDR_FORMAT structs", clipboard->numServerFormats);
+		WLog_ERR(TAG, "failed to allocate %" PRIu32 " CLIPRDR_FORMAT structs",
+		         clipboard->numServerFormats);
 		ret = CHANNEL_RC_NO_MEMORY;
 		goto out;
 	}
@@ -2030,14 +2044,16 @@ static UINT xf_cliprdr_server_format_list(CliprdrClientContext* context,
 
 				clipboard->numServerFormats = 0;
 				free(clipboard->serverFormats);
-				clipboard->serverFormats = NULL;
+				clipboard->serverFormats = nullptr;
 				ret = CHANNEL_RC_NO_MEMORY;
 				goto out;
 			}
 		}
 	}
 
+	ClipboardLock(clipboard->system);
 	ret = cliprdr_file_context_notify_new_server_format_list(clipboard->file);
+	ClipboardUnlock(clipboard->system);
 	if (ret)
 		goto out;
 
@@ -2045,7 +2061,7 @@ static UINT xf_cliprdr_server_format_list(CliprdrClientContext* context,
 	{
 		CLIPRDR_FORMAT* format = &clipboard->serverFormats[formatList->numFormats];
 		format->formatId = CF_RAW;
-		format->formatName = NULL;
+		format->formatName = nullptr;
 	}
 	xf_cliprdr_provide_server_format_list(clipboard);
 	clipboard->numTargets = 2;
@@ -2059,7 +2075,7 @@ static UINT xf_cliprdr_server_format_list(CliprdrClientContext* context,
 			const xfCliprdrFormat* clientFormat = &clipboard->clientFormats[j];
 			if (xf_cliprdr_formats_equal(format, clientFormat))
 			{
-				if ((clientFormat->formatName != NULL) &&
+				if ((clientFormat->formatName != nullptr) &&
 				    (strcmp(type_FileGroupDescriptorW, clientFormat->formatName) == 0))
 				{
 					if (!cliprdr_file_context_has_local_support(clipboard->file))
@@ -2087,9 +2103,9 @@ out:
  *
  * @return 0 on success, otherwise a Win32 error code
  */
-static UINT
-xf_cliprdr_server_format_list_response(CliprdrClientContext* context,
-                                       const CLIPRDR_FORMAT_LIST_RESPONSE* formatListResponse)
+static UINT xf_cliprdr_server_format_list_response(
+    WINPR_ATTR_UNUSED CliprdrClientContext* context,
+    WINPR_ATTR_UNUSED const CLIPRDR_FORMAT_LIST_RESPONSE* formatListResponse)
 {
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(formatListResponse);
@@ -2106,44 +2122,42 @@ static UINT
 xf_cliprdr_server_format_data_request(CliprdrClientContext* context,
                                       const CLIPRDR_FORMAT_DATA_REQUEST* formatDataRequest)
 {
-	BOOL rawTransfer = 0;
-	const xfCliprdrFormat* format = NULL;
-	UINT32 formatId = 0;
-	xfContext* xfc = NULL;
-	xfClipboard* clipboard = NULL;
+	const xfCliprdrFormat* format = nullptr;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(formatDataRequest);
 
-	clipboard = cliprdr_file_context_get_context(context->custom);
+	xfClipboard* clipboard = cliprdr_file_context_get_context(context->custom);
 	WINPR_ASSERT(clipboard);
 
-	xfc = clipboard->xfc;
+	xfContext* xfc = clipboard->xfc;
 	WINPR_ASSERT(xfc);
 
-	formatId = formatDataRequest->requestedFormatId;
+	const uint32_t formatId = formatDataRequest->requestedFormatId;
 
-	rawTransfer = xf_cliprdr_is_raw_transfer_available(clipboard);
+	const BOOL rawTransfer = xf_cliprdr_is_raw_transfer_available(clipboard);
 
 	if (rawTransfer)
 	{
 		format = xf_cliprdr_get_client_format_by_id(clipboard, CF_RAW);
-		LogTagAndXChangeProperty(TAG, xfc->display, xfc->drawable, clipboard->property_atom,
-		                         XA_INTEGER, 32, PropModeReplace, (BYTE*)&formatId, 1);
+		LogDynAndXChangeProperty(xfc->log, xfc->display, xfc->drawable, clipboard->property_atom,
+		                         XA_INTEGER, 32, PropModeReplace, (const BYTE*)&formatId, 1);
 	}
 	else
 		format = xf_cliprdr_get_client_format_by_id(clipboard, formatId);
 
-	clipboard->requestedFormatId = rawTransfer ? CF_RAW : WINPR_ASSERTING_INT_CAST(int, formatId);
+	clipboard->requestedFormatId = rawTransfer ? CF_RAW : formatId;
 	if (!format)
-		return xf_cliprdr_send_data_response(clipboard, format, NULL, 0);
+		return xf_cliprdr_send_data_response(clipboard, format, nullptr, 0);
 
-	DEBUG_CLIPRDR("requested format 0x%08" PRIx32 " [%s] {local 0x%08" PRIx32 "} [%s]",
+	DEBUG_CLIPRDR("requested format 0x%08" PRIx32 " [%s] {local 0x%08" PRIx32 " [%s]} [%s]",
 	              format->formatToRequest, ClipboardGetFormatIdString(format->formatToRequest),
-	              format->localFormat, format->formatName);
-	LogTagAndXConvertSelection(TAG, xfc->display, clipboard->clipboard_atom, format->atom,
+	              format->localFormat,
+	              ClipboardGetFormatName(clipboard->system, format->localFormat),
+	              format->formatName);
+	LogDynAndXConvertSelection(xfc->log, xfc->display, clipboard->clipboard_atom, format->atom,
 	                           clipboard->property_atom, xfc->drawable, CurrentTime);
-	XFlush(xfc->display);
+	LogDynAndXFlush(xfc->log, xfc->display);
 	/* After this point, we expect a SelectionNotify event from the clipboard owner. */
 	return CHANNEL_RC_OK;
 }
@@ -2158,45 +2172,36 @@ xf_cliprdr_server_format_data_response(CliprdrClientContext* context,
                                        const CLIPRDR_FORMAT_DATA_RESPONSE* formatDataResponse)
 {
 	BOOL bSuccess = 0;
-	BYTE* pDstData = NULL;
+	BYTE* pDstData = nullptr;
 	UINT32 DstSize = 0;
 	UINT32 SrcSize = 0;
 	UINT32 srcFormatId = 0;
 	UINT32 dstFormatId = 0;
 	BOOL nullTerminated = FALSE;
-	UINT32 size = 0;
-	const BYTE* data = NULL;
-	xfContext* xfc = NULL;
-	xfClipboard* clipboard = NULL;
-	xfCachedData* cached_data = NULL;
+	xfCachedData* cached_data = nullptr;
 
 	WINPR_ASSERT(context);
 	WINPR_ASSERT(formatDataResponse);
 
-	clipboard = cliprdr_file_context_get_context(context->custom);
+	xfClipboard* clipboard = cliprdr_file_context_get_context(context->custom);
 	WINPR_ASSERT(clipboard);
 
-	xfc = clipboard->xfc;
+	xfContext* xfc = clipboard->xfc;
 	WINPR_ASSERT(xfc);
 
-	size = formatDataResponse->common.dataLen;
-	data = formatDataResponse->requestedFormatData;
+	const UINT32 size = formatDataResponse->common.dataLen;
+	const BYTE* data = formatDataResponse->requestedFormatData;
 
 	if (formatDataResponse->common.msgFlags == CB_RESPONSE_FAIL)
 	{
 		WLog_WARN(TAG, "Format Data Response PDU msgFlags is CB_RESPONSE_FAIL");
 		free(clipboard->respond);
-		clipboard->respond = NULL;
+		clipboard->respond = nullptr;
 		return CHANNEL_RC_OK;
 	}
 
 	if (!clipboard->respond)
 		return CHANNEL_RC_OK;
-
-	pDstData = NULL;
-	DstSize = 0;
-	srcFormatId = 0;
-	dstFormatId = 0;
 
 	const RequestedFormat* format = clipboard->requestedFormat;
 	if (clipboard->data_raw_format)
@@ -2208,6 +2213,8 @@ xf_cliprdr_server_format_data_response(CliprdrClientContext* context,
 		return ERROR_INTERNAL_ERROR;
 	else if (format->formatName)
 	{
+		dstFormatId = format->localFormat;
+
 		ClipboardLock(clipboard->system);
 		if (strcmp(format->formatName, type_HtmlFormat) == 0)
 		{
@@ -2269,12 +2276,15 @@ xf_cliprdr_server_format_data_response(CliprdrClientContext* context,
 		}
 	}
 
-	DEBUG_CLIPRDR("requested format 0x%08" PRIx32 " [%s] {local 0x%08" PRIx32 "} [%s]",
+	DEBUG_CLIPRDR("requested format 0x%08" PRIx32 " [%s] {local 0x%08" PRIx32 " [%s]} [%s]",
 	              format->formatToRequest, ClipboardGetFormatIdString(format->formatToRequest),
-	              format->localFormat, format->formatName);
+	              format->localFormat,
+	              ClipboardGetFormatName(clipboard->system, format->localFormat),
+	              format->formatName);
 	SrcSize = size;
 
-	DEBUG_CLIPRDR("srcFormatId: %u, dstFormatId: %u", srcFormatId, dstFormatId);
+	DEBUG_CLIPRDR("srcFormatId: 0x%08" PRIx32 ", dstFormatId: 0x%08" PRIx32 "", srcFormatId,
+	              dstFormatId);
 
 	ClipboardLock(clipboard->system);
 	bSuccess = ClipboardSetData(clipboard->system, srcFormatId, data, SrcSize);
@@ -2286,7 +2296,7 @@ xf_cliprdr_server_format_data_response(CliprdrClientContext* context,
 		{
 			WLog_DBG(TAG, "skipping, empty data detected!");
 			free(clipboard->respond);
-			clipboard->respond = NULL;
+			clipboard->respond = nullptr;
 			willQuit = TRUE;
 		}
 		else
@@ -2369,11 +2379,11 @@ xf_cliprdr_server_format_data_response(CliprdrClientContext* context,
 
 		conv.sev = clipboard->respond;
 
-		XSendEvent(xfc->display, clipboard->respond->requestor, 0, 0, conv.ev);
-		XFlush(xfc->display);
+		LogDynAndXSendEvent(xfc->log, xfc->display, clipboard->respond->requestor, 0, 0, conv.ev);
+		LogDynAndXFlush(xfc->log, xfc->display);
 	}
 	free(clipboard->respond);
-	clipboard->respond = NULL;
+	clipboard->respond = nullptr;
 	return CHANNEL_RC_OK;
 }
 
@@ -2398,11 +2408,11 @@ static BOOL xf_cliprdr_is_valid_unix_filename(LPCWSTR filename)
 xfClipboard* xf_clipboard_new(xfContext* xfc, BOOL relieveFilenameRestriction)
 {
 	int n = 0;
-	rdpChannels* channels = NULL;
-	xfClipboard* clipboard = NULL;
-	const char* selectionAtom = NULL;
-	xfCliprdrFormat* clientFormat = NULL;
-	wObject* obj = NULL;
+	rdpChannels* channels = nullptr;
+	xfClipboard* clipboard = nullptr;
+	const char* selectionAtom = nullptr;
+	xfCliprdrFormat* clientFormat = nullptr;
+	wObject* obj = nullptr;
 
 	WINPR_ASSERT(xfc);
 	WINPR_ASSERT(xfc->common.context.settings);
@@ -2410,7 +2420,7 @@ xfClipboard* xf_clipboard_new(xfContext* xfc, BOOL relieveFilenameRestriction)
 	if (!(clipboard = (xfClipboard*)calloc(1, sizeof(xfClipboard))))
 	{
 		WLog_ERR(TAG, "failed to allocate xfClipboard data");
-		return NULL;
+		return nullptr;
 	}
 
 	clipboard->file = cliprdr_file_context_new(clipboard);
@@ -2422,7 +2432,7 @@ xfClipboard* xf_clipboard_new(xfContext* xfc, BOOL relieveFilenameRestriction)
 	channels = xfc->common.context.channels;
 	clipboard->channels = channels;
 	clipboard->system = ClipboardCreate();
-	clipboard->requestedFormatId = -1;
+	clipboard->requestedFormatId = UINT32_MAX;
 	clipboard->root_window = DefaultRootWindow(xfc->display);
 
 	selectionAtom =
@@ -2511,6 +2521,7 @@ xfClipboard* xf_clipboard_new(xfContext* xfc, BOOL relieveFilenameRestriction)
 		clientFormat->localFormat = format;
 		clientFormat->atom = Logging_XInternAtom(xfc->log, xfc->display, mime_bmp, False);
 		clientFormat->formatToRequest = CF_DIB;
+		clientFormat->isImage = TRUE;
 	}
 
 	for (size_t x = 0; x < ARRAYSIZE(mime_images); x++)
@@ -2528,6 +2539,7 @@ xfClipboard* xf_clipboard_new(xfContext* xfc, BOOL relieveFilenameRestriction)
 		clientFormat->localFormat = format;
 		clientFormat->atom = Logging_XInternAtom(xfc->log, xfc->display, mime_bmp, False);
 		clientFormat->formatToRequest = CF_DIB;
+		clientFormat->isImage = TRUE;
 	}
 
 	clientFormat = &clipboard->clientFormats[n++];
@@ -2547,50 +2559,62 @@ xfClipboard* xf_clipboard_new(xfContext* xfc, BOOL relieveFilenameRestriction)
 	 * registration). However, they are definitely not supported if there are no registered
 	 * formats. In this case we should not list file formats in TARGETS.
 	 */
-	const UINT32 fgid = ClipboardGetFormatId(clipboard->system, type_FileGroupDescriptorW);
-	const UINT32 uid = ClipboardGetFormatId(clipboard->system, mime_uri_list);
-	if (uid)
 	{
-		cliprdr_file_context_set_locally_available(clipboard->file, TRUE);
-		clientFormat->atom = Logging_XInternAtom(xfc->log, xfc->display, mime_uri_list, False);
-		clientFormat->localFormat = uid;
-		clientFormat->formatToRequest = fgid;
-		clientFormat->formatName = _strdup(type_FileGroupDescriptorW);
+		const UINT32 fgid = ClipboardGetFormatId(clipboard->system, type_FileGroupDescriptorW);
+		{
+			const UINT32 uid = ClipboardGetFormatId(clipboard->system, mime_uri_list);
+			if (uid)
+			{
+				if (!cliprdr_file_context_set_locally_available(clipboard->file, TRUE))
+					goto fail;
+				clientFormat->atom =
+				    Logging_XInternAtom(xfc->log, xfc->display, mime_uri_list, False);
+				clientFormat->localFormat = uid;
+				clientFormat->formatToRequest = fgid;
+				clientFormat->formatName = _strdup(type_FileGroupDescriptorW);
 
-		if (!clientFormat->formatName)
-			goto fail;
+				if (!clientFormat->formatName)
+					goto fail;
 
-		clientFormat = &clipboard->clientFormats[n++];
-	}
+				clientFormat = &clipboard->clientFormats[n++];
+			}
+		}
 
-	const UINT32 gid = ClipboardGetFormatId(clipboard->system, mime_gnome_copied_files);
-	if (gid != 0)
-	{
-		cliprdr_file_context_set_locally_available(clipboard->file, TRUE);
-		clientFormat->atom =
-		    Logging_XInternAtom(xfc->log, xfc->display, mime_gnome_copied_files, False);
-		clientFormat->localFormat = gid;
-		clientFormat->formatToRequest = fgid;
-		clientFormat->formatName = _strdup(type_FileGroupDescriptorW);
+		{
+			const UINT32 gid = ClipboardGetFormatId(clipboard->system, mime_gnome_copied_files);
+			if (gid != 0)
+			{
+				if (!cliprdr_file_context_set_locally_available(clipboard->file, TRUE))
+					goto fail;
+				clientFormat->atom =
+				    Logging_XInternAtom(xfc->log, xfc->display, mime_gnome_copied_files, False);
+				clientFormat->localFormat = gid;
+				clientFormat->formatToRequest = fgid;
+				clientFormat->formatName = _strdup(type_FileGroupDescriptorW);
 
-		if (!clientFormat->formatName)
-			goto fail;
+				if (!clientFormat->formatName)
+					goto fail;
 
-		clientFormat = &clipboard->clientFormats[n++];
-	}
+				clientFormat = &clipboard->clientFormats[n++];
+			}
+		}
 
-	const UINT32 mid = ClipboardGetFormatId(clipboard->system, mime_mate_copied_files);
-	if (mid != 0)
-	{
-		cliprdr_file_context_set_locally_available(clipboard->file, TRUE);
-		clientFormat->atom =
-		    Logging_XInternAtom(xfc->log, xfc->display, mime_mate_copied_files, False);
-		clientFormat->localFormat = mid;
-		clientFormat->formatToRequest = fgid;
-		clientFormat->formatName = _strdup(type_FileGroupDescriptorW);
+		{
+			const UINT32 mid = ClipboardGetFormatId(clipboard->system, mime_mate_copied_files);
+			if (mid != 0)
+			{
+				if (!cliprdr_file_context_set_locally_available(clipboard->file, TRUE))
+					goto fail;
+				clientFormat->atom =
+				    Logging_XInternAtom(xfc->log, xfc->display, mime_mate_copied_files, False);
+				clientFormat->localFormat = mid;
+				clientFormat->formatToRequest = fgid;
+				clientFormat->formatName = _strdup(type_FileGroupDescriptorW);
 
-		if (!clientFormat->formatName)
-			goto fail;
+				if (!clientFormat->formatName)
+					goto fail;
+			}
+		}
 	}
 
 	clipboard->numClientFormats = WINPR_ASSERTING_INT_CAST(uint32_t, n);
@@ -2627,7 +2651,7 @@ fail:
 	WINPR_PRAGMA_DIAG_IGNORED_MISMATCHED_DEALLOC
 	xf_clipboard_free(clipboard);
 	WINPR_PRAGMA_DIAG_POP
-	return NULL;
+	return nullptr;
 }
 
 void xf_clipboard_free(xfClipboard* clipboard)
@@ -2681,11 +2705,13 @@ void xf_cliprdr_uninit(xfContext* xfc, CliprdrClientContext* cliprdr)
 	WINPR_ASSERT(xfc);
 	WINPR_ASSERT(cliprdr);
 
-	xfc->cliprdr = NULL;
+	xfc->cliprdr = nullptr;
 
 	if (xfc->clipboard)
 	{
+		ClipboardLock(xfc->clipboard->system);
 		cliprdr_file_context_uninit(xfc->clipboard->file, cliprdr);
-		xfc->clipboard->context = NULL;
+		ClipboardUnlock(xfc->clipboard->system);
+		xfc->clipboard->context = nullptr;
 	}
 }

@@ -164,7 +164,7 @@ BOOL audio_format_read(wStream* s, AUDIO_FORMAT* format)
 	if (!Stream_CheckAndLogRequiredLength(TAG, s, format->cbSize))
 		return FALSE;
 
-	format->data = NULL;
+	format->data = nullptr;
 
 	if (format->cbSize > 0)
 	{
@@ -250,20 +250,6 @@ BOOL audio_format_compatible(const AUDIO_FORMAT* with, const AUDIO_FORMAT* what)
 		if (with->wBitsPerSample != what->wBitsPerSample)
 			return FALSE;
 	}
-
-	return TRUE;
-}
-
-static BOOL audio_format_valid(const AUDIO_FORMAT* format)
-{
-	if (!format)
-		return FALSE;
-
-	if (format->nChannels == 0)
-		return FALSE;
-
-	if (format->nSamplesPerSec == 0)
-		return FALSE;
 
 	return TRUE;
 }
