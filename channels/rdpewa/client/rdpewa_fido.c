@@ -579,12 +579,16 @@ static wStream* rdpewa_fido_make_credential(rdpContext* context, const BYTE* cta
 			CloseHandle(ft);
 			if (rc < 0)
 			{
+				WLog_DBG(TAG, "makecred: zfree(pin) before [early exit, pin=%p]", (void*)pin);
 				zfree(pin);
+				WLog_DBG(TAG, "makecred: zfree(pin) after [early exit]");
 				goto out;
 			}
 		}
 		r = fta.result;
+		WLog_DBG(TAG, "makecred: zfree(pin) before [normal path, pin=%p]", (void*)pin);
 		zfree(pin);
+		WLog_DBG(TAG, "makecred: zfree(pin) after [normal path]");
 	}
 
 	if (r != FIDO_OK)
@@ -911,12 +915,16 @@ static wStream* rdpewa_fido_get_assertion(rdpContext* context, const BYTE* ctapD
 			CloseHandle(ft);
 			if (rc < 0)
 			{
+				WLog_DBG(TAG, "getassert: zfree(pin) before [early exit, pin=%p]", (void*)pin);
 				zfree(pin);
+				WLog_DBG(TAG, "getassert: zfree(pin) after [early exit]");
 				goto out;
 			}
 		}
 		r = fta.result;
+		WLog_DBG(TAG, "getassert: zfree(pin) before [normal path, pin=%p]", (void*)pin);
 		zfree(pin);
+		WLog_DBG(TAG, "getassert: zfree(pin) after [normal path]");
 	}
 
 	if (r != FIDO_OK)
